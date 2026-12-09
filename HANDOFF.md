@@ -14,7 +14,7 @@ Read this first. It holds the project state, the rules the owner set, and the bu
 6. The owner likes to see designs before big UI changes. The design canvas artifact slug is `8c062121-5adb-40a5-8049-4e01764fa5f2`, a Design-type artifact. Boards live under `project/*.dc.html`, and a Transitions / Keyframes / Masks / Overlay / Text row already exists at y=2560.
 7. Watch usage. Keep rounds focused, batch work, and avoid re-reading huge files without need.
 
-## Project state (now v2.4, versionCode 16 — see the round status sections below)
+## Project state (now v2.5, versionCode 17 — see the round status sections below)
 
 Repo: `Karthek07/CineForge`. Each push to `main` makes GitHub Actions build a signed APK and publish a release `build-N` with `Amarudu.apk` (it was `CineForge.apk` up to build-13/15). The keystore is committed (`app/cineforge.keystore`, pass `REMOVED`, alias `cineforge`), so updates install over the old app. **Bump `versionCode` / `versionName` in `app/build.gradle.kts` and `BuildConfigInfo.VERSION` in `MainActivity.kt` each round.**
 
@@ -121,6 +121,7 @@ Stack:
 ## Preview zoom + full screen (v2.3, versionCode 15)
 - Pinch on the preview = viewer zoom 1–8× about the fingers, one-finger drag pans when zoomed, double-tap = 2.5× at that point / back to fit, "2.4× · Fit" chip resets. Done as a preview-only last GPU step (`engine/ViewZoom.kt`, Catmull-Rom from the 1080p preview frame; `CompositionFactory.build(preview = true)` only; `holder.viewZoom` is not in `snapshot()`), so SurfaceView/HDR preview and scopes are untouched. On-preview editing handles sit in a `graphicsLayer` with the same scale/translation, so masks / transform / crop handles line up while zoomed.
 - **Resizable preview (v2.4, versionCode 16):** the playback row is a divider (grabber pill): drag down = bigger preview. `vm.timelineDp` (saved in prefs) runs 460 → 60 dp of timeline, then on to −92 where the main toolbar slides down out of view (clipped, `wrapContentHeight(unbounded)`); double-tap the bar = big preview ↔ normal; selecting anything brings the toolbar back; open tool panels keep their full height.
+- **Smooth controls (v2.5, versionCode 17):** the bar drag is a draw-time `graphicsLayer.translationY` on the lower section (state read only in the layer lambda → no recomposition/layout while dragging); `vm.setTimelineHeight` is applied once on release, so the SurfaceView / Media3 output surface resizes once. Pinch / pan on a PAUSED frame: `vm.beginViewGesture()` PixelCopies the preview surface into `viewGestureSnap`, Compose transforms it at display rate (scale z/z0, translation (p0−p)·z·frame), the GPU zoom is set + redrawn once in `endViewGesture()` and the snapshot is dropped 140 ms later. While PLAYING the GPU zoom updates directly (no redraw calls).
 - Full-screen button (top-right of the preview): hides top bar, timeline and tools; wide frames turn the phone to landscape (`configChanges` added to the activity so it doesn't restart). Back exits.
 
 ## Plan: next five rounds (owner-approved, in this order)
