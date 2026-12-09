@@ -14,7 +14,7 @@ Read this first. It holds the project state, the rules the owner set, and the bu
 6. The owner likes to see designs before big UI changes. The design canvas artifact slug is `8c062121-5adb-40a5-8049-4e01764fa5f2`, a Design-type artifact. Boards live under `project/*.dc.html`, and a Transitions / Keyframes / Masks / Overlay / Text row already exists at y=2560.
 7. Watch usage. Keep rounds focused, batch work, and avoid re-reading huge files without need.
 
-## Project state (now v2.1, versionCode 13 — see the round status sections below)
+## Project state (now v2.2, versionCode 14 — see the round status sections below)
 
 Repo: `Karthek07/CineForge`. Each push to `main` makes GitHub Actions build a signed APK and publish a release `build-N` with `Amarudu.apk` (it was `CineForge.apk` up to build-13/15). The keystore is committed (`app/cineforge.keystore`, pass `REMOVED`, alias `cineforge`), so updates install over the old app. **Bump `versionCode` / `versionName` in `app/build.gradle.kts` and `BuildConfigInfo.VERSION` in `MainActivity.kt` each round.**
 
@@ -113,6 +113,10 @@ Stack:
 - **UI:** main toolbar "Overlay" → gallery; two overlay lanes above the main track (`ui/OverlayUi.kt` `OverlayLane`: tap select, long-press drag = move in time / to the other track); overlay toolbar (Overlay, Green screen, Shape, Transform, Crop, Keyframes, Split, Trim, Volume, grade tools, Duplicate, Delete); `OverlayPanel` (opacity ◆, blend pills, In/Out animation rows with direction + duration, Track subject), `KeyPanel` (on/off, swatch + eyedropper, Green/Blue presets, Matte, Strength/Softness/Spill/Choke), `ShapePanel` (Rectangle/Rounded/Circle, border colours, Corner/Feather/Border/Shadow…); preview: `TransformOverlay` (drag/pinch/twist, snaps to centre AND frame edges), `EyedropperLayer`.
 - **Validated headlessly:** `/tmp/glcheck/ov.js` compiles PREP/MORPH/BLUR/UNPREMUL/COPY/COMP with node `gl` and checks the keyer on a synthetic green screen (screen α=0, skin/yellow α=1, spill-lit white shirt kept + despilled) and renders shape/border/shadow + blend modes. The OES variant can't compile in headless-gl.
 - **Limits / next:** HDR (10-bit) overlay videos are sampled through OES without proper HDR conversion; drop shadow is shape-based (not from a keyed subject's alpha); overlays don't have speed changes or transitions; same-track overlaps aren't prevented when dragging (both still render, bottom first).
+
+## App logo (v2.2, versionCode 14)
+- Owner picked **A7 "The cut"** from the design canvas (board `project/AppLogoA.dc.html`, A1–A9; first concepts in `project/AppLogo.dc.html`): a solid white A whose counter is a play-button hole, sliced diagonally and the right half slipped up-right, on black.
+- `res/drawable/ic_fg.xml` (vector, evenOdd hole, two clip-path groups, scaled 0.70 into the 66 dp safe zone), `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (background `@color/ic_bg_black`, `<monochrome>` = same drawable for Android 13+ themed icons), `android:roundIcon` in the manifest.
 
 ## Plan: next five rounds (owner-approved, in this order)
 
