@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
@@ -476,7 +477,7 @@ private fun PlaybackRow(vm: EditorViewModel) {
     Box(
         Modifier.fillMaxWidth().height(50.dp)
             .pointerInput(Unit) {
-                androidx.compose.foundation.gestures.detectVerticalDragGestures(
+                detectVerticalDragGestures(
                     onDragEnd = { vm.setTimelineHeight(vm.timelineDp, save = true) },
                     onDragCancel = { vm.setTimelineHeight(vm.timelineDp, save = true) },
                 ) { ch, dy ->
