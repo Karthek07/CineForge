@@ -455,7 +455,8 @@ private class OverlayCompositeProgram(
         val o = ov.o
         val a = holder.anim[o.id] ?: return null
         val src = OverlaySources.get(context, o) ?: return null
-        if (!src.prepare(a.timing.sourceUs(t))) return null
+        // A decoder problem skips this overlay for the frame instead of stopping the whole video.
+        if (runCatching { src.prepare(a.timing.sourceUs(t)) }.getOrDefault(false) != true) return null
 
         // ---- 1. key + spill at source resolution (≤ 4096 on the long side)
         val sc = min(1f, 4096f / max(src.width, src.height))
