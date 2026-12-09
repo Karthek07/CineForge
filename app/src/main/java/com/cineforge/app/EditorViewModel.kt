@@ -517,7 +517,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         syncHolder(p)
         holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
-        val comp = CompositionFactory.build(p, holder, 1080, CompositionFactory.hdrMode(p, keepHdr = true))
+        val comp = CompositionFactory.build(p, holder, 1080, CompositionFactory.hdrMode(p, keepHdr = true), preview = true)
         if (comp == null) {
             player.stop()
             compositionSet = false
@@ -1546,6 +1546,30 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- scopes (histogram / waveform / parade / vectorscope)
+
+    // ---------------------------------------------------------------- viewer zoom (preview only)
+
+    /** Viewer zoom of the preview: 1 = fit. Pan in frame fractions. Never affects the edit or export. */
+    var viewZoom by mutableStateOf(1f)
+        private set
+    var viewPanX by mutableStateOf(0f)
+        private set
+    var viewPanY by mutableStateOf(0f)
+        private set
+    /** Full-screen preview (timeline and tools hidden). */
+    var fullPreview by mutableStateOf(false)
+
+    fun setView(z: Float, px: Float, py: Float) {
+        val zz = z.coerceIn(1f, 8f)
+        val lim = 0.5f - 0.5f / zz
+        viewZoom = zz
+        viewPanX = px.coerceIn(-lim, lim)
+        viewPanY = py.coerceIn(-lim, lim)
+        holder.viewZoom = floatArrayOf(viewZoom, viewPanX, viewPanY)
+        redraw()
+    }
+
+    fun resetView() = setView(1f, 0f, 0f)
 
     fun attachPreview(surface: SurfaceView?) {
         previewSurface = surface?.let { WeakReference(it) }

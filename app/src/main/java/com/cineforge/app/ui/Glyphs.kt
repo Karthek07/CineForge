@@ -19,7 +19,7 @@ enum class Glyph {
     DUPLICATE, LEFT, RIGHT, DELETE, FADE, POSITION, MIC, FOLDER, EXTRACT, AI, CLOSE, PLAY, PAUSE,
     UNDO, REDO, COMPARE, CHECK, BACK, SETTINGS, RATIO, MORE, SEARCH, TRANSITION,
     CURVES, MASK, PRESET, COPY, PASTE, TRANSFORM, KEYFRAME, STABILIZE,
-    CROP, ROTATE, FLIP_H, FLIP_V, LEVEL, KEY_H, KEY_V,
+    CROP, ROTATE, FLIP_H, FLIP_V, LEVEL, KEY_H, KEY_V, EXPAND,
 }
 
 @Composable
@@ -149,6 +149,10 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier, color: Color = White, strokeWidt
                 circle(12f, 12f, 8.5f)
                 line(5f, 14f, 19f, 10f)
                 line(12f, 3.5f, 12f, 6f); line(12f, 18f, 12f, 20.5f)
+            }
+            Glyph.EXPAND -> {
+                path { m(4f, 9f); l(4f, 4f); l(9f, 4f) }; path { m(15f, 4f); l(20f, 4f); l(20f, 9f) }
+                path { m(20f, 15f); l(20f, 20f); l(15f, 20f) }; path { m(9f, 20f); l(4f, 20f); l(4f, 15f) }
             }
             Glyph.KEY_H -> path { m(4f, 6f); l(20f, 3f); l(20f, 21f); l(4f, 18f); close() }
             Glyph.KEY_V -> path { m(6f, 4f); l(18f, 4f); l(21f, 20f); l(3f, 20f); close() }

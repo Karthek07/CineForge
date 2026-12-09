@@ -99,6 +99,8 @@ class ParamsHolder {
     @Volatile var overlays: List<OverlayRuntime> = emptyList()
     /** Preview only: overlay shown as its key matte (white = kept). */
     @Volatile var matteOverlayId: String? = null
+    /** Preview only: viewer zoom (z, panX, panY in frame fractions). Never copied to the export. */
+    @Volatile var viewZoom: FloatArray = floatArrayOf(1f, 0f, 0f)
     /** Preview only: clip shown uncropped (whole warped picture) while the crop editor is open. */
     @Volatile var cropEditClipId: String? = null
     @Volatile var lut: CubeLut? = null

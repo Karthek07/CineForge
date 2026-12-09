@@ -45,6 +45,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -133,8 +141,17 @@ fun EditorScreen(vm: EditorViewModel) {
         }
     }
 
+    // Full-screen preview turns the phone sideways for wide frames.
+    val activity = context as? android.app.Activity
+    LaunchedEffect(vm.fullPreview, vm.project?.aspect) {
+        val wide = (vm.project?.let { com.cineforge.app.model.Project.aspectRatio(it.aspect) } ?: 1.7f) > 1.01f
+        activity?.requestedOrientation = if (vm.fullPreview && wide) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+
     BackHandler {
         when {
+            vm.fullPreview -> vm.fullPreview = false
             showAi -> showAi = false
             showGallery -> showGallery = false
             showOverlayGallery -> showOverlayGallery = false
@@ -151,9 +168,10 @@ fun EditorScreen(vm: EditorViewModel) {
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            TopBar(vm, onRename = { showRename = true }, onExport = { vm.clearSaved(); showExport = true })
+            if (!vm.fullPreview) TopBar(vm, onRename = { showRename = true }, onExport = { vm.clearSaved(); showExport = true })
             PreviewArea(vm, tool, Modifier.weight(1f))
             PlaybackRow(vm)
+            if (!vm.fullPreview) {
             Timeline(
                 vm,
                 onAddClip = addClips,
@@ -183,6 +201,7 @@ fun EditorScreen(vm: EditorViewModel) {
                         micPermission.launch(Manifest.permission.RECORD_AUDIO)
                     }, hasMic = hasMic)
                 }
+            }
             }
         }
 
@@ -321,23 +340,97 @@ fun Tag(text: String) {
 
 @Composable
 private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
-    Box(modifier.fillMaxWidth().background(Bg)) {
+    val frameAspect = vm.project?.let { com.cineforge.app.model.Project.aspectRatio(it.aspect) } ?: (16f / 9f)
+    Box(modifier.fillMaxWidth().background(Bg).clipToBounds()) {
         AndroidView(
             factory = { ctx -> createPlayerView(ctx, vm.player).also { vm.attachPreview(it.videoSurfaceView as? SurfaceView) } },
             modifier = Modifier.fillMaxSize(),
         )
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { vm.togglePlay() }) })
-        if (tool == Tool.MASKS && vm.masks.isNotEmpty()) {
-            MaskOverlay(vm, Modifier.fillMaxSize())
+        // Viewer zoom: pinch to zoom (up to 8×), drag to look around, double-tap = 2.5× here / back to fit.
+        // Only the view changes (a preview-only GPU step); the edit and the export never do.
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(frameAspect) {
+                    detectTapGestures(
+                        onTap = { vm.togglePlay() },
+                        onDoubleTap = { pos ->
+                            if (vm.viewZoom > 1.01f) vm.resetView() else {
+                                val r = frameRectOf(size.toSize(), frameAspect)
+                                val z = 2.5f
+                                vm.setView(z, (pos.x - r.center.x) / r.width * (1f - 1f / z), (pos.y - r.center.y) / r.height * (1f - 1f / z))
+                            }
+                        },
+                    )
+                }
+                .pointerInput(frameAspect) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val pressed = ev.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            val r = frameRectOf(size.toSize(), frameAspect)
+                            if (r.width <= 0f) continue
+                            val z0 = vm.viewZoom
+                            if (pressed.size >= 2) {
+                                val c = ev.calculateCentroid()
+                                val pan = ev.calculatePan()
+                                val z1 = (z0 * ev.calculateZoom()).coerceIn(1f, 8f)
+                                // Keep the frame point under the fingers in place.
+                                val fx = 0.5f + vm.viewPanX + ((c.x - pan.x - r.center.x) / r.width) / z0
+                                val fy = 0.5f + vm.viewPanY + ((c.y - pan.y - r.center.y) / r.height) / z0
+                                vm.setView(z1, fx - 0.5f - ((c.x - r.center.x) / r.width) / z1, fy - 0.5f - ((c.y - r.center.y) / r.height) / z1)
+                                ev.changes.forEach { it.consume() }
+                            } else if (z0 > 1.01f) {
+                                val d = ev.calculatePan()
+                                if (d.getDistance() > 0f) {
+                                    vm.setView(z0, vm.viewPanX - d.x / (r.width * z0), vm.viewPanY - d.y / (r.height * z0))
+                                    if (d.getDistance() > 1f) ev.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    }
+                },
+        )
+        // Editing handles live in the same zoomed view as the picture.
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                val z = vm.viewZoom
+                val r = frameRectOf(size, frameAspect)
+                scaleX = z
+                scaleY = z
+                translationX = -vm.viewPanX * z * r.width
+                translationY = -vm.viewPanY * z * r.height
+            },
+        ) {
+            if (tool == Tool.MASKS && vm.masks.isNotEmpty()) {
+                MaskOverlay(vm, Modifier.fillMaxSize())
+            }
+            if ((tool == Tool.TRANSFORM || ((tool == null || tool == Tool.OVERLAY || tool == Tool.SHAPE) && vm.selectedOverlay != null)) && vm.selectedClip != null) {
+                TransformOverlay(vm, Modifier.fillMaxSize())
+            }
+            if (tool == Tool.KEY && vm.eyedropper && vm.selectedOverlay != null) {
+                EyedropperLayer(vm, Modifier.fillMaxSize())
+            }
+            if (tool == Tool.CROP && vm.selectedClip != null) {
+                CropOverlay(vm, Modifier.fillMaxSize())
+            }
         }
-        if ((tool == Tool.TRANSFORM || ((tool == null || tool == Tool.OVERLAY || tool == Tool.SHAPE) && vm.selectedOverlay != null)) && vm.selectedClip != null) {
-            TransformOverlay(vm, Modifier.fillMaxSize())
-        }
-        if (tool == Tool.KEY && vm.eyedropper && vm.selectedOverlay != null) {
-            EyedropperLayer(vm, Modifier.fillMaxSize())
-        }
-        if (tool == Tool.CROP && vm.selectedClip != null) {
-            CropOverlay(vm, Modifier.fillMaxSize())
+        // Zoom read-out (tap = back to fit) and full screen.
+        Row(Modifier.align(Alignment.TopEnd).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vm.viewZoom > 1.01f) {
+                Text(
+                    "%.1f×  ·  Fit".format(vm.viewZoom), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White,
+                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xB3000000))
+                        .border(1.dp, Color(0xFF333333), RoundedCornerShape(16.dp))
+                        .clickable { vm.resetView() }.padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).background(Color(0xB3000000)).border(1.dp, Color(0xFF333333), CircleShape)
+                    .clickable { vm.fullPreview = !vm.fullPreview },
+                contentAlignment = Alignment.Center,
+            ) { GlyphIcon(if (vm.fullPreview) Glyph.CLOSE else Glyph.EXPAND, Modifier.size(16.dp)) }
         }
         ScopeOverlay(vm, Modifier.align(Alignment.TopStart).padding(8.dp))
         if (vm.project?.clips?.isNotEmpty() == true) {

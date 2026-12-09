@@ -44,12 +44,12 @@ object CompositionFactory {
         else Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
     }
 
-    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int): Composition? {
+    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false): Composition? {
         if (project.clips.isEmpty()) return null
         val (w, h) = canvasSize(project.aspect, shortSide)
         val plan = TransitionPlanner.plan(project)
         val hasOverlays = project.overlays.isNotEmpty()
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], holder, w, h, hasOverlays) }
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], holder, w, h, hasOverlays, preview) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
@@ -70,7 +70,7 @@ object CompositionFactory {
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean): EditedMediaItem {
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
@@ -80,6 +80,8 @@ object CompositionFactory {
             add(CineGradeEffect(holder, c.id, drawBars = !overlays))
             // Overlay tracks over this clip (blend modes, keys, grades), then the cinema bars.
             if (overlays) add(OverlayCompositeEffect(holder, c.id, w, h))
+            // Preview only: the viewer's pinch zoom (never in the export).
+            if (preview) add(ViewZoomEffect(holder))
         }
         if (c.isImage) {
             val len = (c.endMs - c.startMs).coerceAtLeast(100L)
