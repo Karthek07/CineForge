@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -114,6 +115,8 @@ fun EditorScreen(vm: EditorViewModel) {
     val openVoice = { if (hasMic) tool = Tool.VOICE else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
 
     LaunchedEffect(vm.selection) {
+        // Selecting something brings the slid-away toolbar back.
+        if (vm.selection != Selection.None && vm.timelineDp < 60f) vm.setTimelineHeight(60f, save = true)
         val t = tool
         if (t in CLIP_TOOLS && vm.selection !is Selection.Clip) tool = null
         if (t in AUDIO_TOOLS && vm.selection !is Selection.Audio) tool = null
@@ -176,14 +179,18 @@ fun EditorScreen(vm: EditorViewModel) {
                 vm,
                 onAddClip = addClips,
                 onAddAudio = { showAudioMenu = true },
-                modifier = Modifier.fillMaxWidth().height(if (tool == null) 232.dp else 128.dp),
+                modifier = Modifier.fillMaxWidth().height(if (tool == null) maxOf(vm.timelineDp, 60f).dp else minOf(maxOf(vm.timelineDp, 60f), 128f).dp),
             )
+            // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
+            val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, 152f) else 0f
             Box(
-                Modifier.fillMaxWidth().height(if (tool == null) 152.dp else 288.dp)
+                Modifier.fillMaxWidth().height(if (tool == null) (152f - toolsCollapse).dp else 288.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(PanelBg),
             ) {
                 val t = tool
                 if (t == null) {
+                    // Keep the toolbar its full size and let the panel clip it as it slides down.
+                    Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(152.dp)) {
                     ContextToolbar(
                         vm,
                         onTool = { tool = it },
@@ -192,6 +199,7 @@ fun EditorScreen(vm: EditorViewModel) {
                         onAi = { showAi = true },
                         onOverlay = { showOverlayGallery = true },
                     )
+                    }
                 } else {
                     ToolContent(vm, t, onDone = {
                         if (vm.isRecording) vm.stopRecording()
@@ -463,8 +471,30 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
 
 @Composable
 private fun PlaybackRow(vm: EditorViewModel) {
-    Box(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp)) {
-        Row(Modifier.align(Alignment.CenterStart)) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // This row is also the divider: drag it down for a bigger preview, up for a taller timeline.
+    Box(
+        Modifier.fillMaxWidth().height(50.dp)
+            .pointerInput(Unit) {
+                androidx.compose.foundation.gestures.detectVerticalDragGestures(
+                    onDragEnd = { vm.setTimelineHeight(vm.timelineDp, save = true) },
+                    onDragCancel = { vm.setTimelineHeight(vm.timelineDp, save = true) },
+                ) { ch, dy ->
+                    ch.consume()
+                    vm.setTimelineHeight(vm.timelineDp - with(density) { dy.toDp().value })
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = {
+                    // Double-tap the bar: big preview ↔ normal.
+                    vm.setTimelineHeight(if (vm.timelineDp > 0f) com.cineforge.app.TIMELINE_MIN_DP else 232f, save = true)
+                })
+            }
+            .padding(horizontal = 12.dp),
+    ) {
+        // grabber
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 3.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF3A3A3A)))
+        Row(Modifier.align(Alignment.CenterStart).padding(top = 4.dp)) {
             Text(fmtTime(vm.positionMs), fontSize = 12.sp, color = White)
             Text(" / ${fmtTime(vm.durationMs)}", fontSize = 12.sp, color = Muted)
         }

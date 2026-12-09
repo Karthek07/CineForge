@@ -129,6 +129,10 @@ enum class ExportQuality(val label: String, val bitsPerPixel: Float) {
     STANDARD("Standard", 0.12f),
 }
 
+/** Below the timeline's minimum (60 dp) the toolbar slides down out of the way (to −92 = hidden). */
+const val TIMELINE_MIN_DP = -92f
+const val TIMELINE_MAX_DP = 460f
+
 sealed interface Selection {
     data object None : Selection
     data class Clip(val id: String) : Selection
@@ -1558,6 +1562,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     /** Full-screen preview (timeline and tools hidden). */
     var fullPreview by mutableStateOf(false)
+
+    /** Timeline height (dp) set by dragging the bar under the preview: smaller = bigger preview. */
+    var timelineDp by mutableStateOf(prefs.getFloat("timeline_dp", 232f))
+        private set
+
+    fun setTimelineHeight(dp: Float, save: Boolean = false) {
+        timelineDp = dp.coerceIn(TIMELINE_MIN_DP, TIMELINE_MAX_DP)
+        if (save) prefs.edit().putFloat("timeline_dp", timelineDp).apply()
+    }
 
     fun setView(z: Float, px: Float, py: Float) {
         val zz = z.coerceIn(1f, 8f)
