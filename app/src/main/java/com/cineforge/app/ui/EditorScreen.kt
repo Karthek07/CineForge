@@ -382,7 +382,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     ToolItem("Speed", Glyph.SPEED, enabled = !clip.isImage) { onTool(Tool.CLIP_SPEED) },
                     ToolItem("Volume", Glyph.VOLUME, enabled = !clip.isImage) { onTool(Tool.CLIP_VOLUME) },
                     ToolItem("Stabilize", Glyph.STABILIZE, enabled = !clip.isImage) { onTool(Tool.STABILIZE) },
-                    ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) }
+                    ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
                     ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
                     ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
                     ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
