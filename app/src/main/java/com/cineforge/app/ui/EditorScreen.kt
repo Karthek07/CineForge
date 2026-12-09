@@ -89,6 +89,8 @@ fun EditorScreen(vm: EditorViewModel) {
     var showRename by remember { mutableStateOf(false) }
     var showGallery by remember { mutableStateOf(false) }
     var showOverlayGallery by remember { mutableStateOf(false) }
+    val barDragPx = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
     var showMusic by remember { mutableStateOf(false) }
     var showAi by remember { mutableStateOf(false) }
 
@@ -174,7 +176,23 @@ fun EditorScreen(vm: EditorViewModel) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             if (!vm.fullPreview) TopBar(vm, onRename = { showRename = true }, onExport = { vm.clearSaved(); showExport = true })
             PreviewArea(vm, tool, Modifier.weight(1f))
-            PlaybackRow(vm)
+            // Dragging the bar only slides the panel (a draw-time offset, 120 Hz, no layout); the
+            // preview is resized once, when the finger lifts, so the video never re-sizes mid-drag.
+            Column(Modifier.fillMaxWidth().graphicsLayer { translationY = barDragPx.floatValue }) {
+            PlaybackRow(
+                vm,
+                onDrag = { dy ->
+                    val px = with(density) { 1.dp.toPx() }
+                    val minPx = (vm.timelineDp - com.cineforge.app.TIMELINE_MAX_DP) * px
+                    val maxPx = (vm.timelineDp - com.cineforge.app.TIMELINE_MIN_DP) * px
+                    barDragPx.floatValue = (barDragPx.floatValue + dy).coerceIn(minPx, maxPx)
+                },
+                onDragEnd = {
+                    val px = with(density) { 1.dp.toPx() }
+                    vm.setTimelineHeight(vm.timelineDp - barDragPx.floatValue / px, save = true)
+                    barDragPx.floatValue = 0f
+                },
+            )
             if (!vm.fullPreview) {
             Timeline(
                 vm,
@@ -210,6 +228,7 @@ fun EditorScreen(vm: EditorViewModel) {
                         micPermission.launch(Manifest.permission.RECORD_AUDIO)
                     }, hasMic = hasMic)
                 }
+            }
             }
             }
         }
@@ -355,6 +374,29 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             factory = { ctx -> createPlayerView(ctx, vm.player).also { vm.attachPreview(it.videoSurfaceView as? SurfaceView) } },
             modifier = Modifier.fillMaxSize(),
         )
+        // While pinching a paused frame: the snapshot, moved by Compose at display rate.
+        vm.viewGestureSnap?.let { snap ->
+            Box(Modifier.fillMaxSize().background(Bg))
+            androidx.compose.foundation.Canvas(
+                Modifier.fillMaxSize().graphicsLayer {
+                    val r = frameRectOf(size, frameAspect)
+                    val f = vm.viewGestureFrom
+                    val z = vm.viewZoom
+                    scaleX = z / f[0]
+                    scaleY = z / f[0]
+                    translationX = (f[1] - vm.viewPanX) * z * r.width
+                    translationY = (f[2] - vm.viewPanY) * z * r.height
+                },
+            ) {
+                val r = frameRectOf(size, frameAspect)
+                drawImage(
+                    snap,
+                    dstOffset = androidx.compose.ui.unit.IntOffset(r.left.toInt(), r.top.toInt()),
+                    dstSize = androidx.compose.ui.unit.IntSize(r.width.toInt(), r.height.toInt()),
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                )
+            }
+        }
         // Viewer zoom: pinch to zoom (up to 8×), drag to look around, double-tap = 2.5× here / back to fit.
         // Only the view changes (a preview-only GPU step); the edit and the export never do.
         Box(
@@ -374,10 +416,12 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                 .pointerInput(frameAspect) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        var began = false
                         while (true) {
                             val ev = awaitPointerEvent()
                             val pressed = ev.changes.filter { it.pressed }
                             if (pressed.isEmpty()) break
+                            if (!began && (pressed.size >= 2 || vm.viewZoom > 1.01f)) { began = true; vm.beginViewGesture() }
                             val r = frameRectOf(size.toSize(), frameAspect)
                             if (r.width <= 0f) continue
                             val z0 = vm.viewZoom
@@ -398,6 +442,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                                 }
                             }
                         }
+                        if (began) vm.endViewGesture()
                     }
                 },
         )
@@ -471,18 +516,17 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
 }
 
 @Composable
-private fun PlaybackRow(vm: EditorViewModel) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
+private fun PlaybackRow(vm: EditorViewModel, onDrag: (Float) -> Unit = {}, onDragEnd: () -> Unit = {}) {
     // This row is also the divider: drag it down for a bigger preview, up for a taller timeline.
     Box(
         Modifier.fillMaxWidth().height(50.dp)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
-                    onDragEnd = { vm.setTimelineHeight(vm.timelineDp, save = true) },
-                    onDragCancel = { vm.setTimelineHeight(vm.timelineDp, save = true) },
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragEnd() },
                 ) { ch, dy ->
                     ch.consume()
-                    vm.setTimelineHeight(vm.timelineDp - with(density) { dy.toDp().value })
+                    onDrag(dy)
                 }
             }
             .pointerInput(Unit) {

@@ -1578,8 +1578,60 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewZoom = zz
         viewPanX = px.coerceIn(-lim, lim)
         viewPanY = py.coerceIn(-lim, lim)
+        // While a paused-frame gesture shows the snapshot, the GPU waits until the fingers lift.
+        if (viewGestureSnap == null || player.isPlaying) {
+            holder.viewZoom = floatArrayOf(viewZoom, viewPanX, viewPanY)
+            if (!player.isPlaying) redraw()
+        }
+    }
+
+    /**
+     * Snapshot of the paused preview frame shown (and transformed by Compose at display refresh
+     * rate) while the viewer pinches / pans, so zooming is instant and smooth; the sharp GPU zoom
+     * is rendered once when the fingers lift. [viewGestureFrom] = zoom / pan the snapshot shows.
+     */
+    var viewGestureSnap by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+        private set
+    var viewGestureFrom: FloatArray = floatArrayOf(1f, 0f, 0f)
+        private set
+    private var viewGestureActive = false
+    private var snapJob: Job? = null
+
+    fun beginViewGesture() {
+        viewGestureActive = true
+        if (player.isPlaying || viewGestureSnap != null) return
+        val sv = previewSurface?.get() ?: return
+        if (sv.holder.surface?.isValid != true || sv.width <= 0 || sv.height <= 0) return
+        val from = floatArrayOf(viewZoom, viewPanX, viewPanY)
+        snapJob?.cancel()
+        snapJob = viewModelScope.launch {
+            val bmp = Bitmap.createBitmap(sv.width, sv.height, Bitmap.Config.ARGB_8888)
+            val ok = suspendCancellableCoroutine { cont ->
+                try {
+                    PixelCopy.request(sv, bmp, { res -> if (cont.isActive) cont.resume(res == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper()))
+                } catch (e: Exception) {
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+            if (ok && viewGestureActive) {
+                viewGestureFrom = from
+                viewGestureSnap = bmp.asImageBitmap()
+            }
+        }
+    }
+
+    fun endViewGesture() {
+        viewGestureActive = false
+        snapJob?.cancel()
+        val hadSnap = viewGestureSnap != null
         holder.viewZoom = floatArrayOf(viewZoom, viewPanX, viewPanY)
+        if (!hadSnap) return
         redraw()
+        // Keep the snapshot up until the sharp frame has been drawn.
+        viewModelScope.launch {
+            delay(140)
+            if (!viewGestureActive) viewGestureSnap = null
+        }
     }
 
     fun resetView() = setView(1f, 0f, 0f)
