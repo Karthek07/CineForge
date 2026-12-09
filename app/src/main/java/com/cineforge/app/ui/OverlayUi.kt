@@ -243,7 +243,7 @@ fun KeyPanel(vm: EditorViewModel, o: OverlayClip) {
             Pill(if (vm.eyedropper) "Tap the screen…" else "Pick colour", vm.eyedropper) { vm.eyedropper = !vm.eyedropper }
             Pill("Green", k.enabled && k.color == 0x00B140) { set { it.copy(enabled = true, color = 0x00B140) } }
             Pill("Blue", k.enabled && k.color == 0x0047BB) { set { it.copy(enabled = true, color = 0x0047BB) } }
-            Pill("Matte", vm.matteView) { vm.setMatteView(!vm.matteView) }
+            Pill("Matte", vm.matteView) { vm.showMatte(!vm.matteView) }
         }
         Spacer(Modifier.height(6.dp))
         val v = def.get(k)

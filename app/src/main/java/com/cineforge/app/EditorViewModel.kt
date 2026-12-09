@@ -1744,7 +1744,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Eyedropper armed: the next tap on the preview picks the key colour. */
     var eyedropper by mutableStateOf(false)
 
-    fun setMatteView(on: Boolean) {
+    fun showMatte(on: Boolean) {
         matteView = on
         holder.matteOverlayId = if (on) selectedOverlay?.id else null
         redraw()

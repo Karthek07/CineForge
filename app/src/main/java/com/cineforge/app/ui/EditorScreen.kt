@@ -115,7 +115,7 @@ fun EditorScreen(vm: EditorViewModel) {
 
     // Matte view / eyedropper only live inside the green-screen panel.
     LaunchedEffect(tool, vm.selectedOverlay?.id) {
-        if (tool != Tool.KEY) { if (vm.matteView) vm.setMatteView(false); vm.eyedropper = false }
+        if (tool != Tool.KEY) { if (vm.matteView) vm.showMatte(false); vm.eyedropper = false }
     }
 
     // The crop editor shows the clip's whole (warped) picture while it is open.
