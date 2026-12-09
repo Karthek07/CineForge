@@ -95,6 +95,8 @@ class ParamsHolder {
     @Volatile var bypass: Boolean = false
     /** Preview only: id of a mask to show as a red overlay while it is being edited. */
     @Volatile var overlayMaskId: String? = null
+    /** Preview only: clip shown uncropped (whole warped picture) while the crop editor is open. */
+    @Volatile var cropEditClipId: String? = null
     @Volatile var lut: CubeLut? = null
     @Volatile var lutVersion: Int = 0
     /** Linear value of SDR reference white inside Media3's HDR working space. */
@@ -149,13 +151,13 @@ class ParamsHolder {
         val i = box.indexAt(a.timing.sourceUs(compUs))
         if (i < 0) return null
         val m = mappingAt(clipId, compUs) ?: return null
-        val det = m.a * m.d - m.b * m.c
-        if (kotlin.math.abs(det) < 1e-12f) return null
-        val sx = box.cx[i] * a.srcW - m.tx
-        val sy = box.cy[i] * a.srcH - m.ty
-        val px = (m.d * sx - m.b * sy) / det
-        val py = (-m.c * sx + m.a * sy) / det
-        val hPx = box.h[i] * a.srcH / kotlin.math.sqrt(kotlin.math.abs(det))
+        val o = m.toOutput((box.cx[i] * a.srcW).toDouble(), (box.cy[i] * a.srcH).toDouble())
+        val px = o[0].toFloat()
+        val py = o[1].toFloat()
+        if (!px.isFinite() || !py.isFinite()) return null
+        val k = m.scaleAt(o[0], o[1]).toFloat()
+        if (k < 1e-6f) return null
+        val hPx = box.h[i] * a.srcH / k
         return floatArrayOf(px / a.canvasW, py / a.canvasH, hPx / a.canvasH)
     }
 

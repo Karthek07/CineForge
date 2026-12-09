@@ -61,6 +61,9 @@ import com.cineforge.app.engine.StabData
 import com.cineforge.app.engine.StabSettings
 import com.cineforge.app.engine.StabSmoother
 import com.cineforge.app.engine.StabTrack
+import com.cineforge.app.engine.Geometry
+import com.cineforge.app.engine.AutoStraighten
+import com.cineforge.app.engine.CROP_BOX_TRACKS
 import com.cineforge.app.engine.TRANSFORM_CHANNELS
 import com.cineforge.app.engine.TransitionPlanner
 import com.cineforge.app.engine.animate
@@ -1067,8 +1070,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return 1f
         if (c.width <= 0 || c.height <= 0) return 1f
         val (w, h) = CompositionFactory.canvasSize(p.aspect, 1080)
-        val sx = w.toFloat() / c.width
-        val sy = h.toFloat() / c.height
+        val (pw, ph) = com.cineforge.app.engine.Geometry.pictureSize(transformOf(c), c.width.toFloat(), c.height.toFloat())
+        val sx = w.toFloat() / pw
+        val sy = h.toFloat() / ph
         return kotlin.math.max(sx, sy) / kotlin.math.min(sx, sy)
     }
 
@@ -1096,7 +1100,116 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun resetTransform() {
         val c = selectedClip ?: return
         lastGradeUndoAt = 0L
-        commitClip(c.copy(transform = ClipTransform(), keyframes = c.keyframes.filterNot { isTransformTrack(it.id) }))
+        // Position / scale / rotation / old crop back to defaults; the crop editor's work stays.
+        commitClip(c.copy(transform = c.transform.geometryOnly(), keyframes = c.keyframes.filterNot { isTransformTrack(it.id) && it.id !in geomTracks }))
+    }
+
+    // ---------------------------------------------------------------- crop & perspective
+
+    /** Crop editor open on this clip: the preview shows its whole warped picture. */
+    var cropEditing by mutableStateOf(false)
+        private set
+    var autoStraightening by mutableStateOf(false)
+        private set
+
+    fun beginCropEdit() {
+        val c = selectedClip ?: return
+        pause()
+        if (!playheadInside(c)) project?.let { p -> p.clips.indexOfFirst { it.id == c.id }.takeIf { it >= 0 }?.let { seek(p.clipStartMs(it) + c.lengthMs / 2) } }
+        cropEditing = true
+        holder.cropEditClipId = c.id
+        redraw()
+    }
+
+    fun endCropEdit() {
+        if (!cropEditing && holder.cropEditClipId == null) return
+        cropEditing = false
+        holder.cropEditClipId = null
+        redraw()
+    }
+
+    /** Display-oriented source size of a clip (falls back to the movie frame). */
+    fun sourceSize(c: VideoClip): Pair<Float, Float> {
+        val (cw, ch) = CompositionFactory.canvasSize(project?.aspect ?: Project.ASPECT_16_9, 1080)
+        return (if (c.width > 0) c.width else cw).toFloat() to (if (c.height > 0) c.height else ch).toFloat()
+    }
+
+    private val geomTracks = listOf("tx.str", "tx.ph", "tx.pv") + CROP_BOX_TRACKS
+
+    /**
+     * Applies an orientation change (rotate / mirror) to the clip, keyframes included: every key
+     * time of the picture-geometry tracks is re-evaluated through [op], so an animated straighten
+     * or crop box turns with the picture.
+     */
+    private fun applyGeometryOp(op: (ClipTransform) -> ClipTransform) {
+        val c = selectedClip ?: return
+        val live = c.keyframes.filter { it.id in geomTracks && it.keys.isNotEmpty() }
+        lastGradeUndoAt = 0L
+        if (live.isEmpty()) {
+            commitClip(c.copy(transform = op(c.transform)))
+            return
+        }
+        val tol = keyTolerance(c)
+        val times = live.flatMap { tr -> tr.keys.map { it.tUs } }.sorted()
+            .fold(mutableListOf<Long>()) { acc, t -> if (acc.isEmpty() || t - acc.last() > tol) acc.add(t); acc }
+        val allTracks = c.keyframes.filter { isTransformTrack(it.id) && it.keys.isNotEmpty() }
+        val values = times.map { t -> op(animate(c.transform, allTracks, t) { TRANSFORM_CHANNELS[it] }) }
+        val newGeom = geomTracks.map { id ->
+            val ch = TRANSFORM_CHANNELS.getValue(id)
+            KeyTrack(id, times.mapIndexed { i, t ->
+                val ease = live.firstNotNullOfOrNull { tr -> tr.keys.firstOrNull { kotlin.math.abs(it.tUs - t) <= tol } }
+                (ease ?: Keyframe(t, 0f)).copy(tUs = t, v = ch.get(values[i]))
+            })
+        }
+        commitClip(c.copy(transform = op(c.transform), keyframes = c.keyframes.filterNot { it.id in geomTracks } + newGeom))
+    }
+
+    fun cropRotate() = applyGeometryOp(Geometry::rotateCw)
+    fun cropMirrorH() = applyGeometryOp(Geometry::mirrorX)
+    fun cropMirrorV() = applyGeometryOp(Geometry::mirrorY)
+
+    /** Locks the crop box to a shape (picture width / height; 0 = free, keeps the box). */
+    fun setCropAspect(aspect: Float, free: Boolean = false) {
+        val c = selectedClip ?: return
+        val t = transformOf(c)
+        val (w, h) = sourceSize(c)
+        val (oW, oH) = Geometry.orientedSize(t, w, h)
+        if (free) { updateTransform(t.copy(cropAspect = 0f)); return }
+        val b = Geometry.boxForAspect(t, oW, oH, aspect)
+        lastGradeUndoAt = 0L
+        updateTransform(t.copy(cropAspect = aspect, cropX0 = b[0], cropY0 = b[1], cropX1 = b[2], cropY1 = b[3]))
+    }
+
+    /** Crop editor Reset: picture geometry back to the original (Ken Burns / position kept). */
+    fun resetCrop() {
+        val c = selectedClip ?: return
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(transform = c.transform.withoutGeometry(), keyframes = c.keyframes.filterNot { it.id in geomTracks }))
+    }
+
+    /** Levels the picture (and makes verticals upright when they clearly converge) from the frame under the playhead. */
+    fun autoStraighten() {
+        val c = selectedClip ?: return
+        if (autoStraightening) return
+        if (!playheadInside(c)) { message = "Move the playhead over the clip first"; return }
+        pause()
+        val t = transformOf(c)
+        val srcUs = playheadSourceUs(c)
+        autoStraightening = true
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.Default) {
+                runCatching { AutoStraighten.analyze(ctx, Uri.parse(c.uri), c.isImage, srcUs, t) }.getOrNull()
+            }
+            autoStraightening = false
+            if (r == null) { message = "No clear straight lines found in this frame"; return@launch }
+            val now = selectedClip?.takeIf { it.id == c.id } ?: return@launch
+            lastGradeUndoAt = 0L
+            updateTransform(transformOf(now).copy(straighten = r.straighten, perspV = r.perspV ?: transformOf(now).perspV))
+            message = buildString {
+                append("Levelled ").append("%+.1f°".format(r.straighten))
+                if (r.perspV != null) append(" · verticals ").append("%+.1f°".format(r.perspV))
+            }
+        }
     }
 
     // ---- copy / paste / presets
@@ -1256,9 +1369,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // Mask centre and size in the movie frame → source fractions (inverse mapping s = A·p + t).
         val px = m.cx * a.canvasW
         val py = m.cy * a.canvasH
-        val sx = map.a * px + map.b * py + map.tx
-        val sy = map.c * px + map.d * py + map.ty
-        val k = kotlin.math.sqrt(kotlin.math.abs(map.a * map.d - map.b * map.c))
+        val src = map.toSource(px.toDouble(), py.toDouble())
+        val sx = src[0].toFloat()
+        val sy = src[1].toFloat()
+        val k = map.scaleAt(px.toDouble(), py.toDouble()).toFloat()
         val shaped = m.kind == MaskType.RADIAL || m.kind == MaskType.RECT
         val bwPx = (if (shaped) 2f * m.rx else 0.3f) * a.canvasH * k
         val bhPx = (if (shaped) 2f * m.ry else 0.3f) * a.canvasH * k

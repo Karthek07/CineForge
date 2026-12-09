@@ -19,6 +19,7 @@ enum class Glyph {
     DUPLICATE, LEFT, RIGHT, DELETE, FADE, POSITION, MIC, FOLDER, EXTRACT, AI, CLOSE, PLAY, PAUSE,
     UNDO, REDO, COMPARE, CHECK, BACK, SETTINGS, RATIO, MORE, SEARCH, TRANSITION,
     CURVES, MASK, PRESET, COPY, PASTE, TRANSFORM, KEYFRAME, STABILIZE,
+    CROP, ROTATE, FLIP_H, FLIP_V, LEVEL, KEY_H, KEY_V,
 }
 
 @Composable
@@ -125,6 +126,32 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier, color: Color = White, strokeWidt
                 path { m(3f, 9f); quadraticTo(1.5f * u, 12f * u, 3f * u, 15f * u) }
                 path { m(21f, 9f); quadraticTo(22.5f * u, 12f * u, 21f * u, 15f * u) }
             }
+            Glyph.CROP -> {
+                path { m(7f, 3f); l(7f, 17f); l(21f, 17f) }
+                path { m(3f, 7f); l(17f, 7f); l(17f, 21f) }
+            }
+            Glyph.ROTATE -> {
+                path { m(5f, 9f); l(5f, 20f); l(16f, 20f); l(16f, 9f); close() }
+                path { m(9f, 5f); quadraticTo(16f * u, 3f * u, 19f * u, 8f * u) }
+                path { m(19.5f, 4.5f); l(19f, 8f); l(15.5f, 7.5f) }
+            }
+            Glyph.FLIP_H -> {
+                line(12f, 3f, 12f, 21f, 1.2f)
+                path { m(9f, 6f); l(3f, 18f); l(9f, 18f); close() }
+                path(fill = true) { m(15f, 6f); l(21f, 18f); l(15f, 18f); close() }
+            }
+            Glyph.FLIP_V -> {
+                line(3f, 12f, 21f, 12f, 1.2f)
+                path { m(6f, 9f); l(18f, 3f); l(18f, 9f); close() }
+                path(fill = true) { m(6f, 15f); l(18f, 21f); l(18f, 15f); close() }
+            }
+            Glyph.LEVEL -> {
+                circle(12f, 12f, 8.5f)
+                line(5f, 14f, 19f, 10f)
+                line(12f, 3.5f, 12f, 6f); line(12f, 18f, 12f, 20.5f)
+            }
+            Glyph.KEY_H -> path { m(4f, 6f); l(20f, 3f); l(20f, 21f); l(4f, 18f); close() }
+            Glyph.KEY_V -> path { m(6f, 4f); l(18f, 4f); l(21f, 20f); l(3f, 20f); close() }
             Glyph.KEYFRAME -> path { m(12f, 4f); l(20f, 12f); l(12f, 20f); l(4f, 12f); close() }
             Glyph.CURVES -> {
                 line(4f, 4f, 4f, 20f, 1.2f); line(4f, 20f, 20f, 20f, 1.2f)

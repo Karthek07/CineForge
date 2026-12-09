@@ -32,12 +32,9 @@ object CompositionFactory {
     /** Canvas size for the project's aspect ratio, [shortSide] px on the short edge, even numbers. */
     fun canvasSize(aspect: String, shortSide: Int): Pair<Int, Int> {
         fun even(v: Float) = ((v / 2f).roundToInt() * 2).coerceAtLeast(2)
-        return when (aspect) {
-            Project.ASPECT_9_16 -> shortSide to even(shortSide * 16f / 9f)
-            Project.ASPECT_1_1 -> shortSide to shortSide
-            Project.ASPECT_239 -> even(shortSide * 2.39f) to shortSide
-            else -> even(shortSide * 16f / 9f) to shortSide
-        }
+        val r = Project.aspectRatio(aspect)
+        // The short edge gets [shortSide]; the long edge follows the ratio.
+        return if (r >= 1f) even(shortSide * r) to shortSide else shortSide to even(shortSide / r)
     }
 
     fun hdrMode(project: Project, keepHdr: Boolean): Int {

@@ -183,13 +183,9 @@ private val TX_DEFS = listOf(
     TxDef("tx.x", "Position X", -1f..1f, 0f, { it.x }, { t, v -> t.copy(x = v) }, ::signedPct),
     TxDef("tx.y", "Position Y", -1f..1f, 0f, { it.y }, { t, v -> t.copy(y = v) }, ::signedPct),
     TxDef("tx.rot", "Rotation", -180f..180f, 0f, { it.rotation }, { t, v -> t.copy(rotation = v) }, { "%.1f°".format(it) }),
-    TxDef("tx.cropL", "Crop left", 0f..0.9f, 0f, { it.cropL }, { t, v -> t.copy(cropL = v) }, ::plainPct),
-    TxDef("tx.cropR", "Crop right", 0f..0.9f, 0f, { it.cropR }, { t, v -> t.copy(cropR = v) }, ::plainPct),
-    TxDef("tx.cropT", "Crop top", 0f..0.9f, 0f, { it.cropT }, { t, v -> t.copy(cropT = v) }, ::plainPct),
-    TxDef("tx.cropB", "Crop bottom", 0f..0.9f, 0f, { it.cropB }, { t, v -> t.copy(cropB = v) }, ::plainPct),
 )
 
-/** Position / scale / rotation / crop with keyframes, plus one-tap Ken Burns moves. */
+/** Position / scale / rotation with keyframes, plus one-tap Ken Burns moves. */
 @Composable
 fun TransformPanel(vm: EditorViewModel, c: VideoClip) {
     var sel by remember { mutableIntStateOf(0) }
@@ -211,15 +207,15 @@ fun TransformPanel(vm: EditorViewModel, c: VideoClip) {
             item { Pill("Ken Burns out", false) { vm.kenBurns(zoomIn = false) } }
             item { Pill("Fill frame", false) { vm.updateTransform(vm.transformOf(c).copy(scale = vm.fillScale(c), x = 0f, y = 0f)) } }
             item { Pill("Fit", false) { vm.updateTransform(vm.transformOf(c).copy(scale = 1f, x = 0f, y = 0f)) } }
-            item { Pill("Flip H", t.flipH) { vm.updateTransform(vm.transformOf(c).copy(flipH = !t.flipH)) } }
-            item { Pill("Flip V", t.flipV) { vm.updateTransform(vm.transformOf(c).copy(flipV = !t.flipV)) } }
+            item { Pill("Flip H", t.mirrorH != t.flipH) { vm.cropMirrorH() } }
+            item { Pill("Flip V", t.mirrorV != t.flipV) { vm.cropMirrorV() } }
         }
     }
 }
 
 // ================================================================== transform on-preview handles
 
-private fun frameRectOf(box: Size, aspect: Float): Rect {
+internal fun frameRectOf(box: Size, aspect: Float): Rect {
     if (box.width <= 0f || box.height <= 0f) return Rect.Zero
     val boxAspect = box.width / box.height
     val (fw, fh) = if (boxAspect > aspect) box.height * aspect to box.height else box.width to box.width / aspect
@@ -261,8 +257,9 @@ fun TransformOverlay(vm: EditorViewModel, modifier: Modifier) {
     val c = vm.selectedClip ?: return
     val (cw, ch) = CompositionFactory.canvasSize(p.aspect, 1080)
     val aspect = cw.toFloat() / ch
-    val clipAspect = if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height else aspect
     val tNow by rememberUpdatedState(vm.transformOf(c))
+    // The picture is the crop editor's box (its shape), placed by position / scale / rotation.
+    val clipAspect = vm.sourceSize(c).let { (w, h) -> com.cineforge.app.engine.Geometry.pictureSize(tNow, w, h) }.let { it.first / it.second }
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
 

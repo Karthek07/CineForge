@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,7 +86,7 @@ enum class Tool(val label: String) {
     LENS("Lens"), CINEMA("Cinema"), CURVES("Curves"), MASKS("Masks"), PRESETS("Presets"),
     CLIP_TRIM("Trim clip"), CLIP_SPEED("Speed"), CLIP_VOLUME("Clip volume"),
     AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
-    VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"),
+    VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
 }
 
 class ParamDef(
@@ -159,6 +160,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
     val d = GradeParams()
     toolKeyIds(tool).takeIf { it.isNotEmpty() }?.let { vm.dropKeys(it) }
     if (tool == Tool.TRANSFORM) { vm.resetTransform(); return }
+    if (tool == Tool.CROP) { vm.resetCrop(); return }
     if (tool == Tool.KEYFRAMES) {
         vm.selectedClip?.let { c -> vm.lanes(c).map { it.id }.takeIf { it.isNotEmpty() }?.let { vm.clearKeys(*it.toTypedArray()) } }
         return
@@ -189,7 +191,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.AUDIO_POSITION -> vm.selectedAudio?.let { vm.setAudioOffset(it.id, 0L) }
         Tool.VOICE -> Unit
         Tool.TRANSITION -> vm.selectedCut?.let { vm.setTransition(it, null) }
-        Tool.TRANSFORM, Tool.KEYFRAMES -> Unit
+        Tool.TRANSFORM, Tool.KEYFRAMES, Tool.CROP -> Unit
         Tool.STABILIZE -> vm.selectedClip?.let { c -> c.stab?.let { vm.setStab(c.id, StabSettings(data = it.data, rangeStartMs = it.rangeStartMs, rangeEndMs = it.rangeEndMs)) } }
     }
 }
@@ -496,15 +498,19 @@ private fun ColorWheel(label: String, hue: Float, amount: Float, onChange: (Floa
 
 @Composable
 fun CinemaPanel(vm: EditorViewModel) {
-    val bars = listOf(0f to "Off", 1.85f to "1.85", 2.0f to "2.00", 2.39f to "2.39", 2.76f to "2.76")
-    val aspects = listOf(Project.ASPECT_16_9, Project.ASPECT_9_16, Project.ASPECT_1_1, Project.ASPECT_239)
+    // 1.33 = 4:3 pillarbox (bars at the sides on a wider frame), the rest are letterboxes.
+    val bars = listOf(0f to "Off", 1.33f to "1.33", 1.85f to "1.85", 2.0f to "2.00", 2.39f to "2.39", 2.76f to "2.76")
+    val aspects = listOf(
+        Project.ASPECT_16_9, Project.ASPECT_9_16, Project.ASPECT_239, Project.ASPECT_1_1,
+        Project.ASPECT_4_3, Project.ASPECT_3_4, Project.ASPECT_4_5,
+    )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 14.dp, start = 18.dp, end = 18.dp)) {
-        Text("Cinema bars (letterbox)", fontSize = 13.sp, color = Muted)
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Cinema bars", fontSize = 13.sp, color = Muted)
+        Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             bars.forEach { (v, l) -> Pill(l, vm.params.bars == v) { vm.update(vm.params.copy(bars = v)) } }
         }
         Text("Movie frame", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 18.dp))
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             aspects.forEach { a -> Pill(a, vm.project?.aspect == a) { vm.setAspect(a) } }
         }
     }

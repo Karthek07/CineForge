@@ -283,6 +283,14 @@ internal fun maskChannel(id: String): Channel<GradeParams>? {
  * Where the clip sits in the movie frame. Position is in frame widths / heights from the centre
  * (y down), [scale] 1 = fit inside the frame, [rotation] in degrees clockwise, crop in fractions of
  * the clip's own picture.
+ *
+ * Picture geometry (the crop editor) happens first, in the clip's own picture: [quarter] turns
+ * (90° clockwise each) and [mirrorH]/[mirrorV], then [straighten] (degrees clockwise) and the
+ * keystone [perspH]/[perspV] (degrees of a virtual camera turn: + widens the right / the top), all
+ * as ONE projective warp. The crop rectangle [cropX0]..[cropY1] is in fractions of the oriented
+ * picture, measured in the warped image; with [autoFill] it shrinks (about its centre, keeping its
+ * shape) on every frame so no empty corners ever show. The cropped picture is what gets fitted /
+ * scaled / moved by the values above, so Ken Burns, stabilization and tracking all work on top.
  */
 @Serializable
 data class ClipTransform(
@@ -296,8 +304,38 @@ data class ClipTransform(
     val cropB: Float = 0f,
     val flipH: Boolean = false,
     val flipV: Boolean = false,
+    val straighten: Float = 0f,
+    val perspH: Float = 0f,
+    val perspV: Float = 0f,
+    val cropX0: Float = 0f,
+    val cropY0: Float = 0f,
+    val cropX1: Float = 1f,
+    val cropY1: Float = 1f,
+    val quarter: Int = 0,
+    val mirrorH: Boolean = false,
+    val mirrorV: Boolean = false,
+    /** Locked crop shape (picture width / height), 0 = free. Editor setting, not animated. */
+    val cropAspect: Float = 0f,
+    val autoFill: Boolean = true,
 ) {
     val isIdentity: Boolean get() = this == ClipTransform()
+
+    /** True when the crop editor changed anything. */
+    val hasGeometry: Boolean get() = straighten != 0f || perspH != 0f || perspV != 0f || quarter % 4 != 0 ||
+        mirrorH || mirrorV || cropX0 != 0f || cropY0 != 0f || cropX1 != 1f || cropY1 != 1f
+
+    /** Only the crop editor's values (position / scale / rotation / old crop back to defaults). */
+    fun geometryOnly() = ClipTransform(
+        straighten = straighten, perspH = perspH, perspV = perspV,
+        cropX0 = cropX0, cropY0 = cropY0, cropX1 = cropX1, cropY1 = cropY1,
+        quarter = quarter, mirrorH = mirrorH, mirrorV = mirrorV, cropAspect = cropAspect, autoFill = autoFill,
+    )
+
+    /** Same picture with the crop editor reset (position / scale / Ken Burns kept). */
+    fun withoutGeometry() = copy(
+        straighten = 0f, perspH = 0f, perspV = 0f, cropX0 = 0f, cropY0 = 0f, cropX1 = 1f, cropY1 = 1f,
+        quarter = 0, mirrorH = false, mirrorV = false, cropAspect = 0f, autoFill = true,
+    )
 }
 
 val TRANSFORM_CHANNELS: Map<String, Channel<ClipTransform>> = listOf<Channel<ClipTransform>>(
@@ -309,7 +347,17 @@ val TRANSFORM_CHANNELS: Map<String, Channel<ClipTransform>> = listOf<Channel<Cli
     Channel("tx.cropT", "Crop top", get = { it.cropT }, set = { t, v -> t.copy(cropT = v) }),
     Channel("tx.cropR", "Crop right", get = { it.cropR }, set = { t, v -> t.copy(cropR = v) }),
     Channel("tx.cropB", "Crop bottom", get = { it.cropB }, set = { t, v -> t.copy(cropB = v) }),
+    Channel("tx.str", "Straighten", get = { it.straighten }, set = { t, v -> t.copy(straighten = v) }),
+    Channel("tx.ph", "Horizontal perspective", get = { it.perspH }, set = { t, v -> t.copy(perspH = v) }),
+    Channel("tx.pv", "Vertical perspective", get = { it.perspV }, set = { t, v -> t.copy(perspV = v) }),
+    Channel("tx.cx0", "Crop box left", get = { it.cropX0 }, set = { t, v -> t.copy(cropX0 = v) }),
+    Channel("tx.cy0", "Crop box top", get = { it.cropY0 }, set = { t, v -> t.copy(cropY0 = v) }),
+    Channel("tx.cx1", "Crop box right", get = { it.cropX1 }, set = { t, v -> t.copy(cropX1 = v) }),
+    Channel("tx.cy1", "Crop box bottom", get = { it.cropY1 }, set = { t, v -> t.copy(cropY1 = v) }),
 ).associateBy { it.id }
+
+/** Crop-box tracks, keyed together (Resolve-style) so the box moves as one. */
+val CROP_BOX_TRACKS = listOf("tx.cx0", "tx.cy0", "tx.cx1", "tx.cy1")
 
 fun isTransformTrack(id: String) = id.startsWith("tx.")
 

@@ -62,7 +62,7 @@ import kotlin.math.min
 
 private class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
-private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE)
+private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE, Tool.CROP)
 private val AUDIO_TOOLS = setOf(Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION)
 private val GRADE_TOOLS = setOf(
     Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
@@ -107,6 +107,11 @@ fun EditorScreen(vm: EditorViewModel) {
         if (t in AUDIO_TOOLS && vm.selection !is Selection.Audio) tool = null
         if (vm.selection is Selection.Cut) tool = Tool.TRANSITION
         else if (t == Tool.TRANSITION) tool = null
+    }
+
+    // The crop editor shows the clip's whole (warped) picture while it is open.
+    LaunchedEffect(tool, vm.selectedClip?.id) {
+        if (tool == Tool.CROP && vm.selectedClip != null) vm.beginCropEdit() else vm.endCropEdit()
     }
 
     // Masks belong to the grade being edited: pick that grade's first mask when the target changes.
@@ -302,6 +307,9 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
         if (tool == Tool.TRANSFORM && vm.selectedClip != null) {
             TransformOverlay(vm, Modifier.fillMaxSize())
         }
+        if (tool == Tool.CROP && vm.selectedClip != null) {
+            CropOverlay(vm, Modifier.fillMaxSize())
+        }
         ScopeOverlay(vm, Modifier.align(Alignment.TopStart).padding(8.dp))
         if (vm.project?.clips?.isNotEmpty() == true) {
             ScopeButton(vm, Modifier.align(Alignment.BottomStart).padding(12.dp))
@@ -374,6 +382,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     ToolItem("Speed", Glyph.SPEED, enabled = !clip.isImage) { onTool(Tool.CLIP_SPEED) },
                     ToolItem("Volume", Glyph.VOLUME, enabled = !clip.isImage) { onTool(Tool.CLIP_VOLUME) },
                     ToolItem("Stabilize", Glyph.STABILIZE, enabled = !clip.isImage) { onTool(Tool.STABILIZE) },
+                    ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) }
                     ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
                     ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
                     ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
@@ -497,6 +506,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.TRANSITION -> vm.selectedCut?.let { id -> PanelShell(t.label, reset, onDone) { TransitionPanel(vm, id) } }
         Tool.TRANSFORM -> vm.selectedClip?.let { c -> PanelShell("Transform · keyframes", reset, onDone) { TransformPanel(vm, c) } }
         Tool.STABILIZE -> vm.selectedClip?.let { c -> PanelShell("Stabilize · ${vm.gradeTargetLabel}", reset, onDone) { StabilizePanel(vm, c) } }
+        Tool.CROP -> vm.selectedClip?.let { c -> PanelShell("Crop · perspective", reset, onDone) { CropPanel(vm, c) } }
         Tool.KEYFRAMES -> vm.selectedClip?.let { c -> PanelShell("Keyframes · ${vm.gradeTargetLabel}", reset, onDone) { KeyframesPanel(vm, c) } }
     }
 }

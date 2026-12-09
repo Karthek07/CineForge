@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,11 +97,18 @@ fun HomeScreen(vm: EditorViewModel) {
                     }
                     Text("New project", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Bg, modifier = Modifier.padding(top = 10.dp))
                 }
-                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AspectCard("Movie 16:9", Project.ASPECT_16_9, aspect, Modifier.weight(1f)) { aspect = it }
-                    AspectCard("Reel 9:16", Project.ASPECT_9_16, aspect, Modifier.weight(1f)) { aspect = it }
-                    AspectCard("Square 1:1", Project.ASPECT_1_1, aspect, Modifier.weight(1f)) { aspect = it }
-                    AspectCard("Cinema 2.39", Project.ASPECT_239, aspect, Modifier.weight(1f)) { aspect = it }
+                Row(
+                    Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val cardW = Modifier.width(84.dp)
+                    AspectCard("Movie 16:9", Project.ASPECT_16_9, aspect, cardW) { aspect = it }
+                    AspectCard("Reel 9:16", Project.ASPECT_9_16, aspect, cardW) { aspect = it }
+                    AspectCard("Cinema 2.39", Project.ASPECT_239, aspect, cardW) { aspect = it }
+                    AspectCard("Square 1:1", Project.ASPECT_1_1, aspect, cardW) { aspect = it }
+                    AspectCard("Classic 4:3", Project.ASPECT_4_3, aspect, cardW) { aspect = it }
+                    AspectCard("Portrait 3:4", Project.ASPECT_3_4, aspect, cardW) { aspect = it }
+                    AspectCard("Feed 4:5", Project.ASPECT_4_5, aspect, cardW) { aspect = it }
                 }
                 Row(Modifier.padding(top = 26.dp), verticalAlignment = Alignment.Bottom) {
                     Text("Projects", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = White)
@@ -167,12 +176,9 @@ private fun AspectCard(label: String, value: String, current: String, modifier: 
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        val (w, h) = when (value) {
-            Project.ASPECT_9_16 -> 10.dp to 18.dp
-            Project.ASPECT_1_1 -> 15.dp to 15.dp
-            Project.ASPECT_239 -> 24.dp to 10.dp
-            else -> 22.dp to 13.dp
-        }
+        // Icon box with the frame's real proportions, fitted in 24 × 18 dp.
+        val r = Project.aspectRatio(value)
+        val (w, h) = if (r >= 24f / 18f) 24.dp to (24f / r).dp else (18f * r).dp to 18.dp
         Box(Modifier.width(w).height(h).border(1.5.dp, White, RoundedCornerShape(2.dp)))
         Text(label, fontSize = 10.sp, color = White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp), maxLines = 1)
     }

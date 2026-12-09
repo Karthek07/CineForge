@@ -36,20 +36,42 @@ class ClipTransformEffect(
     private val clipId: String,
     private val outWidth: Int,
     private val outHeight: Int,
+    /** Overlays: transparent (premultiplied alpha) outside the picture instead of black. */
+    private val alphaOut: Boolean = false,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        ClipTransformProgram(useHdr, holder, clipId, outWidth, outHeight)
+        ClipTransformProgram(useHdr, holder, clipId, outWidth, outHeight, alphaOut)
 }
 
-/** Inverse mapping output pixel → source pixel, as used by the shader (and by the UI overlay). */
-data class TransformMapping(
-    /** s = (a·px + b·py + tx, c·px + d·py + ty), pixels, y down. */
-    val a: Float, val b: Float, val c: Float, val d: Float, val tx: Float, val ty: Float,
-    /** Source pixels per output pixel. */
-    val footprint: Float,
-    /** Visible source rectangle (after crop), pixels, y down. */
-    val x0: Float, val y0: Float, val x1: Float, val y1: Float,
+/**
+ * Output pixel → source pixel, as used by the shader (and by the UI / tracking). Everything — crop
+ * editor warp, fit, Ken Burns, stabilization — is folded into ONE 3×3 homography [h], so the
+ * picture is resampled once, straight from the decoded frame.
+ */
+class TransformMapping(
+    /** Output px → source px (projective, row-major, y down). */
+    val h: DoubleArray,
+    /** Output px → picture px (affine part only, row-major), for the picture's anti-aliased edges. */
+    val pic: DoubleArray,
+    /** Visible part of the picture (old crop sliders), picture px: x0, y0, x1, y1. */
+    val crop: FloatArray,
+    /** Picture pixels per output pixel. */
+    val picFoot: Float,
 ) {
+    private val hInv: DoubleArray by lazy { Geometry.inv(h) }
+
+    fun toSource(px: Double, py: Double): DoubleArray = Geometry.apply(h, px, py)
+    fun toOutput(sx: Double, sy: Double): DoubleArray = Geometry.apply(hInv, sx, sy)
+
+    /** Source pixels per output pixel around output point (px, py) (√|det J|). */
+    fun scaleAt(px: Double, py: Double): Double {
+        val w = h[6] * px + h[7] * py + h[8]
+        val s = toSource(px, py)
+        val exx = (h[0] - s[0] * h[6]) / w; val exy = (h[3] - s[1] * h[6]) / w
+        val eyx = (h[1] - s[0] * h[7]) / w; val eyy = (h[4] - s[1] * h[7]) / w
+        return kotlin.math.sqrt(kotlin.math.abs(exx * eyy - exy * eyx))
+    }
+
     companion object {
         /**
          * Adds a stabilization correction in front of [m]. The correction maps the source frame to
@@ -61,7 +83,6 @@ data class TransformMapping(
             val k = exp(-st.cs[i]) / z
             val c = cos(st.ca[i]) * k
             val s = sin(st.ca[i]) * k
-            // K = [[c, s], [-s, c]] (already scaled); s = K·s' + (Cc − K·Cc − K·d·Z)
             val ka = c; val kb = s; val kc = -s; val kd = c
             val ccx = srcW / 2f
             val ccy = srcH / 2f
@@ -69,40 +90,51 @@ data class TransformMapping(
             val dy = st.cy[i] * srcH * z
             val ox = ccx - (ka * (ccx + dx) + kb * (ccy + dy))
             val oy = ccy - (kc * (ccx + dx) + kd * (ccy + dy))
-            return m.copy(
-                a = ka * m.a + kb * m.c, b = ka * m.b + kb * m.d,
-                c = kc * m.a + kd * m.c, d = kc * m.b + kd * m.d,
-                tx = ka * m.tx + kb * m.ty + ox, ty = kc * m.tx + kd * m.ty + oy,
-                footprint = m.footprint * k,
-            )
+            val sm = Geometry.affine(ka.toDouble(), kb.toDouble(), kc.toDouble(), kd.toDouble(), ox.toDouble(), oy.toDouble())
+            return TransformMapping(Geometry.mul(sm, m.h), m.pic, m.crop, m.picFoot)
         }
 
-        fun of(t: ClipTransform, srcW: Float, srcH: Float, dstW: Float, dstH: Float): TransformMapping {
-            val fit = min(dstW / srcW, dstH / srcH)
-            val k = t.scale.coerceIn(0.01f, 100f)
+        /**
+         * [edit] = the crop editor's view: the whole oriented, warped picture fitted at
+         * [Geometry.EDIT_ZOOM] with nothing cropped, so the box can be dragged over it.
+         */
+        fun of(t: ClipTransform, srcW: Float, srcH: Float, dstW: Float, dstH: Float, edit: Boolean = false): TransformMapping {
+            val (oW, oH) = Geometry.orientedSize(t, srcW, srcH)
+            val rect = if (edit) doubleArrayOf(-oW / 2.0, -oH / 2.0, oW / 2.0, oH / 2.0)
+            else Geometry.effectiveRect(t, oW, oH)
+            val picW = max(1.0, rect[2] - rect[0]).toFloat()
+            val picH = max(1.0, rect[3] - rect[1]).toFloat()
+            val g0 = Geometry.pictureToSource(t, srcW, srcH, rect)
+            val tt = if (edit) ClipTransform(scale = Geometry.EDIT_ZOOM) else t
+            val fit = min(dstW / picW, dstH / picH)
+            val k = tt.scale.coerceIn(0.01f, 100f)
             val g = 1f / (fit * k)
-            val th = Math.toRadians(t.rotation.toDouble())
+            val th = Math.toRadians(tt.rotation.toDouble())
             val cs = cos(th).toFloat()
             val sn = sin(th).toFloat()
-            val fx = if (t.flipH) -1f else 1f
-            val fy = if (t.flipV) -1f else 1f
-            // Forward: p = Cd + T + R(θ)·F·(k·fit)·(s − Cs)  →  inverse M = g·F·R(−θ).
+            val fx = if (tt.flipH) -1f else 1f
+            val fy = if (tt.flipV) -1f else 1f
+            // Forward: p = Cd + T + R(θ)·F·(k·fit)·(c − Cpic)  →  inverse M = g·F·R(−θ).
             val a = g * fx * cs
             val b = g * fx * sn
             val c = -g * fy * sn
             val d = g * fy * cs
-            val ox = dstW / 2f + t.x * dstW
-            val oy = dstH / 2f + t.y * dstH
-            val tx = srcW / 2f - (a * ox + b * oy)
-            val ty = srcH / 2f - (c * ox + d * oy)
-            val l = t.cropL.coerceIn(0f, 0.95f)
-            val r = t.cropR.coerceIn(0f, 0.95f - l)
-            val tp = t.cropT.coerceIn(0f, 0.95f)
-            val bt = t.cropB.coerceIn(0f, 0.95f - tp)
-            return TransformMapping(
-                a, b, c, d, tx, ty, g,
-                l * srcW, tp * srcH, srcW * (1f - r), srcH * (1f - bt),
-            )
+            val ox = dstW / 2f + tt.x * dstW
+            val oy = dstH / 2f + tt.y * dstH
+            val tx = picW / 2f - (a * ox + b * oy)
+            val ty = picH / 2f - (c * ox + d * oy)
+            val pic = Geometry.affine(a.toDouble(), b.toDouble(), c.toDouble(), d.toDouble(), tx.toDouble(), ty.toDouble())
+            var h = Geometry.mul(g0, pic)
+            val n = h[8]
+            if (kotlin.math.abs(n) > 1e-12) h = DoubleArray(9) { h[it] / n }
+            val crop = if (edit) floatArrayOf(-1e7f, -1e7f, 1e7f, 1e7f) else {
+                val l = tt.cropL.coerceIn(0f, 0.95f)
+                val r = tt.cropR.coerceIn(0f, 0.95f - l)
+                val tp = tt.cropT.coerceIn(0f, 0.95f)
+                val bt = tt.cropB.coerceIn(0f, 0.95f - tp)
+                floatArrayOf(l * picW, tp * picH, picW * (1f - r), picH * (1f - bt))
+            }
+            return TransformMapping(h, pic, crop, g)
         }
     }
 }
@@ -113,6 +145,7 @@ private class ClipTransformProgram(
     private val clipId: String,
     private val outW: Int,
     private val outH: Int,
+    private val alphaOut: Boolean,
 ) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
 
     private val program: GlProgram
@@ -141,7 +174,8 @@ private class ClipTransformProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             val t = holder.transformAt(clipId, presentationTimeUs)
-            var m = TransformMapping.of(t, srcW.toFloat(), srcH.toFloat(), outW.toFloat(), outH.toFloat())
+            val edit = holder.cropEditClipId == clipId
+            var m = TransformMapping.of(t, srcW.toFloat(), srcH.toFloat(), outW.toFloat(), outH.toFloat(), edit)
             holder.stabAt(clipId, presentationTimeUs)?.let { (st, i) ->
                 m = TransformMapping.withStab(m, st, i, srcW.toFloat(), srcH.toFloat())
             }
@@ -149,10 +183,16 @@ private class ClipTransformProgram(
             program.setSamplerTexIdUniform("uTex", inputTexId, 0)
             set("uSrc", srcW.toFloat(), srcH.toFloat())
             set("uDst", outW.toFloat(), outH.toFloat())
-            set("uM", m.a, m.b, m.c, m.d)
-            set("uT", m.tx, m.ty)
-            set("uCrop", m.x0, m.y0, m.x1, m.y1)
-            set("uFoot", m.footprint)
+            val h = m.h
+            set("uH0", h[0].toFloat(), h[1].toFloat(), h[2].toFloat())
+            set("uH1", h[3].toFloat(), h[4].toFloat(), h[5].toFloat())
+            set("uH2", h[6].toFloat(), h[7].toFloat(), h[8].toFloat())
+            val q = m.pic
+            set("uP", q[0].toFloat(), q[1].toFloat(), q[3].toFloat(), q[4].toFloat())
+            set("uPT", q[2].toFloat(), q[5].toFloat())
+            set("uCrop", m.crop[0], m.crop[1], m.crop[2], m.crop[3])
+            set("uPicFoot", m.picFoot)
+            set("uAlpha", if (alphaOut) 1f else 0f)
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
@@ -193,10 +233,14 @@ precision highp float;
 uniform sampler2D uTex;
 uniform vec2 uSrc;
 uniform vec2 uDst;
-uniform vec4 uM;
-uniform vec2 uT;
+uniform vec3 uH0;
+uniform vec3 uH1;
+uniform vec3 uH2;
+uniform vec4 uP;
+uniform vec2 uPT;
 uniform vec4 uCrop;
-uniform float uFoot;
+uniform float uPicFoot;
+uniform float uAlpha;
 varying vec2 vTexCoords;
 
 // source pixel (y down) -> texture coordinate (y up)
@@ -229,40 +273,52 @@ vec4 bicubic(vec2 uv) {
 
 void main() {
   vec2 p = vec2(vTexCoords.x * uDst.x, (1.0 - vTexCoords.y) * uDst.y);
-  vec2 s = vec2(uM.x * p.x + uM.y * p.y, uM.z * p.x + uM.w * p.y) + uT;
+  vec4 none = vec4(0.0, 0.0, 0.0, 1.0 - uAlpha);
 
-  // Analytic edge coverage in output pixels (anti-aliased borders and crop lines).
-  vec2 dist = min(s - uCrop.xy, uCrop.zw - s) / uFoot;
-  float cov = clamp(dist.x + 0.5, 0.0, 1.0) * clamp(dist.y + 0.5, 0.0, 1.0);
-  if (cov <= 0.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  // Picture space (affine): anti-aliased crop box / old crop lines.
+  vec2 c = vec2(uP.x * p.x + uP.y * p.y, uP.z * p.x + uP.w * p.y) + uPT;
+  vec2 dc = min(c - uCrop.xy, uCrop.zw - c) / uPicFoot;
+  float cov = clamp(dc.x + 0.5, 0.0, 1.0) * clamp(dc.y + 0.5, 0.0, 1.0);
 
-  vec4 c;
-  if (uFoot <= 1.0001) {
-    c = bicubic(toUv(s));
-  } else {
-    // Footprint axes in source pixels: columns of the inverse matrix.
-    vec2 ex = vec2(uM.x, uM.z);
-    vec2 ey = vec2(uM.y, uM.w);
-    c = vec4(0.0);
-    if (uFoot <= 2.0) {
-      for (int j = 0; j < 2; j++) {
-        for (int i = 0; i < 2; i++) {
-          vec2 o = (float(i) - 0.5) * 0.5 * ex + (float(j) - 0.5) * 0.5 * ey;
-          c += texture2D(uTex, toUv(s + o));
-        }
+  // Source space (projective): warp + fit + Ken Burns + stabilization in one homography.
+  vec3 q = vec3(p, 1.0);
+  vec3 hs = vec3(dot(uH0, q), dot(uH1, q), dot(uH2, q));
+  if (cov <= 0.0 || hs.z <= 1e-6) { gl_FragColor = none; return; }
+  float iz = 1.0 / hs.z;
+  vec2 s = hs.xy * iz;
+  // Per-pixel footprint (Jacobian columns): keystone squeezes one side and stretches the other.
+  vec2 ex = (vec2(uH0.x, uH1.x) - s * uH2.x) * iz;
+  vec2 ey = (vec2(uH0.y, uH1.y) - s * uH2.y) * iz;
+  vec2 grad = vec2(length(vec2(ex.x, ey.x)), length(vec2(ex.y, ey.y)));
+  vec2 ds = min(s, uSrc - s) / max(grad, vec2(1e-6));
+  cov *= clamp(ds.x + 0.5, 0.0, 1.0) * clamp(ds.y + 0.5, 0.0, 1.0);
+  if (cov <= 0.0) { gl_FragColor = none; return; }
+
+  float foot = max(length(ex), length(ey));
+  vec4 col;
+  if (foot <= 1.0001) {
+    col = bicubic(toUv(s));
+  } else if (foot <= 2.0) {
+    col = vec4(0.0);
+    for (int j = 0; j < 2; j++) {
+      for (int i = 0; i < 2; i++) {
+        vec2 o = (float(i) - 0.5) * 0.5 * ex + (float(j) - 0.5) * 0.5 * ey;
+        col += texture2D(uTex, toUv(s + o));
       }
-      c *= 0.25;
-    } else {
-      for (int j = 0; j < 4; j++) {
-        for (int i = 0; i < 4; i++) {
-          vec2 o = ((float(i) + 0.5) * 0.25 - 0.5) * ex + ((float(j) + 0.5) * 0.25 - 0.5) * ey;
-          c += texture2D(uTex, toUv(s + o));
-        }
-      }
-      c *= 0.0625;
     }
+    col *= 0.25;
+  } else {
+    col = vec4(0.0);
+    for (int j = 0; j < 4; j++) {
+      for (int i = 0; i < 4; i++) {
+        vec2 o = ((float(i) + 0.5) * 0.25 - 0.5) * ex + ((float(j) + 0.5) * 0.25 - 0.5) * ey;
+        col += texture2D(uTex, toUv(s + o));
+      }
+    }
+    col *= 0.0625;
   }
-  gl_FragColor = vec4(c.rgb * cov, 1.0);
+  // Premultiplied: opaque black outside the picture on the main track, transparent on overlays.
+  gl_FragColor = vec4(col.rgb * cov, mix(1.0, cov * col.a, uAlpha));
 }
 """
     }

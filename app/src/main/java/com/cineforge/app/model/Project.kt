@@ -137,5 +137,19 @@ data class Project(
         const val ASPECT_9_16 = "9:16"
         const val ASPECT_1_1 = "1:1"
         const val ASPECT_239 = "2.39:1"
+        const val ASPECT_4_3 = "4:3"
+        const val ASPECT_3_4 = "3:4"
+        const val ASPECT_4_5 = "4:5"
+
+        /** Movie frame width / height. */
+        fun aspectRatio(aspect: String): Float = when (aspect) {
+            ASPECT_9_16 -> 9f / 16f
+            ASPECT_1_1 -> 1f
+            ASPECT_239 -> 2.39f
+            ASPECT_4_3 -> 4f / 3f
+            ASPECT_3_4 -> 3f / 4f
+            ASPECT_4_5 -> 4f / 5f
+            else -> 16f / 9f
+        }
     }
 }
