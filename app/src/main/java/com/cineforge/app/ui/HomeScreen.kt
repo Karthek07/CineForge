@@ -1,0 +1,278 @@
+package com.cineforge.app.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cineforge.app.BuildConfigInfo
+import com.cineforge.app.EditorViewModel
+import com.cineforge.app.model.Project
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun HomeScreen(vm: EditorViewModel) {
+    var aspect by remember { mutableStateOf(Project.ASPECT_16_9) }
+    var showSettings by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Project?>(null) }
+    var deleting by remember { mutableStateOf<Project?>(null) }
+    var showGallery by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
+        if (uris.isNotEmpty()) vm.createProject(uris, aspect)
+    }
+    val systemPicker = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    val newProject = { showGallery = true }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 32.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(span = { GridItemSpan(2) }) {
+            Column {
+                Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(BuildConfigInfo.APP_NAME.uppercase(), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 4.sp, color = White)
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape).background(PanelBg).clickable { showSettings = true },
+                        contentAlignment = Alignment.Center,
+                    ) { GlyphIcon(Glyph.SETTINGS, Modifier.size(20.dp)) }
+                }
+                Column(
+                    Modifier.padding(top = 16.dp).fillMaxWidth().height(120.dp).clip(RoundedCornerShape(18.dp)).background(White)
+                        .clickable(onClick = newProject),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(Bg), contentAlignment = Alignment.Center) {
+                        GlyphIcon(Glyph.ADD, Modifier.size(22.dp), strokeWidth = 2.4f)
+                    }
+                    Text("New project", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Bg, modifier = Modifier.padding(top = 10.dp))
+                }
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AspectCard("Movie 16:9", Project.ASPECT_16_9, aspect, Modifier.weight(1f)) { aspect = it }
+                    AspectCard("Reel 9:16", Project.ASPECT_9_16, aspect, Modifier.weight(1f)) { aspect = it }
+                    AspectCard("Square 1:1", Project.ASPECT_1_1, aspect, Modifier.weight(1f)) { aspect = it }
+                    AspectCard("Cinema 2.39", Project.ASPECT_239, aspect, Modifier.weight(1f)) { aspect = it }
+                }
+                Row(Modifier.padding(top = 26.dp), verticalAlignment = Alignment.Bottom) {
+                    Text("Projects", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = White)
+                    Text("  ${vm.projects.size}", fontSize = 13.sp, color = Muted)
+                }
+                if (vm.projects.isEmpty()) {
+                    Text(
+                        "Your projects appear here and save automatically, even if the app is closed.",
+                        fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
+        }
+        items(vm.projects, key = { it.id }) { p ->
+            ProjectCard(
+                p, vm,
+                onOpen = { vm.openProject(p.id) },
+                onRename = { renaming = p },
+                onDuplicate = { vm.duplicateProject(p.id) },
+                onDelete = { deleting = p },
+            )
+        }
+    }
+
+    renaming?.let { p ->
+        RenameDialog(p.name, onDismiss = { renaming = null }) { name ->
+            vm.renameProject(p.id, name)
+            renaming = null
+        }
+    }
+    deleting?.let { p ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            containerColor = PanelBg,
+            title = { Text("Delete “${p.name}”?", color = White) },
+            text = { Text("The project is removed from Amarudu. Your original videos stay in your gallery.", color = Muted) },
+            confirmButton = { TextButton(onClick = { vm.deleteProject(p.id); deleting = null }) { Text("Delete", color = White) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel", color = Muted) } },
+        )
+    }
+    if (showSettings) SettingsDialog(vm) { showSettings = false }
+    if (showGallery) {
+        GalleryScreen(
+            title = "New project",
+            confirmLabel = "Create",
+            onClose = { showGallery = false },
+            onPicked = { uris ->
+                showGallery = false
+                vm.createProject(uris, aspect)
+            },
+            onSystemPicker = {
+                showGallery = false
+                systemPicker()
+            },
+        )
+    }
+}
+
+@Composable
+private fun AspectCard(label: String, value: String, current: String, modifier: Modifier, onPick: (String) -> Unit) {
+    val selected = value == current
+    Column(
+        modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) ChipSel else PanelBg)
+            .border(1.dp, if (selected) White else LineColor, RoundedCornerShape(14.dp)).clickable { onPick(value) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val (w, h) = when (value) {
+            Project.ASPECT_9_16 -> 10.dp to 18.dp
+            Project.ASPECT_1_1 -> 15.dp to 15.dp
+            Project.ASPECT_239 -> 24.dp to 10.dp
+            else -> 22.dp to 13.dp
+        }
+        Box(Modifier.width(w).height(h).border(1.5.dp, White, RoundedCornerShape(2.dp)))
+        Text(label, fontSize = 10.sp, color = White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp), maxLines = 1)
+    }
+}
+
+@Composable
+private fun ProjectCard(
+    p: Project,
+    vm: EditorViewModel,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Column {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(12.dp)).background(PanelBg).clickable(onClick = onOpen),
+        ) {
+            vm.projectThumbs[p.id]?.let { Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+            Text(
+                p.aspect, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Bg,
+                modifier = Modifier.align(Alignment.TopStart).padding(7.dp).background(White, RoundedCornerShape(3.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+            )
+            Text(
+                fmtTime(p.totalMs()).substringBeforeLast('.'), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = White,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(7.dp).background(Color(0xBF000000), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(p.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${p.clips.size} clip${if (p.clips.size == 1) "" else "s"} · ${relativeDate(p.updatedAt)}",
+                    fontSize = 11.sp, color = Muted, maxLines = 1,
+                )
+            }
+            Box {
+                Box(Modifier.size(30.dp).clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) {
+                    GlyphIcon(Glyph.MORE, Modifier.size(18.dp), color = Color(0xFFBDBDBD))
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = ChipBg) {
+                    DropdownMenuItem(text = { Text("Rename", color = White) }, onClick = { menu = false; onRename() })
+                    DropdownMenuItem(text = { Text("Duplicate", color = White) }, onClick = { menu = false; onDuplicate() })
+                    DropdownMenuItem(text = { Text("Delete", color = White) }, onClick = { menu = false; onDelete() })
+                }
+            }
+        }
+    }
+}
+
+private fun relativeDate(t: Long): String {
+    val diff = System.currentTimeMillis() - t
+    return when {
+        diff < 60_000 -> "just now"
+        diff < 3_600_000 -> "${diff / 60_000} min ago"
+        diff < 86_400_000 -> "${diff / 3_600_000} h ago"
+        diff < 2 * 86_400_000 -> "Yesterday"
+        else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(t))
+    }
+}
+
+@Composable
+private fun SettingsDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
+    var key by remember { mutableStateOf(vm.freesoundKey) }
+    var hf by remember { mutableStateOf(vm.hfToken) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PanelBg,
+        title = { Text("Settings", color = White) },
+        text = {
+            Column {
+                Text("Sound library key (Freesound)", fontSize = 13.sp, color = Muted)
+                OutlinedTextField(
+                    value = key, onValueChange = { key = it }, singleLine = true,
+                    placeholder = { Text("Paste your API key") },
+                    colors = bwFieldColors(),
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Text(
+                    "Free key: freesound.org/apiv2/apply · stored only on this phone.",
+                    fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
+                )
+                Text("Hugging Face token (AI songs)", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 16.dp))
+                OutlinedTextField(
+                    value = hf, onValueChange = { hf = it }, singleLine = true,
+                    placeholder = { Text("hf_…") },
+                    colors = bwFieldColors(),
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Text(
+                    "Free: huggingface.co/settings/tokens → Create new token → Read.",
+                    fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
+                )
+                Text("${BuildConfigInfo.APP_NAME} ${BuildConfigInfo.VERSION}", fontSize = 11.sp, color = Dim, modifier = Modifier.padding(top = 16.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.saveFreesoundKey(key); vm.saveHfToken(hf); onDismiss() }) { Text("Save", color = White) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close", color = Muted) } },
+    )
+}

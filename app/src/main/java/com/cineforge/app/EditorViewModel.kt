@@ -1,0 +1,2187 @@
+@file:OptIn(UnstableApi::class)
+
+package com.cineforge.app
+
+import android.app.Application
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.CompositionPlayer
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
+import com.cineforge.app.audio.AceStep
+import com.cineforge.app.audio.AiMode
+import com.cineforge.app.audio.AiSound
+import com.cineforge.app.audio.GradioClient
+import com.cineforge.app.audio.SoundLibrary
+import com.cineforge.app.audio.StableAudio3
+import com.cineforge.app.audio.SoundResult
+import com.cineforge.app.audio.VoiceRecorder
+import com.cineforge.app.audio.Waveform
+import com.cineforge.app.engine.Channel
+import com.cineforge.app.engine.ClipAnim
+import com.cineforge.app.engine.ClipTiming
+import com.cineforge.app.engine.ClipTransform
+import com.cineforge.app.engine.CompositionFactory
+import com.cineforge.app.engine.Ease
+import com.cineforge.app.engine.KeyTrack
+import com.cineforge.app.engine.Keyframe
+import com.cineforge.app.engine.BoxTrack
+import com.cineforge.app.engine.MaskTrackLink
+import com.cineforge.app.engine.MaskType
+import com.cineforge.app.engine.SubjectTracker
+import com.cineforge.app.engine.StabAnalyzer
+import com.cineforge.app.engine.StabData
+import com.cineforge.app.engine.StabSettings
+import com.cineforge.app.engine.StabSmoother
+import com.cineforge.app.engine.StabTrack
+import com.cineforge.app.engine.TRANSFORM_CHANNELS
+import com.cineforge.app.engine.TransitionPlanner
+import com.cineforge.app.engine.animate
+import com.cineforge.app.engine.gradeChannel
+import com.cineforge.app.engine.isMaskTrack
+import com.cineforge.app.engine.isTransformTrack
+import com.cineforge.app.engine.maskFieldLabel
+import com.cineforge.app.engine.maskTrackId
+import com.cineforge.app.engine.parseMaskTrack
+import com.cineforge.app.engine.valueAt
+import com.cineforge.app.engine.GRADE_CHANNELS
+import com.cineforge.app.engine.keyIndexAt
+import com.cineforge.app.engine.withKey
+import com.cineforge.app.engine.CubeLut
+import com.cineforge.app.engine.GradeParams
+import com.cineforge.app.engine.MAX_MASKS
+import com.cineforge.app.engine.Mask
+import com.cineforge.app.engine.ParamsHolder
+import com.cineforge.app.engine.ScopeMode
+import com.cineforge.app.engine.Scopes
+import com.cineforge.app.model.AudioClip
+import com.cineforge.app.model.MediaProbe
+import com.cineforge.app.model.Project
+import com.cineforge.app.model.ProjectStore
+import com.cineforge.app.model.Transition
+import com.cineforge.app.model.VideoClip
+import com.cineforge.app.engine.TransitionType
+import com.cineforge.app.model.newId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import java.lang.ref.WeakReference
+import kotlin.coroutines.resume
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/** A saved grade ("look preset") the user can apply to any clip or project. */
+@Serializable
+data class GradePreset(val name: String, val grade: GradeParams, val createdAt: Long = System.currentTimeMillis())
+
+enum class ExportQuality(val label: String, val bitsPerPixel: Float) {
+    MAX("Max", 0.40f),
+    HIGH("High", 0.24f),
+    STANDARD("Standard", 0.12f),
+}
+
+sealed interface Selection {
+    data object None : Selection
+    data class Clip(val id: String) : Selection
+    data class Audio(val id: String) : Selection
+    /** The cut just before clip [clipId]. */
+    data class Cut(val clipId: String) : Selection
+}
+
+class EditorViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val ctx: Context get() = getApplication()
+    private val store = ProjectStore(app)
+    private val prefs = app.getSharedPreferences("cineforge", Context.MODE_PRIVATE)
+
+    val holder = ParamsHolder()
+    val player: CompositionPlayer = CompositionPlayer.Builder(app)
+        .experimentalSetEnableReplayableCache(true)
+        .build()
+
+    // ---------------------------------------------------------------- state
+    var projects by mutableStateOf<List<Project>>(emptyList())
+        private set
+    val projectThumbs = mutableStateMapOf<String, ImageBitmap>()
+    var project by mutableStateOf<Project?>(null)
+        private set
+    /** The static grade being edited: the selected clip's own grade (or what it inherits), else the project grade. */
+    val baseParams: GradeParams get() = gradeClip?.let { it.grade ?: project?.grade } ?: project?.grade ?: GradeParams()
+
+    /** What the colour tools show: [baseParams] with the clip's keyframes evaluated at the playhead. */
+    val params: GradeParams
+        get() {
+            val base = baseParams
+            val c = gradeClip ?: return base
+            if (c.maskTracks.isEmpty() && c.keyframes.none { !isTransformTrack(it.id) && it.keys.isNotEmpty() }) return base
+            return holder.evaluate(c.id, base, playheadCompUs(c))
+        }
+
+    /** Like [params] but without tracked masks (what edits are compared against). */
+    private val paramsUntracked: GradeParams
+        get() {
+            val base = baseParams
+            val c = gradeClip ?: return base
+            return holder.evaluate(c.id, base, playheadCompUs(c), tracking = false)
+        }
+
+    /** Composition time (µs) of the playhead, clamped into clip [c]. */
+    fun playheadCompUs(c: VideoClip): Long {
+        val p = project ?: return 0L
+        val i = p.clips.indexOfFirst { it.id == c.id }
+        if (i < 0) return 0L
+        val start = p.clipStartMs(i) * 1000L
+        return (positionMs * 1000L).coerceIn(start, start + max(0L, c.lengthMs * 1000L - 1))
+    }
+
+    /** Clip whose grade the colour tools edit (the selected clip), or null = all clips (project grade). */
+    val gradeClip: VideoClip? get() = selectedClip
+
+    /** "Clip 2" / "All clips": what the colour tools are editing right now. */
+    val gradeTargetLabel: String
+        get() = gradeClip?.let { c -> "Clip ${(project?.clips?.indexOfFirst { it.id == c.id } ?: 0) + 1}" } ?: "All clips"
+
+    var selectedMaskId by mutableStateOf<String?>(null)
+    /** "Show mask": keep the red overlay on. It also shows automatically while a handle is dragged. */
+    var maskOverlay by mutableStateOf(false)
+    var gradeClipboard by mutableStateOf<GradeParams?>(null)
+        private set
+    var presets by mutableStateOf<List<GradePreset>>(emptyList())
+        private set
+    var scopeMode by mutableStateOf(ScopeMode.OFF)
+        private set
+    var scopeImage by mutableStateOf<ImageBitmap?>(null)
+        private set
+    private var previewSurface: WeakReference<SurfaceView>? = null
+    private var scopeJob: Job? = null
+    var selection by mutableStateOf<Selection>(Selection.None)
+        private set
+
+    var isPlaying by mutableStateOf(false)
+        private set
+    var positionMs by mutableLongStateOf(0L)
+        private set
+    val durationMs: Long get() = project?.totalMs() ?: 0L
+    var comparing by mutableStateOf(false)
+        private set
+    var busy by mutableStateOf<String?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+
+    val thumbs = mutableStateMapOf<String, List<ImageBitmap>>()
+    val waves = mutableStateMapOf<String, FloatArray>()
+
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+    private val undoStack = ArrayDeque<Project>()
+    private val redoStack = ArrayDeque<Project>()
+    private var lastGradeUndoAt = 0L
+
+    // export
+    var exportShortSide by mutableIntStateOf(2160)
+    var quality by mutableStateOf(ExportQuality.MAX)
+    var keepHdr by mutableStateOf(true)
+    var exporting by mutableStateOf(false)
+        private set
+    var exportProgress by mutableIntStateOf(0)
+        private set
+    var savedUri by mutableStateOf<Uri?>(null)
+        private set
+    private var transformer: Transformer? = null
+
+    // voice-over
+    private val recorder = VoiceRecorder(app)
+    var isRecording by mutableStateOf(false)
+        private set
+    var recordMs by mutableLongStateOf(0L)
+        private set
+    private var recordStartTimeline = 0L
+    private var recordStartedAt = 0L
+
+    // sound library
+    var freesoundKey by mutableStateOf(prefs.getString("freesound_key", "") ?: "")
+        private set
+    var soundTerms by mutableStateOf<List<String>>(emptyList())
+        private set
+    var soundResults by mutableStateOf<List<SoundResult>>(emptyList())
+        private set
+    var soundLoading by mutableStateOf(false)
+        private set
+    var soundError by mutableStateOf<String?>(null)
+        private set
+    var previewingId by mutableLongStateOf(-1L)
+        private set
+    var downloadingId by mutableLongStateOf(-1L)
+        private set
+    private var previewPlayer: ExoPlayer? = null
+
+    // AI Studio
+    var hfToken by mutableStateOf(prefs.getString("hf_token", "") ?: "")
+        private set
+    var aiHistory by mutableStateOf<List<AiSound>>(emptyList())
+        private set
+    var aiBusy by mutableStateOf(false)
+        private set
+    var aiStatus by mutableStateOf<String?>(null)
+        private set
+    var aiError by mutableStateOf<String?>(null)
+        private set
+    var aiPreviewing by mutableStateOf<String?>(null)
+        private set
+    var lyricsBusy by mutableStateOf(false)
+        private set
+    private var aiJob: Job? = null
+    private val aiDir: File get() = File(ctx.filesDir, "ai").apply { mkdirs() }
+    private val aiJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private var saveJob: Job? = null
+    private var redrawJob: Job? = null
+    private var redrawPending = false
+    private var compositionSet = false
+
+    // stabilization state (declared early: syncHolder reads it)
+    /** Analysis progress (0..1) of clips being analysed, by clip id. */
+    val stabProgress = mutableStateMapOf<String, Float>()
+    private val stabJobs = HashMap<String, Job>()
+    private val stabDataCache = HashMap<String, StabData>()
+    private val stabTracks = HashMap<String, Pair<StabSettings, StabTrack>>()
+    private val stabPending = HashSet<String>()
+    private val trackCache = HashMap<String, BoxTrack>()
+    private val trackLoading = HashSet<String>()
+    private val trackDir: File get() = File(ctx.filesDir, "tracks").apply { mkdirs() }
+
+    init {
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                message = "Preview problem: ${error.errorCodeName}\n${error.message ?: ""}"
+            }
+        })
+        viewModelScope.launch {
+            while (isActive) {
+                if (project != null && compositionSet) positionMs = player.currentPosition
+                if (isRecording) recordMs = System.currentTimeMillis() - recordStartedAt
+                delay(40)
+            }
+        }
+        refreshProjects()
+        prefs.getString("open_project", null)?.let { openProject(it) }
+        loadAiHistory()
+        loadPresets()
+        gradeClipboard = prefs.getString("grade_clipboard", null)?.let {
+            runCatching { aiJson.decodeFromString(GradeParams.serializer(), it) }.getOrNull()
+        }
+    }
+
+    // ---------------------------------------------------------------- projects
+
+    fun refreshProjects() {
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) { store.list() }
+            projects = list
+            list.forEach { p ->
+                if (!projectThumbs.containsKey(p.id)) {
+                    val bmp = withContext(Dispatchers.IO) {
+                        runCatching { BitmapFactory.decodeFile(store.thumbFile(p.id).absolutePath) }.getOrNull()
+                    }
+                    if (bmp != null) projectThumbs[p.id] = bmp.asImageBitmap()
+                }
+            }
+        }
+    }
+
+    fun createProject(uris: List<Uri>, aspect: String) {
+        viewModelScope.launch {
+            val p = Project(name = "Project ${projects.size + 1}", aspect = aspect)
+            withContext(Dispatchers.IO) { store.save(p) }
+            open(p)
+            if (uris.isNotEmpty()) addClips(uris)
+        }
+    }
+
+    fun openProject(id: String) {
+        viewModelScope.launch {
+            val p = withContext(Dispatchers.IO) { store.load(id) }
+            if (p == null) {
+                prefs.edit().remove("open_project").apply()
+                return@launch
+            }
+            open(p)
+        }
+    }
+
+    private suspend fun open(p: Project) {
+        undoStack.clear()
+        redoStack.clear()
+        updateUndoFlags()
+        selection = Selection.None
+        project = p
+        syncHolder(p)
+        holder.lut = null
+        holder.lutVersion = holder.lutVersion + 1
+        prefs.edit().putString("open_project", p.id).apply()
+        val lutUri = p.lutUri
+        if (lutUri != null) {
+            val lut = withContext(Dispatchers.IO) {
+                runCatching { ctx.contentResolver.openInputStream(Uri.parse(lutUri))?.use { CubeLut.parse(it) } }.getOrNull()
+            }
+            if (lut != null) {
+                holder.lut = lut
+                holder.lutVersion = holder.lutVersion + 1
+            }
+        }
+        positionMs = 0L
+        rebuild(seekTo = 0L)
+        p.clips.forEach { loadThumbs(it) }
+        p.audio.forEach { loadWave(it) }
+    }
+
+    fun closeProject() {
+        saveNow()
+        player.pause()
+        player.stop()
+        compositionSet = false
+        project = null
+        selection = Selection.None
+        prefs.edit().remove("open_project").apply()
+        stopPreview()
+        refreshProjects()
+    }
+
+    fun renameProject(id: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        if (project?.id == id) {
+            project = project?.copy(name = clean)
+            scheduleSave()
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                store.load(id)?.let { store.save(it.copy(name = clean)) }
+            }
+        }
+        projects = projects.map { if (it.id == id) it.copy(name = clean) else it }
+    }
+
+    fun deleteProject(id: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.delete(id) }
+            projectThumbs.remove(id)
+            refreshProjects()
+        }
+    }
+
+    fun duplicateProject(id: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                store.load(id)?.let { p ->
+                    val copy = p.copy(id = newId(), name = p.name + " copy", updatedAt = System.currentTimeMillis())
+                    store.save(copy)
+                    val thumb = store.thumbFile(id)
+                    if (thumb.exists()) thumb.copyTo(store.thumbFile(copy.id), overwrite = true)
+                }
+            }
+            refreshProjects()
+        }
+    }
+
+    fun setAspect(aspect: String) {
+        val p = project ?: return
+        commit(p.copy(aspect = aspect))
+    }
+
+    // ---------------------------------------------------------------- commits, undo, save
+
+    private fun commit(newProject: Project, rebuild: Boolean = true, undoable: Boolean = true) {
+        val old = project ?: return
+        if (undoable) {
+            undoStack.addLast(old)
+            if (undoStack.size > 60) undoStack.removeFirst()
+            redoStack.clear()
+            updateUndoFlags()
+        }
+        project = newProject.copy(updatedAt = System.currentTimeMillis(), transitions = newProject.prunedTransitions())
+        val sel = selection
+        if (sel is Selection.Clip && newProject.clips.none { it.id == sel.id }) selection = Selection.None
+        if (sel is Selection.Audio && newProject.audio.none { it.id == sel.id }) selection = Selection.None
+        if (sel is Selection.Cut && newProject.clips.drop(1).none { it.id == sel.clipId }) selection = Selection.None
+        scheduleSave()
+        if (rebuild) rebuild()
+    }
+
+    private fun updateUndoFlags() {
+        canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
+    }
+
+    fun undo() {
+        val cur = project ?: return
+        val prev = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(cur)
+        updateUndoFlags()
+        project = prev
+        syncHolder(prev)
+        scheduleSave()
+        rebuild()
+    }
+
+    fun redo() {
+        val cur = project ?: return
+        val next = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(cur)
+        updateUndoFlags()
+        project = next
+        syncHolder(next)
+        scheduleSave()
+        rebuild()
+    }
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(400)
+            saveNow()
+        }
+    }
+
+    fun saveNow() {
+        val p = project ?: return
+        viewModelScope.launch(Dispatchers.IO) { runCatching { store.save(p) } }
+    }
+
+    // ---------------------------------------------------------------- composition & playback
+
+    private fun rebuild(seekTo: Long? = null) {
+        val p = project ?: return
+        syncHolder(p)
+        holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
+        val comp = CompositionFactory.build(p, holder, 1080, CompositionFactory.hdrMode(p, keepHdr = true))
+        if (comp == null) {
+            player.stop()
+            compositionSet = false
+            positionMs = 0
+            return
+        }
+        val total = p.totalMs()
+        val pos = (seekTo ?: positionMs).coerceIn(0L, max(0L, total - 1))
+        try {
+            player.setComposition(comp, pos)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            compositionSet = true
+        } catch (e: Exception) {
+            message = "Couldn't build the preview: ${e.message}"
+        }
+        positionMs = pos
+    }
+
+    fun togglePlay() {
+        if (!compositionSet) return
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            if (positionMs >= durationMs - 80) player.seekTo(0)
+            player.play()
+        }
+    }
+
+    fun pause() {
+        if (player.isPlaying) player.pause()
+    }
+
+    fun seek(ms: Long) {
+        if (!compositionSet) return
+        val t = ms.coerceIn(0L, max(0L, durationMs - 1))
+        player.seekTo(t)
+        positionMs = t
+    }
+
+    fun setScrubbing(on: Boolean) {
+        if (compositionSet) runCatching { player.setScrubbingModeEnabled(on) }
+    }
+
+    private fun redraw() {
+        if (player.isPlaying || !compositionSet) return
+        if (redrawJob?.isActive == true) {
+            redrawPending = true
+            return
+        }
+        redrawJob = viewModelScope.launch {
+            do {
+                redrawPending = false
+                runCatching { player.experimentalRedrawLastFrame() }
+                delay(40)
+            } while (redrawPending)
+        }
+    }
+
+    // ---------------------------------------------------------------- grading
+
+    private fun syncHolder(p: Project) {
+        holder.params = p.grade
+        holder.clipParams = p.clips.mapNotNull { c -> c.grade?.let { c.id to it } }.toMap()
+        val plan = TransitionPlanner.plan(p)
+        val (cw, ch) = CompositionFactory.canvasSize(p.aspect, 1080)
+        holder.anim = p.clips.mapIndexed { i, c ->
+            val ct = plan[i]
+            val speed = if (c.isImage) 1f else c.speed
+            val ramp = if (c.isImage) null else TransitionPlanner.rampSegments(c, ct)
+            val timing = if (ramp != null) {
+                ClipTiming.withRamp(ct.clipStartUs, ct.clipLengthUs, c.startMs * 1000L, speed, ramp.first, ramp.second)
+            } else {
+                ClipTiming(ct.clipStartUs, ct.clipLengthUs, c.startMs * 1000L, speed)
+            }
+            val live = c.keyframes.filter { it.keys.isNotEmpty() }
+            c.id to ClipAnim(
+                timing = timing,
+                gradeTracks = live.filterNot { isTransformTrack(it.id) },
+                transform = c.transform,
+                transformTracks = live.filter { isTransformTrack(it.id) },
+                stab = if (c.stab?.active == true) stabTracks[c.id]?.second else null,
+                srcW = (if (c.width > 0) c.width else cw).toFloat(),
+                srcH = (if (c.height > 0) c.height else ch).toFloat(),
+                canvasW = cw.toFloat(),
+                canvasH = ch.toFloat(),
+                maskTracks = c.maskTracks.mapNotNull { l -> synchronized(trackCache) { trackCache[l.data] }?.let { l to it } },
+            )
+        }.toMap()
+        ensureStab(p)
+        ensureTracks(p)
+    }
+
+    // ---------------------------------------------------------------- stabilization
+
+    private val stabDir: File get() = File(ctx.filesDir, "stab").apply { mkdirs() }
+
+    /** (Re)computes the correction of every stabilized clip whose settings changed, in the background. */
+    private fun ensureStab(p: Project) {
+        for (c in p.clips) {
+            val s = c.stab ?: continue
+            val file = s.data ?: continue
+            if (!s.active || stabTracks[c.id]?.first == s) continue
+            val key = c.id + "|" + s.hashCode()
+            if (!stabPending.add(key)) continue
+            viewModelScope.launch {
+                val track = withContext(Dispatchers.Default) {
+                    val data = synchronized(stabDataCache) { stabDataCache[file] } ?: StabData.load(File(stabDir, file))?.also {
+                        synchronized(stabDataCache) { stabDataCache[file] = it }
+                    }
+                    data?.let { StabSmoother.build(it, s) }
+                }
+                stabPending.remove(key)
+                if (track == null) {
+                    message = "Stabilization data for this clip is missing. Analyze it again."
+                    return@launch
+                }
+                // Only keep it if the clip still wants these settings (a newer job may be running).
+                val cur = project?.clips?.firstOrNull { it.id == c.id }?.stab
+                if (cur == s) {
+                    stabTracks[c.id] = s to track
+                    project?.let { syncHolder(it) }
+                    redraw()
+                }
+            }
+        }
+    }
+
+    /** Decodes the clip, tracks the camera motion and stores it; then the clip is stabilized (Smooth). */
+    fun analyzeStab(clipId: String) {
+        val c = project?.clips?.firstOrNull { it.id == clipId } ?: return
+        if (c.isImage || stabJobs[clipId]?.isActive == true) return
+        pause()
+        val file = "stab_" + (c.uri + "|" + c.startMs + "|" + c.endMs).hashCode().toUInt().toString(16) + ".bin"
+        stabProgress[clipId] = 0f
+        stabJobs[clipId] = viewModelScope.launch {
+            try {
+                val data = withContext(Dispatchers.Default) {
+                    val job = coroutineContext[Job]
+                    var last = -1f
+                    StabAnalyzer.analyze(
+                        ctx, Uri.parse(c.uri), c.startMs * 1000L, c.endMs * 1000L,
+                        onProgress = { f ->
+                            if (f - last >= 0.01f) {
+                                last = f
+                                viewModelScope.launch { stabProgress[clipId] = f }
+                            }
+                        },
+                        isCancelled = { job?.isActive == false },
+                    )
+                }
+                if (data.size < 3) {
+                    message = "Couldn't read enough frames from this clip to stabilize it."
+                    return@launch
+                }
+                withContext(Dispatchers.IO) { data.save(File(stabDir, file)) }
+                synchronized(stabDataCache) { stabDataCache[file] = data }
+                val now = project?.clips?.firstOrNull { it.id == clipId } ?: return@launch
+                val base = now.stab ?: StabSettings()
+                val s = base.copy(
+                    mode = if (base.mode == StabSettings.MODE_OFF) StabSettings.MODE_SMOOTH else base.mode,
+                    data = file, rangeStartMs = c.startMs, rangeEndMs = c.endMs,
+                )
+                lastGradeUndoAt = 0L
+                commitClip(now.copy(stab = s))
+                message = "Clip stabilized (${data.size} frames analysed)"
+            } catch (e: StabAnalyzer.Cancelled) {
+                // user cancelled
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                message = "Couldn't analyse this clip: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                stabProgress.remove(clipId)
+                stabJobs.remove(clipId)
+            }
+        }
+    }
+
+    fun cancelStab(clipId: String) {
+        stabJobs[clipId]?.cancel()
+    }
+
+    /** True when the clip was trimmed beyond the part that was analysed. */
+    fun stabNeedsReanalysis(c: VideoClip): Boolean {
+        val s = c.stab ?: return false
+        if (s.data == null) return false
+        return c.startMs < s.rangeStartMs - 40 || c.endMs > s.rangeEndMs + 40
+    }
+
+    /** Changes a clip's stabilization settings (slider drags are grouped into one undo step). */
+    fun setStab(clipId: String, s: StabSettings) {
+        val p = project ?: return
+        val now = System.currentTimeMillis()
+        val pushUndo = now - lastGradeUndoAt > 1500
+        lastGradeUndoAt = now
+        val next = p.copy(clips = p.clips.map { if (it.id == clipId) it.copy(stab = s) else it })
+        commit(next, rebuild = false, undoable = pushUndo)
+        syncHolder(next)
+        redraw()
+    }
+
+    /** Applies [g] to the current grade target (selected clip, or all clips). */
+    fun update(g: GradeParams) {
+        val p = project ?: return
+        val now = System.currentTimeMillis()
+        val pushUndo = now - lastGradeUndoAt > 1500
+        lastGradeUndoAt = now
+        val clip = gradeClip
+        val next = if (clip != null) {
+            // Values that are keyframed on this clip get a key at the playhead; the rest stay static.
+            val shown = paramsUntracked
+            val (newBase, written) = writeAnimated(stripTracking(g, clip, shown), shown, baseParams, clip, ::gradeChannel)
+            // Keys and tracking of masks that no longer exist go with them.
+            val tracks = written.filter { tr -> parseMaskTrack(tr.id)?.let { (mid, _) -> newBase.masks.any { it.id == mid } } ?: true }
+            val links = clip.maskTracks.filter { l -> newBase.masks.any { it.id == l.maskId } }
+            p.copy(clips = p.clips.map { if (it.id == clip.id) it.copy(grade = newBase, keyframes = tracks, maskTracks = links) else it })
+        } else p.copy(grade = g)
+        commit(next, rebuild = false, undoable = pushUndo)
+        syncHolder(project ?: next)
+        redraw()
+    }
+
+    fun resetAll() = update(GradeParams())
+
+    // ---------------------------------------------------------------- keyframes
+
+    /** Half a frame of the clip, in source µs: two keys closer than this are the same key. */
+    private fun keyTolerance(c: VideoClip): Long = (500_000f / c.fps.coerceIn(1f, 240f)).toLong().coerceAtLeast(2_000L)
+
+    /** Source time under the playhead for clip [c] (clamped to the clip). */
+    fun playheadSourceUs(c: VideoClip): Long {
+        val p = project ?: return 0L
+        val i = p.clips.indexOfFirst { it.id == c.id }
+        if (i < 0) return c.startMs * 1000L
+        return c.sourceUsAt(positionMs - p.clipStartMs(i))
+    }
+
+    /** True when the playhead is over clip [c]. */
+    fun playheadInside(c: VideoClip): Boolean {
+        val p = project ?: return false
+        val i = p.clips.indexOfFirst { it.id == c.id }
+        if (i < 0) return false
+        val local = positionMs - p.clipStartMs(i)
+        return local >= 0 && local <= c.lengthMs
+    }
+
+    /**
+     * Applies an edit to a parameter set that may be keyframed: every animated channel whose value
+     * changed gets a key at the playhead, and the static values keep their old value for those
+     * channels. Returns the new static set and the clip's new tracks.
+     */
+    private fun <T> writeAnimated(
+        edited: T, shown: T, base: T, clip: VideoClip, lookup: (String) -> Channel<T>?,
+    ): Pair<T, List<KeyTrack>> {
+        val t = playheadSourceUs(clip)
+        val tol = keyTolerance(clip)
+        var newBase = edited
+        val tracks = clip.keyframes.map { tr ->
+            val ch = lookup(tr.id)
+            if (ch == null || tr.keys.isEmpty()) return@map tr
+            newBase = ch.set(newBase, ch.get(base))
+            val nv = ch.get(edited)
+            if (nv != ch.get(shown)) tr.withKey(t, nv, tol) else tr
+        }
+        return newBase to tracks
+    }
+
+    /** UI state of one keyframe button. */
+    data class KeyUi(val animated: Boolean, val onKey: Boolean, val hasPrev: Boolean, val hasNext: Boolean, val ease: Int)
+
+    private fun keyClip(trackId: String): VideoClip? = if (isTransformTrack(trackId)) selectedClip else gradeClip
+
+    fun keyUi(trackId: String): KeyUi {
+        val c = keyClip(trackId) ?: return KeyUi(false, false, false, false, Ease.SMOOTH)
+        val tr = c.track(trackId) ?: return KeyUi(false, false, false, false, Ease.SMOOTH)
+        val t = playheadSourceUs(c)
+        val tol = keyTolerance(c)
+        val i = tr.keyIndexAt(t, tol)
+        val lo = c.startMs * 1000L - tol
+        val hi = c.sourceUsAt(c.lengthMs) + tol
+        return KeyUi(
+            animated = true,
+            onKey = i >= 0 && playheadInside(c),
+            hasPrev = tr.keys.any { it.tUs < t - tol && it.tUs >= lo },
+            hasNext = tr.keys.any { it.tUs > t + tol && it.tUs <= hi },
+            ease = if (i >= 0) tr.keys[i].ease else Ease.SMOOTH,
+        )
+    }
+
+    /** Current (evaluated) value of a channel on its clip. */
+    private fun currentValue(c: VideoClip, trackId: String): Float? =
+        if (isTransformTrack(trackId)) TRANSFORM_CHANNELS[trackId]?.get(transformOf(c))
+        else gradeChannel(trackId)?.get(params)
+
+    /** ◆: adds a key at the playhead, or removes the key that is there. */
+    fun toggleKey(vararg trackIds: String) {
+        val p = project ?: return
+        val c: VideoClip = keyClip(trackIds.first()) ?: run {
+            // Nothing selected: key the clip under the playhead.
+            val i = p.clipIndexAt(positionMs)
+            if (i < 0) return
+            selection = Selection.Clip(p.clips[i].id)
+            p.clips[i]
+        }
+        if (!playheadInside(c)) {
+            message = "Move the playhead over the clip to set a keyframe"
+            return
+        }
+        val t = playheadSourceUs(c)
+        val tol = keyTolerance(c)
+        val on = trackIds.any { id -> c.track(id)?.keyIndexAt(t, tol)?.let { it >= 0 } == true }
+        // Grade keys need the clip to have its own grade (it starts as a copy of the project grade).
+        var grade: GradeParams? = c.grade ?: if (trackIds.any { !isTransformTrack(it) }) p.grade else null
+        var transform = c.transform
+        var tracks = c.keyframes
+        for (id in trackIds) {
+            val v = currentValue(c, id) ?: continue
+            val tr = tracks.firstOrNull { it.id == id } ?: KeyTrack(id)
+            val at = tr.keyIndexAt(t, tol)
+            val nt = if (on) tr.copy(keys = tr.keys.filterIndexed { i, _ -> i != at }) else tr.withKey(t, v, tol)
+            if (nt.keys.isEmpty()) {
+                // Last key removed: the value stays where it is now, as a static value.
+                if (isTransformTrack(id)) TRANSFORM_CHANNELS[id]?.let { transform = it.set(transform, v) }
+                else gradeChannel(id)?.let { ch -> grade = ch.set(grade ?: p.grade, v) }
+                tracks = tracks.filterNot { it.id == id }
+            } else {
+                tracks = if (tracks.any { it.id == id }) tracks.map { if (it.id == id) nt else it } else tracks + nt
+            }
+        }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(grade = grade, transform = transform, keyframes = tracks))
+    }
+
+    /** Removes the keyframe tracks [ids] from the edited clip without changing static values (for Reset). */
+    fun dropKeys(ids: List<String>) {
+        val c = gradeClip ?: return
+        if (c.keyframes.none { it.id in ids }) return
+        val p = project ?: return
+        val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(keyframes = it.keyframes.filterNot { tr -> tr.id in ids }) else it })
+        commit(next, rebuild = false)
+        lastGradeUndoAt = System.currentTimeMillis()
+        syncHolder(next)
+    }
+
+    /** Changes the easing of the key(s) at the playhead on [trackIds]. */
+    fun setKeyEase(ease: Int, vararg trackIds: String) {
+        val c = keyClip(trackIds.first()) ?: return
+        val t = playheadSourceUs(c)
+        val tol = keyTolerance(c)
+        val tracks = c.keyframes.map { tr ->
+            if (tr.id !in trackIds) tr
+            else tr.copy(keys = tr.keys.map { k -> if (kotlin.math.abs(k.tUs - t) <= tol) k.copy(ease = ease) else k })
+        }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = tracks))
+    }
+
+    /** Removes every keyframe of [trackIds] on the clip, keeping the values shown now. */
+    fun clearKeys(vararg trackIds: String) {
+        val p = project ?: return
+        val c = keyClip(trackIds.first()) ?: return
+        var grade: GradeParams? = c.grade
+        var transform = c.transform
+        for (id in trackIds) {
+            val v = currentValue(c, id) ?: continue
+            if (isTransformTrack(id)) TRANSFORM_CHANNELS[id]?.let { transform = it.set(transform, v) }
+            else gradeChannel(id)?.let { ch -> grade = ch.set(grade ?: p.grade, v) }
+        }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(grade = grade, transform = transform, keyframes = c.keyframes.filterNot { it.id in trackIds }))
+    }
+
+    /**
+     * Moves the playhead to the previous ([dir] < 0) or next key on the clip. [trackIds] empty =
+     * any keyframe of the clip.
+     */
+    fun jumpKey(dir: Int, vararg trackIds: String) {
+        val p = project ?: return
+        val c = (if (trackIds.isNotEmpty()) keyClip(trackIds.first()) else selectedClip) ?: return
+        val i = p.clips.indexOfFirst { it.id == c.id }
+        if (i < 0) return
+        val t = playheadSourceUs(c)
+        val tol = keyTolerance(c)
+        val lo = c.startMs * 1000L
+        val hi = c.sourceUsAt(c.lengthMs)
+        val times = c.keyframes.filter { trackIds.isEmpty() || it.id in trackIds }
+            .flatMap { tr -> tr.keys.map { it.tUs } }
+            .filter { it in (lo - tol)..(hi + tol) }
+        val target = if (dir < 0) times.filter { it < t - tol }.maxOrNull() else times.filter { it > t + tol }.minOrNull()
+        if (target == null) return
+        pause()
+        seek(p.clipStartMs(i) + c.localMsOf(target).coerceIn(0L, c.lengthMs))
+    }
+
+    /** Every keyframe time of the selected clip as timeline ms (for the timeline markers). */
+    fun keyTimesOnTimeline(c: VideoClip, startMs: Long): List<Long> =
+        c.keyframes.flatMap { tr -> tr.keys.map { it.tUs } }.distinct()
+            .map { startMs + c.localMsOf(it) }
+            .filter { it >= startMs && it <= startMs + c.lengthMs }
+
+    private fun commitClip(c: VideoClip) {
+        val p = project ?: return
+        val next = p.copy(clips = p.clips.map { if (it.id == c.id) c else it })
+        commit(next, rebuild = false)
+        syncHolder(next)
+        redraw()
+    }
+
+    // ---- keyframe lanes
+
+    /** Display name of a track: "Exposure", "Scale", "Mask 2 · Feather". */
+    fun trackLabel(c: VideoClip, id: String): String {
+        if (isTransformTrack(id)) return TRANSFORM_CHANNELS[id]?.label ?: id
+        parseMaskTrack(id)?.let { (mid, f) ->
+            val masks = (c.grade ?: project?.grade)?.masks.orEmpty()
+            val n = masks.indexOfFirst { it.id == mid }
+            return "Mask ${if (n >= 0) n + 1 else "?"} · ${maskFieldLabel(f)}"
+        }
+        return GRADE_CHANNELS[id]?.label ?: id
+    }
+
+    /** The clip's animated tracks in lane order: transform, grade, masks. */
+    fun lanes(c: VideoClip): List<KeyTrack> {
+        val live = c.keyframes.filter { it.keys.isNotEmpty() }
+        val gradeOrder = GRADE_CHANNELS.keys.toList()
+        return live.filter { isTransformTrack(it.id) }.sortedBy { TRANSFORM_CHANNELS.keys.indexOf(it.id) } +
+            live.filter { !isTransformTrack(it.id) && !isMaskTrack(it.id) }.sortedBy { gradeOrder.indexOf(it.id) } +
+            live.filter { isMaskTrack(it.id) }.sortedBy { it.id }
+    }
+
+    /** Moves the key at [fromUs] on [trackId] to [toUs] (kept between its neighbours). Returns where it landed. */
+    fun moveKey(c: VideoClip, trackId: String, fromUs: Long, toUs: Long): Long {
+        val tr = c.keyframes.firstOrNull { it.id == trackId } ?: return fromUs
+        val i = tr.keys.indexOfFirst { it.tUs == fromUs }
+        if (i < 0) return fromUs
+        val tol = keyTolerance(c)
+        val lo = (tr.keys.getOrNull(i - 1)?.tUs?.plus(2 * tol)) ?: c.startMs * 1000L
+        val hi = (tr.keys.getOrNull(i + 1)?.tUs?.minus(2 * tol)) ?: c.sourceUsAt(c.lengthMs)
+        if (lo > hi) return fromUs
+        val t = toUs.coerceIn(lo, hi)
+        if (t == fromUs) return fromUs
+        val nt = tr.copy(keys = tr.keys.mapIndexed { j, k -> if (j == i) k.copy(tUs = t) else k })
+        val now = System.currentTimeMillis()
+        val pushUndo = now - lastGradeUndoAt > 1500
+        lastGradeUndoAt = now
+        val p = project ?: return fromUs
+        val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(keyframes = it.keyframes.map { k -> if (k.id == trackId) nt else k }) else it })
+        commit(next, rebuild = false, undoable = pushUndo)
+        syncHolder(next)
+        redraw()
+        return t
+    }
+
+    /** Sets the easing (and custom Bézier handles) of one key. */
+    fun setKeyCurve(c: VideoClip, trackId: String, tUs: Long, ease: Int, handles: FloatArray? = null) {
+        val tracks = c.keyframes.map { tr ->
+            if (tr.id != trackId) tr
+            else tr.copy(keys = tr.keys.map { k ->
+                if (k.tUs != tUs) k
+                else if (handles != null) k.copy(ease = ease, x1 = handles[0], y1 = handles[1], x2 = handles[2], y2 = handles[3])
+                else k.copy(ease = ease)
+            })
+        }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = tracks))
+    }
+
+    /** Applies one key's curve to every key of the track. */
+    fun applyCurveToTrack(c: VideoClip, trackId: String, from: Keyframe) {
+        val tracks = c.keyframes.map { tr ->
+            if (tr.id != trackId) tr
+            else tr.copy(keys = tr.keys.map { it.copy(ease = from.ease, x1 = from.x1, y1 = from.y1, x2 = from.x2, y2 = from.y2) })
+        }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = tracks))
+    }
+
+    /** Custom curve on the key(s) at the playhead. */
+    fun setKeyCurveAtPlayhead(handles: FloatArray, vararg trackIds: String) {
+        val c = keyClip(trackIds.first()) ?: return
+        val t = playheadSourceUs(c)
+        val tol = keyTolerance(c)
+        val tracks = c.keyframes.map { tr ->
+            if (tr.id !in trackIds) tr
+            else tr.copy(keys = tr.keys.map { k ->
+                if (kotlin.math.abs(k.tUs - t) > tol) k
+                else k.copy(ease = Ease.CUSTOM, x1 = handles[0], y1 = handles[1], x2 = handles[2], y2 = handles[3])
+            })
+        }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = tracks))
+    }
+
+    /** The key at the playhead on [trackId] (for the curve editor), or null. */
+    fun keyAtPlayhead(trackId: String): Keyframe? {
+        val c = keyClip(trackId) ?: return null
+        val tr = c.track(trackId) ?: return null
+        val i = tr.keyIndexAt(playheadSourceUs(c), keyTolerance(c))
+        return tr.keys.getOrNull(i)
+    }
+
+    /** Deletes one key; when it was the last one, its value stays as the static value. */
+    fun deleteKey(c: VideoClip, trackId: String, tUs: Long) {
+        val p = project ?: return
+        val tr = c.keyframes.firstOrNull { it.id == trackId } ?: return
+        val left = tr.keys.filterNot { it.tUs == tUs }
+        var grade = c.grade
+        var transform = c.transform
+        val tracks = if (left.isEmpty()) {
+            val v = tr.keys.firstOrNull()?.v ?: 0f
+            if (isTransformTrack(trackId)) TRANSFORM_CHANNELS[trackId]?.let { transform = it.set(transform, v) }
+            else gradeChannel(trackId)?.let { ch -> grade = ch.set(grade ?: p.grade, v) }
+            c.keyframes.filterNot { it.id == trackId }
+        } else c.keyframes.map { if (it.id == trackId) it.copy(keys = left) else it }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(grade = grade, transform = transform, keyframes = tracks))
+    }
+
+    /** Moves the playhead to source time [tUs] of clip [c]. */
+    fun seekSource(c: VideoClip, tUs: Long) {
+        val p = project ?: return
+        val i = p.clips.indexOfFirst { it.id == c.id }
+        if (i < 0) return
+        pause()
+        seek(p.clipStartMs(i) + c.localMsOf(tUs).coerceIn(0L, c.lengthMs))
+    }
+
+    /** A track's value at source time [tUs] (for lane value read-outs). */
+    fun trackValue(trackId: String, tr: KeyTrack, tUs: Long): Float {
+        val interp = if (isTransformTrack(trackId)) TRANSFORM_CHANNELS[trackId]?.interp else gradeChannel(trackId)?.interp
+        return tr.valueAt(tUs, interp ?: com.cineforge.app.engine.Interp.LINEAR)
+    }
+
+    // ---------------------------------------------------------------- transform (Ken Burns)
+
+    /** A clip's transform at the playhead, keyframes applied. */
+    fun transformOf(c: VideoClip): ClipTransform {
+        val live = c.keyframes.filter { isTransformTrack(it.id) && it.keys.isNotEmpty() }
+        if (live.isEmpty()) return c.transform
+        return animate(c.transform, live, playheadSourceUs(c)) { TRANSFORM_CHANNELS[it] }
+    }
+
+    /** Edits the selected clip's transform (keyframed channels get a key at the playhead). */
+    fun updateTransform(t: ClipTransform) {
+        val c = selectedClip ?: return
+        val now = System.currentTimeMillis()
+        val pushUndo = now - lastGradeUndoAt > 1500
+        lastGradeUndoAt = now
+        val (base, tracks) = writeAnimated(t, transformOf(c), c.transform, c) { TRANSFORM_CHANNELS[it] }
+        val p = project ?: return
+        val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(transform = base, keyframes = tracks) else it })
+        commit(next, rebuild = false, undoable = pushUndo)
+        syncHolder(next)
+        redraw()
+    }
+
+    /** Scale at which clip [c] fills the movie frame (no bars). */
+    fun fillScale(c: VideoClip): Float {
+        val p = project ?: return 1f
+        if (c.width <= 0 || c.height <= 0) return 1f
+        val (w, h) = CompositionFactory.canvasSize(p.aspect, 1080)
+        val sx = w.toFloat() / c.width
+        val sy = h.toFloat() / c.height
+        return kotlin.math.max(sx, sy) / kotlin.math.min(sx, sy)
+    }
+
+    /**
+     * One-tap Ken Burns: a slow, smooth push-in with a gentle drift across the whole clip, starting
+     * from "fill the frame". Replaces the clip's position / scale keys.
+     */
+    fun kenBurns(zoomIn: Boolean = true) {
+        val c = selectedClip ?: return
+        val fill = fillScale(c)
+        val a = c.sourceUsAt(0)
+        val b = c.sourceUsAt(c.lengthMs)
+        val s0 = if (zoomIn) fill else fill * 1.18f
+        val s1 = if (zoomIn) fill * 1.18f else fill
+        val dx = if (c.id.hashCode() % 2 == 0) 0.025f else -0.025f
+        fun track(id: String, v0: Float, v1: Float) =
+            KeyTrack(id, listOf(Keyframe(a, v0, Ease.SMOOTH), Keyframe(b, v1, Ease.SMOOTH)))
+        val tracks = c.keyframes.filterNot { it.id in setOf("tx.x", "tx.y", "tx.scale") } +
+            track("tx.scale", s0, s1) + track("tx.x", -dx, dx) + track("tx.y", 0.012f, -0.012f)
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = tracks))
+        message = "Ken Burns added: keys at the start and end of the clip"
+    }
+
+    fun resetTransform() {
+        val c = selectedClip ?: return
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(transform = ClipTransform(), keyframes = c.keyframes.filterNot { isTransformTrack(it.id) }))
+    }
+
+    // ---- copy / paste / presets
+
+    fun copyGrade() {
+        val g = params
+        gradeClipboard = g
+        prefs.edit().putString("grade_clipboard", aiJson.encodeToString(GradeParams.serializer(), g)).apply()
+        message = "Grade copied from ${gradeTargetLabel.lowercase()}"
+    }
+
+    /** Pastes the copied grade onto the selected clip, or onto every clip when [toAll]. */
+    fun pasteGrade(toAll: Boolean = false) {
+        val g = gradeClipboard ?: return
+        val p = project ?: return
+        val clip = gradeClip
+        val next = when {
+            toAll -> p.copy(grade = g, clips = p.clips.map { it.copy(grade = null) })
+            clip != null -> p.copy(clips = p.clips.map { if (it.id == clip.id) it.copy(grade = g) else it })
+            else -> p.copy(grade = g)
+        }
+        commit(next, rebuild = false)
+        syncHolder(next)
+        redraw()
+    }
+
+    /** The selected clip stops having its own grade and follows the project grade again. */
+    fun clearClipGrade() {
+        val p = project ?: return
+        val clip = gradeClip ?: return
+        if (clip.grade == null) return
+        val next = p.copy(clips = p.clips.map { if (it.id == clip.id) it.copy(grade = null) else it })
+        commit(next, rebuild = false)
+        syncHolder(next)
+        redraw()
+    }
+
+    /** Makes the selected clip's grade the grade of every clip. */
+    fun applyGradeToAll() {
+        val p = project ?: return
+        val g = params
+        val next = p.copy(grade = g, clips = p.clips.map { it.copy(grade = null) })
+        commit(next, rebuild = false)
+        syncHolder(next)
+        redraw()
+        message = "Grade applied to all clips"
+    }
+
+    private val presetFile: File get() = File(ctx.filesDir, "grade_presets.json")
+
+    private fun loadPresets() {
+        viewModelScope.launch {
+            presets = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (presetFile.exists()) aiJson.decodeFromString(ListSerializer(GradePreset.serializer()), presetFile.readText())
+                    else emptyList()
+                }.getOrDefault(emptyList())
+            }
+        }
+    }
+
+    private fun writePresets(list: List<GradePreset>) {
+        presets = list
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { presetFile.writeText(aiJson.encodeToString(ListSerializer(GradePreset.serializer()), list)) }
+        }
+    }
+
+    fun savePreset(name: String) {
+        val clean = name.trim().ifEmpty { "Grade ${presets.size + 1}" }
+        writePresets(presets.filterNot { it.name == clean } + GradePreset(clean, params))
+        message = "Saved preset “$clean”"
+    }
+
+    fun applyPreset(preset: GradePreset) = update(preset.grade)
+
+    fun deletePreset(preset: GradePreset) = writePresets(presets.filterNot { it.name == preset.name && it.createdAt == preset.createdAt })
+
+    // ---- masks
+
+    val masks: List<Mask> get() = params.masks
+    val selectedMask: Mask? get() = masks.firstOrNull { it.id == selectedMaskId }
+
+    fun addMask(type: MaskType) {
+        val g = params
+        if (g.masks.size >= MAX_MASKS) {
+            message = "Up to $MAX_MASKS masks per clip"
+            return
+        }
+        val m = Mask.create(type)
+        lastGradeUndoAt = 0L
+        update(g.copy(masks = g.masks + m))
+        selectMask(m.id)
+    }
+
+    fun updateMask(id: String, f: (Mask) -> Mask) {
+        val g = params
+        val old = g.masks.firstOrNull { it.id == id } ?: return
+        var new = f(old)
+        val c = gradeClip
+        val link = c?.maskTracks?.firstOrNull { it.maskId == id }
+        if (c != null && link != null && (new.cx != old.cx || new.cy != old.cy)) {
+            // A tracked mask: moving it shifts it relative to the subject instead.
+            val s = holder.trackScale(c.id, id, playheadCompUs(c))
+            val nl = link.copy(offX = link.offX + (new.cx - old.cx) / s, offY = link.offY + (new.cy - old.cy) / s)
+            val p = project ?: return
+            val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(maskTracks = it.maskTracks.map { l -> if (l.maskId == id) nl else l }) else it })
+            commit(next, rebuild = false, undoable = System.currentTimeMillis() - lastGradeUndoAt > 1500)
+            lastGradeUndoAt = System.currentTimeMillis()
+            syncHolder(next)
+            new = new.copy(cx = old.cx, cy = old.cy)
+        }
+        update(g.copy(masks = g.masks.map { if (it.id == id) new else it }))
+    }
+
+    /** Edited grade with tracking taken out: tracked positions → untracked values, sizes ÷ subject scale. */
+    private fun stripTracking(g: GradeParams, c: VideoClip, untracked: GradeParams): GradeParams {
+        if (c.maskTracks.isEmpty()) return g
+        val t = playheadCompUs(c)
+        return g.copy(masks = g.masks.map { m ->
+            val link = c.maskTracks.firstOrNull { it.maskId == m.id } ?: return@map m
+            val u = untracked.masks.firstOrNull { it.id == m.id } ?: return@map m
+            val s = holder.trackScale(c.id, m.id, t)
+            m.copy(cx = u.cx, cy = u.cy, rx = if (link.followSize) m.rx / s else m.rx, ry = if (link.followSize) m.ry / s else m.ry)
+        })
+    }
+
+    // ---- subject tracking
+
+    /** Tracking progress (0..1) by mask id. */
+    val trackProgress = mutableStateMapOf<String, Float>()
+    private val trackJobs = HashMap<String, Job>()
+
+    fun trackLink(maskId: String): MaskTrackLink? = gradeClip?.maskTracks?.firstOrNull { it.maskId == maskId }
+
+    /**
+     * AI-tracks whatever the mask covers at the playhead through the whole clip (forwards and
+     * backwards) and makes the mask follow it.
+     */
+    fun trackMask(maskId: String) {
+        val p0 = project ?: return
+        var c = gradeClip ?: run { message = "Select the clip first, then track the subject in it"; return }
+        if (c.isImage) { message = "Subject tracking works on video clips"; return }
+        if (!playheadInside(c)) { message = "Move the playhead over the clip, onto a frame where the subject is visible"; return }
+        if (trackJobs[maskId]?.isActive == true) return
+        if (c.grade == null) {
+            // The mask must belong to this clip's own grade.
+            commitClip(c.copy(grade = p0.grade))
+            c = project?.clips?.firstOrNull { it.id == c.id } ?: return
+        }
+        pause()
+        val m = params.masks.firstOrNull { it.id == maskId } ?: return
+        val compUs = playheadCompUs(c)
+        val a = holder.anim[c.id] ?: return
+        val anchorUs = a.timing.sourceUs(compUs)
+        val map = holder.mappingAt(c.id, compUs) ?: return
+        // Mask centre and size in the movie frame → source fractions (inverse mapping s = A·p + t).
+        val px = m.cx * a.canvasW
+        val py = m.cy * a.canvasH
+        val sx = map.a * px + map.b * py + map.tx
+        val sy = map.c * px + map.d * py + map.ty
+        val k = kotlin.math.sqrt(kotlin.math.abs(map.a * map.d - map.b * map.c))
+        val shaped = m.kind == MaskType.RADIAL || m.kind == MaskType.RECT
+        val bwPx = (if (shaped) 2f * m.rx else 0.3f) * a.canvasH * k
+        val bhPx = (if (shaped) 2f * m.ry else 0.3f) * a.canvasH * k
+        val bx = (sx / a.srcW).coerceIn(0f, 1f)
+        val by = (sy / a.srcH).coerceIn(0f, 1f)
+        val bw = (bwPx / a.srcW).coerceIn(0.02f, 1f)
+        val bh = (bhPx / a.srcH).coerceIn(0.02f, 1f)
+        val clipId = c.id
+        val uri = c.uri
+        val startUs = c.startMs * 1000L
+        val endUs = c.endMs * 1000L
+        trackProgress[maskId] = 0f
+        trackJobs[maskId] = viewModelScope.launch {
+            try {
+                val raw = withContext(Dispatchers.Default) {
+                    val job = coroutineContext[Job]
+                    var last = -1f
+                    SubjectTracker.track(
+                        ctx, Uri.parse(uri), startUs, endUs, anchorUs, bx, by, bw, bh,
+                        onProgress = { f -> if (f - last >= 0.01f) { last = f; viewModelScope.launch { trackProgress[maskId] = f } } },
+                        isCancelled = { job?.isActive == false },
+                    )
+                }
+                if (raw.size < 2) { message = "Couldn't follow the subject in this clip"; return@launch }
+                val file = "trk_${maskId}_${System.currentTimeMillis()}.bin"
+                withContext(Dispatchers.IO) { raw.save(File(trackDir, file)) }
+                val box = withContext(Dispatchers.Default) { raw.refined() }
+                synchronized(trackCache) { trackCache[file] = box }
+                val now = project?.clips?.firstOrNull { it.id == clipId } ?: return@launch
+                // Anchor the mask to the subject where it was placed.
+                val tmp = MaskTrackLink(maskId, file)
+                val b = holder.boxInFrame(clipId, box, compUs)
+                val link = if (b != null) tmp.copy(offX = m.cx - b[0], offY = m.cy - b[1], refH = b[2]) else tmp
+                lastGradeUndoAt = 0L
+                commitClip(now.copy(maskTracks = now.maskTracks.filterNot { it.maskId == maskId } + link))
+                val lost = raw.score.count { it < 0.2f }
+                message = if (lost > raw.size / 5) "Subject tracked (it was hard to see in some frames — check those parts)"
+                else "Subject tracked through the clip"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e !is com.cineforge.app.engine.VideoFrames.Cancelled) message = "Tracking failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                trackProgress.remove(maskId)
+                trackJobs.remove(maskId)
+            }
+        }
+    }
+
+    fun cancelTrack(maskId: String) {
+        trackJobs[maskId]?.cancel()
+    }
+
+    /** The mask stops following the subject (it stays where it is now). */
+    fun untrackMask(maskId: String) {
+        val c = gradeClip ?: return
+        val shown = params.masks.firstOrNull { it.id == maskId }
+        val clipNow = c.copy(maskTracks = c.maskTracks.filterNot { it.maskId == maskId })
+        val g = (c.grade ?: project?.grade ?: return)
+        val grade = if (shown != null) g.copy(masks = g.masks.map { if (it.id == maskId) it.copy(cx = shown.cx, cy = shown.cy, rx = shown.rx, ry = shown.ry) else it }) else g
+        lastGradeUndoAt = 0L
+        commitClip(clipNow.copy(grade = grade))
+    }
+
+    fun setTrackFollowSize(maskId: String, on: Boolean) {
+        val c = gradeClip ?: return
+        val link = c.maskTracks.firstOrNull { it.maskId == maskId } ?: return
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(maskTracks = c.maskTracks.map { if (it.maskId == maskId) link.copy(followSize = on) else it }))
+    }
+
+    private fun ensureTracks(p: Project) {
+        for (c in p.clips) for (l in c.maskTracks) {
+            if (synchronized(trackCache) { trackCache.containsKey(l.data) }) continue
+            if (!trackLoading.add(l.data)) continue
+            viewModelScope.launch {
+                val box = withContext(Dispatchers.IO) { BoxTrack.load(File(trackDir, l.data))?.refined() }
+                trackLoading.remove(l.data)
+                if (box != null) {
+                    synchronized(trackCache) { trackCache[l.data] = box }
+                    project?.let { syncHolder(it) }
+                    redraw()
+                }
+            }
+        }
+    }
+
+    fun deleteMask(id: String) {
+        val g = params
+        lastGradeUndoAt = 0L
+        update(g.copy(masks = g.masks.filterNot { it.id == id }))
+        selectMask(masks.lastOrNull()?.id)
+    }
+
+    fun duplicateMask(id: String) {
+        val g = params
+        val m = g.masks.firstOrNull { it.id == id } ?: return
+        if (g.masks.size >= MAX_MASKS) {
+            message = "Up to $MAX_MASKS masks per clip"
+            return
+        }
+        val copy = m.copy(id = Mask().id, cx = (m.cx + 0.05f).coerceAtMost(1f), cy = (m.cy + 0.05f).coerceAtMost(1f))
+        lastGradeUndoAt = 0L
+        update(g.copy(masks = g.masks + copy))
+        // The copy animates like the original.
+        gradeClip?.let { c ->
+            val copied = c.keyframes.mapNotNull { tr ->
+                parseMaskTrack(tr.id)?.takeIf { it.first == id }?.let { (_, f) -> tr.copy(id = maskTrackId(copy.id, f)) }
+            }
+            if (copied.isNotEmpty()) {
+                val p = project
+                if (p != null) {
+                    val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(keyframes = it.keyframes + copied) else it })
+                    commit(next, rebuild = false, undoable = false)
+                    syncHolder(next)
+                    redraw()
+                }
+            }
+        }
+        selectMask(copy.id)
+    }
+
+    fun selectMask(id: String?) {
+        selectedMaskId = id
+        holder.overlayMaskId = if (maskOverlay) id else null
+        redraw()
+    }
+
+    fun setMaskOverlayEnabled(on: Boolean) {
+        maskOverlay = on
+        holder.overlayMaskId = if (on) selectedMaskId else null
+        redraw()
+    }
+
+    /** Called when the Masks tool closes: no overlay in the normal preview. */
+    fun endMaskEditing() {
+        holder.overlayMaskId = null
+        redraw()
+    }
+
+    /** While a handle is dragged the overlay shows the coverage; on release you see the result. */
+    fun setMaskDragging(dragging: Boolean) {
+        holder.overlayMaskId = if (maskOverlay || dragging) selectedMaskId else null
+        redraw()
+    }
+
+    // ---- scopes (histogram / waveform / parade / vectorscope)
+
+    fun attachPreview(surface: SurfaceView?) {
+        previewSurface = surface?.let { WeakReference(it) }
+    }
+
+    fun cycleScope() {
+        scopeMode = scopeMode.next()
+        scopeJob?.cancel()
+        scopeImage = null
+        if (scopeMode == ScopeMode.OFF) return
+        scopeJob = viewModelScope.launch {
+            val main = Handler(Looper.getMainLooper())
+            var lastPos = -1L
+            var lastParams: GradeParams? = null
+            var lastMode: ScopeMode? = null
+            while (isActive) {
+                val sv = previewSurface?.get()
+                val changed = player.isPlaying || positionMs != lastPos || params != lastParams || scopeMode != lastMode || comparing
+                if (sv != null && sv.holder.surface?.isValid == true && sv.width > 0 && changed) {
+                    lastPos = positionMs; lastParams = params; lastMode = scopeMode
+                    val bw = 320
+                    val bh = (bw * sv.height / sv.width.toFloat()).toInt().coerceIn(90, 320)
+                    val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                    val ok = suspendCancellableCoroutine { cont ->
+                        try {
+                            PixelCopy.request(sv, bmp, { res -> if (cont.isActive) cont.resume(res == PixelCopy.SUCCESS) }, main)
+                        } catch (e: Exception) {
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    }
+                    if (ok) {
+                        val mode = scopeMode
+                        val img = withContext(Dispatchers.Default) { Scopes.render(bmp, mode) }
+                        if (mode == scopeMode) scopeImage = img?.asImageBitmap()
+                    }
+                }
+                delay(if (player.isPlaying) 110 else 160)
+            }
+        }
+    }
+
+    fun setCompare(on: Boolean) {
+        comparing = on
+        holder.bypass = on
+        redraw()
+    }
+
+    val lutName: String? get() = project?.lutName
+
+    fun loadLut(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                persist(uri)
+                val lut = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { CubeLut.parse(it) }
+                        ?: throw IllegalArgumentException("Couldn't open the file.")
+                }
+                holder.lut = lut
+                holder.lutVersion = holder.lutVersion + 1
+                val p = project ?: return@launch
+                commit(p.copy(lutUri = uri.toString(), lutName = MediaProbe.displayName(ctx, uri)), rebuild = false)
+                redraw()
+            } catch (e: Exception) {
+                message = "Couldn't load that LUT: ${e.message}"
+            }
+        }
+    }
+
+    fun removeLut() {
+        holder.lut = null
+        holder.lutVersion = holder.lutVersion + 1
+        project?.let { commit(it.copy(lutUri = null, lutName = null), rebuild = false) }
+        redraw()
+    }
+
+    // ---------------------------------------------------------------- media import
+
+    private fun persist(uri: Uri) {
+        runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
+    fun addClips(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            busy = "Adding ${uris.size} clip${if (uris.size > 1) "s" else ""}…"
+            val clips = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    persist(uri)
+                    val info = MediaProbe.probe(ctx, uri) ?: return@mapNotNull null
+                    if (!info.isImage && !info.hasVideo) return@mapNotNull null
+                    VideoClip(
+                        uri = uri.toString(), name = info.name, sourceDurationMs = info.durationMs,
+                        startMs = 0L, endMs = if (info.isImage) MediaProbe.IMAGE_DEFAULT_MS else info.durationMs,
+                        width = info.width, height = info.height, colorTransfer = info.colorTransfer,
+                        fps = info.fps, isImage = info.isImage,
+                    )
+                }
+            }
+            busy = null
+            if (clips.isEmpty()) {
+                message = "Those files couldn't be opened as video or photos."
+                return@launch
+            }
+            val p = project ?: return@launch
+            commit(p.copy(clips = p.clips + clips))
+            clips.forEach { loadThumbs(it) }
+            if (p.clips.isEmpty()) saveProjectThumb(clips.first())
+        }
+    }
+
+    fun addAudio(uri: Uri, kind: String) {
+        viewModelScope.launch {
+            busy = "Adding audio…"
+            persist(uri)
+            val info = withContext(Dispatchers.IO) { MediaProbe.probe(ctx, uri) }
+            busy = null
+            if (info == null || !info.hasAudio) {
+                message = "That file has no audio track we can use."
+                return@launch
+            }
+            addAudioLayer(uri.toString(), info.name, kind, info.durationMs, positionMs)
+        }
+    }
+
+    private fun addAudioLayer(uri: String, name: String, kind: String, durationMs: Long, at: Long) {
+        val p = project ?: return
+        val total = p.totalMs()
+        if (total <= 0L) {
+            message = "Add a video clip first, then layer audio on it."
+            return
+        }
+        val offset = at.coerceIn(0L, max(0L, total - 500))
+        val a = AudioClip(
+            uri = uri, name = name, kind = kind, sourceDurationMs = durationMs,
+            startMs = 0L, endMs = min(durationMs, total - offset).coerceAtLeast(200L), offsetMs = offset,
+            volume = if (kind == AudioClip.KIND_MUSIC) 0.8f else 1f,
+        )
+        commit(p.copy(audio = p.audio + a))
+        selection = Selection.Audio(a.id)
+        loadWave(a)
+    }
+
+    private fun loadThumbs(c: VideoClip) {
+        if (thumbs.containsKey(c.uri)) return
+        viewModelScope.launch {
+            val frames = withContext(Dispatchers.IO) {
+                MediaProbe.frames(ctx, Uri.parse(c.uri), c.isImage, c.sourceDurationMs, if (c.isImage) 1 else 12, 200)
+            }
+            if (frames.isNotEmpty()) thumbs[c.uri] = frames.map { it.asImageBitmap() }
+        }
+    }
+
+    private fun loadWave(a: AudioClip) {
+        if (waves.containsKey(a.uri)) return
+        viewModelScope.launch {
+            val w = withContext(Dispatchers.IO) { Waveform.load(ctx, Uri.parse(a.uri), a.uri) }
+            if (w != null) waves[a.uri] = w
+        }
+    }
+
+    private fun saveProjectThumb(c: VideoClip) {
+        val id = project?.id ?: return
+        viewModelScope.launch {
+            val frame = withContext(Dispatchers.IO) {
+                MediaProbe.frames(ctx, Uri.parse(c.uri), c.isImage, c.sourceDurationMs, 1, 480).firstOrNull()
+                    ?.also { store.saveThumb(id, it) }
+            }
+            if (frame != null) projectThumbs[id] = frame.asImageBitmap()
+        }
+    }
+
+    // ---------------------------------------------------------------- selection & edits
+
+    fun select(s: Selection) {
+        selection = if (selection == s) Selection.None else s
+    }
+
+    fun clearSelection() {
+        selection = Selection.None
+    }
+
+    val selectedClip: VideoClip?
+        get() = (selection as? Selection.Clip)?.let { s -> project?.clips?.firstOrNull { it.id == s.id } }
+    val selectedAudio: AudioClip?
+        get() = (selection as? Selection.Audio)?.let { s -> project?.audio?.firstOrNull { it.id == s.id } }
+
+    fun splitAtPlayhead() {
+        val p = project ?: return
+        val s = selection
+        if (s is Selection.Audio) {
+            val a = p.audio.firstOrNull { it.id == s.id } ?: return
+            val local = positionMs - a.offsetMs
+            if (local < 150 || local > a.lengthMs - 150) {
+                message = "Move the playhead inside the audio to split it."
+                return
+            }
+            val first = a.copy(endMs = a.startMs + local, fadeOutMs = 0)
+            val second = a.copy(id = newId(), startMs = a.startMs + local, offsetMs = a.offsetMs + local, fadeInMs = 0)
+            commit(p.copy(audio = p.audio.flatMap { if (it.id == a.id) listOf(first, second) else listOf(it) }))
+            return
+        }
+        val i = p.clipIndexAt(positionMs)
+        if (i < 0) return
+        val c = p.clips[i]
+        val localTimeline = positionMs - p.clipStartMs(i)
+        if (localTimeline < 150 || localTimeline > c.lengthMs - 150) {
+            message = "Move the playhead inside a clip (not at its edge) to split."
+            return
+        }
+        val cut = c.startMs + (localTimeline * c.speed).toLong()
+        val a = c.copy(endMs = cut)
+        val b = c.copy(id = newId(), startMs = cut)
+        val list = p.clips.toMutableList()
+        list[i] = a
+        list.add(i + 1, b)
+        commit(p.copy(clips = list))
+        selection = Selection.Clip(b.id)
+    }
+
+    fun deleteSelected() {
+        val p = project ?: return
+        when (val s = selection) {
+            is Selection.Clip -> commit(p.copy(clips = p.clips.filterNot { it.id == s.id }))
+            is Selection.Audio -> commit(p.copy(audio = p.audio.filterNot { it.id == s.id }))
+            is Selection.Cut -> {
+                setTransition(s.clipId, null)
+                return
+            }
+            Selection.None -> return
+        }
+        selection = Selection.None
+    }
+
+    fun duplicateSelected() {
+        val p = project ?: return
+        when (val s = selection) {
+            is Selection.Clip -> {
+                val i = p.clips.indexOfFirst { it.id == s.id }
+                if (i < 0) return
+                val copy = p.clips[i].copy(id = newId())
+                val list = p.clips.toMutableList()
+                list.add(i + 1, copy)
+                commit(p.copy(clips = list))
+                selection = Selection.Clip(copy.id)
+            }
+            is Selection.Audio -> {
+                val a = p.audio.firstOrNull { it.id == s.id } ?: return
+                val copy = a.copy(id = newId(), offsetMs = a.offsetMs + a.lengthMs)
+                commit(p.copy(audio = p.audio + copy))
+                selection = Selection.Audio(copy.id)
+            }
+            is Selection.Cut, Selection.None -> Unit
+        }
+    }
+
+    fun moveSelectedClip(direction: Int) {
+        val p = project ?: return
+        val s = selection as? Selection.Clip ?: return
+        val i = p.clips.indexOfFirst { it.id == s.id }
+        val j = i + direction
+        if (i < 0 || j !in p.clips.indices) return
+        val list = p.clips.toMutableList()
+        val tmp = list[i]
+        list[i] = list[j]
+        list[j] = tmp
+        commit(p.copy(clips = list))
+    }
+
+    private fun updateClip(id: String, f: (VideoClip) -> VideoClip) {
+        val p = project ?: return
+        commit(p.copy(clips = p.clips.map { if (it.id == id) f(it) else it }))
+    }
+
+    private fun updateAudio(id: String, f: (AudioClip) -> AudioClip) {
+        val p = project ?: return
+        commit(p.copy(audio = p.audio.map { if (it.id == id) f(it) else it }))
+    }
+
+    fun setClipTrim(id: String, start: Long, end: Long) = updateClip(id) { c ->
+        val s = start.coerceIn(0L, c.sourceDurationMs - 100)
+        c.copy(startMs = s, endMs = end.coerceIn(s + 100, c.sourceDurationMs))
+    }
+
+    fun setClipSpeed(id: String, speed: Float) = updateClip(id) { it.copy(speed = speed.coerceIn(0.25f, 4f)) }
+
+    fun setClipVolume(id: String, v: Float) = updateClip(id) { it.copy(volume = v.coerceIn(0f, 1f)) }
+
+    // ---------------------------------------------------------------- transitions
+
+    val selectedCut: String?
+        get() = (selection as? Selection.Cut)?.clipId?.takeIf { id -> project?.clips?.drop(1)?.any { it.id == id } == true }
+
+    fun selectCut(clipId: String) {
+        selection = Selection.Cut(clipId)
+    }
+
+    /** Selects the cut nearest the playhead (for the main toolbar's Transitions button). */
+    fun selectNearestCut(): Boolean {
+        val p = project ?: return false
+        if (p.clips.size < 2) {
+            message = "Add a second clip to use transitions."
+            return false
+        }
+        var best = 1
+        var bestDist = Long.MAX_VALUE
+        for (i in 1 until p.clips.size) {
+            val d = abs(p.clipStartMs(i) - positionMs)
+            if (d < bestDist) { bestDist = d; best = i }
+        }
+        selection = Selection.Cut(p.clips[best].id)
+        return true
+    }
+
+    /** Sets (or with null, removes) the transition on the cut before [clipId]. */
+    fun setTransition(clipId: String, t: Transition?, preview: Boolean = false) {
+        val p = project ?: return
+        val others = p.transitions.filterNot { it.clipId == clipId }
+        commit(p.copy(transitions = if (t == null) others else others + t.copy(clipId = clipId)))
+        if (preview && t != null) previewCut(clipId, t.durationMs)
+    }
+
+    fun applyTransitionToAll(t: Transition) {
+        val p = project ?: return
+        commit(p.copy(transitions = p.clips.drop(1).map { t.copy(clipId = it.id) }))
+        message = "Applied ${TransitionType.of(t.type)?.label ?: "transition"} to ${p.clips.size - 1} cuts."
+    }
+
+    /** A different cinematic transition on every cut, tuned to read well (no repeats back to back). */
+    fun randomCinematicAll() {
+        val p = project ?: return
+        if (p.clips.size < 2) return
+        var last: TransitionType? = null
+        val list = p.clips.drop(1).map { c ->
+            val type = TransitionType.RANDOM_POOL.filter { it != last }.random()
+            last = type
+            Transition(
+                clipId = c.id, type = type.id, durationMs = type.defaultMs,
+                direction = if (type.variants.isEmpty()) 0 else (type.variants.indices).random(),
+                intensity = 1f, easing = 1,
+            )
+        }
+        commit(p.copy(transitions = list))
+        message = "Random cinematic transitions on ${list.size} cuts."
+    }
+
+    private var previewJob: Job? = null
+
+    /** Plays the cut from just before to just after the transition. */
+    fun previewCut(clipId: String, durationMs: Long) {
+        val p = project ?: return
+        val i = p.clips.indexOfFirst { it.id == clipId }
+        if (i <= 0 || !compositionSet) return
+        val cut = p.clipStartMs(i)
+        val from = (cut - durationMs / 2 - 700).coerceAtLeast(0L)
+        val to = cut + durationMs / 2 + 700
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
+            delay(120) // let the rebuilt composition settle
+            seek(from)
+            player.play()
+            while (isActive && player.isPlaying.not()) delay(30)
+            while (isActive && player.isPlaying && positionMs < to) delay(30)
+            if (player.isPlaying) player.pause()
+        }
+    }
+
+    fun setAllClipsVolume(v: Float) {
+        val p = project ?: return
+        commit(p.copy(clips = p.clips.map { it.copy(volume = v) }))
+    }
+
+    fun setAudioTrim(id: String, start: Long, end: Long) = updateAudio(id) { a ->
+        val s = start.coerceIn(0L, a.sourceDurationMs - 100)
+        a.copy(startMs = s, endMs = end.coerceIn(s + 100, a.sourceDurationMs))
+    }
+
+    fun setAudioVolume(id: String, v: Float) = updateAudio(id) { it.copy(volume = v.coerceIn(0f, 1f)) }
+
+    fun setAudioFades(id: String, fadeIn: Long, fadeOut: Long) =
+        updateAudio(id) { it.copy(fadeInMs = fadeIn, fadeOutMs = fadeOut) }
+
+    fun setAudioOffset(id: String, offset: Long) = updateAudio(id) { it.copy(offsetMs = offset.coerceAtLeast(0L)) }
+
+    // ---------------------------------------------------------------- voice-over
+
+    fun startRecording() {
+        if (isRecording || project == null) return
+        try {
+            recordStartTimeline = positionMs
+            recorder.start()
+            recordStartedAt = System.currentTimeMillis()
+            recordMs = 0L
+            isRecording = true
+            runCatching { player.volume = 0f }
+            if (compositionSet && !player.isPlaying) player.play()
+        } catch (e: Exception) {
+            message = "Couldn't start recording: ${e.message}"
+        }
+    }
+
+    fun stopRecording() {
+        if (!isRecording) return
+        isRecording = false
+        player.pause()
+        runCatching { player.volume = 1f }
+        val f = recorder.stop()
+        if (f == null) {
+            message = "Nothing was recorded."
+            return
+        }
+        val dur = System.currentTimeMillis() - recordStartedAt
+        addAudioLayer(Uri.fromFile(f).toString(), "Voice-over", AudioClip.KIND_VOICE, dur.coerceAtLeast(300L), recordStartTimeline)
+    }
+
+    // ---------------------------------------------------------------- sound library
+
+    fun saveFreesoundKey(key: String) {
+        freesoundKey = key.trim()
+        prefs.edit().putString("freesound_key", freesoundKey).apply()
+        soundError = null
+    }
+
+    fun searchScene(text: String) {
+        if (text.isBlank()) return
+        val terms = SoundLibrary.sceneToTerms(text)
+        soundTerms = terms
+        terms.firstOrNull()?.let { searchSounds(it) }
+    }
+
+    fun searchSounds(query: String) {
+        if (freesoundKey.isBlank()) {
+            soundError = "Add your free Freesound key first."
+            return
+        }
+        viewModelScope.launch {
+            soundLoading = true
+            soundError = null
+            try {
+                val results = withContext(Dispatchers.IO) { SoundLibrary.search(freesoundKey, query) }
+                soundResults = results
+                if (results.isEmpty()) soundError = "No sounds found. Try other words."
+            } catch (e: Exception) {
+                soundError = e.message ?: "Search failed. Check your internet connection."
+            } finally {
+                soundLoading = false
+            }
+        }
+    }
+
+    fun togglePreview(s: SoundResult) {
+        if (previewingId == s.id) {
+            stopPreview()
+            return
+        }
+        val p = previewer()
+        pause()
+        aiPreviewing = null
+        p.setMediaItem(MediaItem.fromUri(s.previewUrl))
+        p.prepare()
+        p.play()
+        previewingId = s.id
+    }
+
+    fun stopPreview() {
+        previewPlayer?.stop()
+        previewingId = -1L
+        aiPreviewing = null
+    }
+
+    private fun previewer(): ExoPlayer = previewPlayer ?: ExoPlayer.Builder(ctx).build().also { pl ->
+        previewPlayer = pl
+        pl.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    previewingId = -1L
+                    aiPreviewing = null
+                }
+            }
+        })
+    }
+
+    // ---------------------------------------------------------------- AI Studio
+
+    fun saveHfToken(token: String) {
+        hfToken = token.trim()
+        prefs.edit().putString("hf_token", hfToken).apply()
+        aiError = null
+    }
+
+    private fun loadAiHistory() {
+        viewModelScope.launch {
+            aiHistory = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(aiDir, "library.json")
+                    if (!f.exists()) emptyList()
+                    else aiJson.decodeFromString(ListSerializer(AiSound.serializer()), f.readText())
+                        .filter { File(it.path).exists() }
+                }.getOrDefault(emptyList())
+            }
+        }
+    }
+
+    private fun saveAiHistory(list: List<AiSound>) {
+        aiHistory = list
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { File(aiDir, "library.json").writeText(aiJson.encodeToString(ListSerializer(AiSound.serializer()), list)) }
+        }
+    }
+
+    fun cancelAi() {
+        aiJob?.cancel()
+        aiJob = null
+        aiBusy = false
+        aiStatus = null
+    }
+
+    /** Creates a sound / score with Stable Audio 3, or a song with ACE-Step 1.5. */
+    fun generateAi(
+        mode: AiMode,
+        title: String,
+        prompt: String,
+        seconds: Int,
+        best: Boolean,
+        lyrics: String = "",
+        language: String = "en",
+        instrumental: Boolean = false,
+    ) {
+        if (aiBusy || prompt.isBlank()) return
+        if (mode == AiMode.SONG && hfToken.isBlank()) {
+            aiError = "Songs need your free Hugging Face token (see below)."
+            return
+        }
+        aiError = null
+        aiBusy = true
+        aiStatus = "Connecting to the AI server…"
+        stopPreview()
+        aiJob = viewModelScope.launch {
+            try {
+                val sound = withContext(Dispatchers.IO) {
+                    val id = newId()
+                    val token = hfToken.ifBlank { null }
+                    val (host, engine, data, api) = when (mode) {
+                        AiMode.SONG -> Quad(AceStep.HOST, AceStep.ENGINE, AceStep.songRequest(prompt, lyrics, seconds, language, instrumental, 0), "generation_wrapper")
+                        else -> Quad(StableAudio3.HOST, StableAudio3.ENGINE, StableAudio3.request(mode, prompt, seconds, best), "infer")
+                    }
+                    val client = GradioClient(host, token)
+                    val out = client.predict(api, data) { st -> viewModelScope.launch { aiStatus = st } }
+                    val url = GradioClient.firstFileUrl(out) ?: throw IllegalStateException("The AI server returned no audio. Try again.")
+                    withContext(Dispatchers.Main) { aiStatus = "Downloading…" }
+                    val ext = if (url.endsWith(".mp3")) "mp3" else if (url.endsWith(".flac")) "flac" else "wav"
+                    val file = File(aiDir, "$id.$ext")
+                    GradioClient.download(url, file, token)
+                    val info = MediaProbe.probe(ctx, Uri.fromFile(file))
+                    AiSound(
+                        id = id, title = title.ifBlank { prompt.take(40) }, prompt = prompt, mode = mode.name, engine = engine,
+                        seconds = (info?.durationMs ?: (seconds * 1000L)) / 1000f, path = file.absolutePath,
+                        createdAt = System.currentTimeMillis(), lyrics = if (mode == AiMode.SONG) lyrics else "",
+                    )
+                }
+                saveAiHistory(listOf(sound) + aiHistory)
+                toggleAiPreview(sound)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aiError = e.message ?: "Something went wrong. Please try again."
+            } finally {
+                aiBusy = false
+                aiStatus = null
+                aiJob = null
+            }
+        }
+    }
+
+    /** Asks ACE-Step to write lyrics (and a style caption) from a song description. */
+    fun writeLyrics(description: String, language: String, onResult: (caption: String, lyrics: String) -> Unit) {
+        if (lyricsBusy || description.isBlank()) return
+        if (hfToken.isBlank()) {
+            aiError = "Writing lyrics needs your free Hugging Face token (see below)."
+            return
+        }
+        lyricsBusy = true
+        aiError = null
+        viewModelScope.launch {
+            try {
+                val out = withContext(Dispatchers.IO) {
+                    GradioClient(AceStep.HOST, hfToken).predict("handle_create_sample_wrapper", AceStep.lyricsRequest(description, false, language)) { }
+                }
+                onResult(out.optString(0, description), out.optString(1, ""))
+            } catch (e: Exception) {
+                aiError = e.message ?: "Couldn't write lyrics right now."
+            } finally {
+                lyricsBusy = false
+            }
+        }
+    }
+
+    fun toggleAiPreview(s: AiSound) {
+        if (aiPreviewing == s.id) {
+            stopPreview()
+            return
+        }
+        val p = previewer()
+        pause()
+        previewingId = -1L
+        p.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(s.path))))
+        p.prepare()
+        p.play()
+        aiPreviewing = s.id
+    }
+
+    fun addAiToTimeline(s: AiSound) {
+        stopPreview()
+        val kind = when (s.mode) {
+            AiMode.SFX.name -> AudioClip.KIND_SFX
+            AiMode.SONG.name -> AudioClip.KIND_MUSIC
+            else -> AudioClip.KIND_MUSIC
+        }
+        addAudioLayer(Uri.fromFile(File(s.path)).toString(), s.title, kind, (s.seconds * 1000).toLong().coerceAtLeast(200L), positionMs)
+        message = "Added “${s.title}” at the playhead."
+    }
+
+    fun deleteAi(s: AiSound) {
+        if (aiPreviewing == s.id) stopPreview()
+        val inUse = project?.audio?.any { it.uri.endsWith(File(s.path).name) } == true
+        if (!inUse) runCatching { File(s.path).delete() }
+        saveAiHistory(aiHistory.filterNot { it.id == s.id })
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    fun addSound(s: SoundResult) {
+        if (downloadingId >= 0) return
+        stopPreview()
+        viewModelScope.launch {
+            downloadingId = s.id
+            try {
+                val f = withContext(Dispatchers.IO) { SoundLibrary.download(File(ctx.filesDir, "sounds"), s) }
+                val kind = if (s.durationSec > 45) AudioClip.KIND_MUSIC else AudioClip.KIND_SFX
+                val ms = (s.durationSec * 1000).toLong().coerceAtLeast(200L)
+                addAudioLayer(Uri.fromFile(f).toString(), s.name, kind, ms, positionMs)
+                message = "Added “${s.name}” at the playhead." +
+                    if (s.license != "CC0") " License ${s.license}: credit ${s.author}." else ""
+            } catch (e: Exception) {
+                message = "Download failed: ${e.message}"
+            } finally {
+                downloadingId = -1L
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- export
+
+    fun clearMessage() {
+        message = null
+    }
+
+    fun clearSaved() {
+        savedUri = null
+    }
+
+    val anyHdr: Boolean get() = project?.clips?.any { it.isHdr } == true
+
+    fun exportSize(): Pair<Int, Int> =
+        CompositionFactory.canvasSize(project?.aspect ?: Project.ASPECT_16_9, exportShortSide)
+
+    fun exportFps(): Float =
+        project?.clips?.filter { !it.isImage }?.maxOfOrNull { it.fps }?.coerceIn(24f, 60f) ?: 30f
+
+    fun estimatedBitrate(): Int {
+        val (w, h) = exportSize()
+        val bps = (w.toLong() * h * exportFps() * quality.bitsPerPixel).toLong()
+        return bps.coerceIn(8_000_000L, 200_000_000L).toInt()
+    }
+
+    fun estimatedSizeMb(): Int = (estimatedBitrate() / 8.0 * durationMs / 1000.0 / 1_000_000.0).toInt()
+
+    fun export() {
+        val p = project ?: return
+        if (exporting || p.clips.isEmpty()) return
+        player.pause()
+        val snapshot = holder.snapshot()
+        val comp = CompositionFactory.build(p, snapshot, exportShortSide, CompositionFactory.hdrMode(p, keepHdr)) ?: return
+        val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.mp4")
+        val encoderFactory = DefaultEncoderFactory.Builder(ctx)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(estimatedBitrate()).build())
+            .setEnableFallback(true)
+            .build()
+        val t = Transformer.Builder(ctx)
+            .setVideoMimeType(MimeTypes.VIDEO_H265)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoderFactory)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    transformer = null
+                    viewModelScope.launch {
+                        val saved = withContext(Dispatchers.IO) { saveToGallery(out, p.name) }
+                        exporting = false
+                        exportProgress = 100
+                        savedUri = saved
+                        ExportService.stop(ctx, saved != null)
+                        if (saved == null) message = "Export finished, but saving to your gallery failed."
+                    }
+                }
+
+                override fun onError(
+                    composition: Composition,
+                    exportResult: ExportResult,
+                    exportException: ExportException,
+                ) {
+                    transformer = null
+                    exporting = false
+                    out.delete()
+                    ExportService.stop(ctx, false)
+                    message = "Export failed: ${exportException.errorCodeName}\n${exportException.message ?: ""}"
+                }
+            })
+            .build()
+        transformer = t
+        exporting = true
+        exportProgress = 0
+        savedUri = null
+        ExportService.start(ctx)
+        t.start(comp, out.absolutePath)
+        viewModelScope.launch {
+            val ph = ProgressHolder()
+            var lastNotified = -1
+            while (exporting && transformer === t) {
+                if (t.getProgress(ph) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    exportProgress = ph.progress
+                    if (ph.progress != lastNotified) {
+                        lastNotified = ph.progress
+                        ExportService.update(ctx, ph.progress)
+                    }
+                }
+                delay(300)
+            }
+        }
+    }
+
+    fun cancelExport() {
+        transformer?.cancel()
+        transformer = null
+        exporting = false
+        ExportService.stop(ctx, false)
+    }
+
+    private fun saveToGallery(file: File, name: String): Uri? {
+        val resolver = ctx.contentResolver
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val safe = name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "Project" }
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "${BuildConfigInfo.APP_NAME}_${safe.replace(' ', '_')}_$stamp.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/" + BuildConfigInfo.APP_NAME)
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        return try {
+            val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+                ?: return null
+            resolver.openOutputStream(uri)?.use { output -> file.inputStream().use { it.copyTo(output, 1 shl 20) } }
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            uri
+        } catch (e: Exception) {
+            null
+        } finally {
+            file.delete()
+        }
+    }
+
+    override fun onCleared() {
+        if (isRecording) runCatching { recorder.stop() }
+        project?.let { p -> Thread { runCatching { store.save(p) } }.start() }
+        previewPlayer?.release()
+        player.release()
+        super.onCleared()
+    }
+}

@@ -1,0 +1,87 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+val media3 = "1.11.1"
+
+android {
+    namespace = "com.cineforge.app"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.cineforge.app"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 11
+        versionName = "1.9"
+        // The phone is arm64 (Snapdragon 8 Elite): ship only arm64 native code (keeps OpenCV small).
+        ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    signingConfigs {
+        create("cine") {
+            // Fixed personal key so every new build installs over the previous one.
+            storeFile = file("cineforge.keystore")
+            storePassword = "REMOVED"
+            keyAlias = "cineforge"
+            keyPassword = "REMOVED"
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("cine")
+        }
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("cine")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures { compose = true }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+
+    packaging {
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        // Compress native libraries in the APK (smaller download; OpenCV is large).
+        jniLibs { useLegacyPackaging = true }
+    }
+}
+
+dependencies {
+    // Google's video engine (playback, GPU effects, export)
+    implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-effect:$media3")
+    implementation("androidx.media3:media3-transformer:$media3")
+    implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-common:$media3")
+
+    // UI
+    implementation(platform("androidx.compose:compose-bom:2026.05.00"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.annotation:annotation:1.9.1")
+    implementation("androidx.annotation:annotation-experimental:1.4.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+
+    // Computer vision (feature tracking for stabilization), Maven Central, Apache-2.0
+    implementation("org.opencv:opencv:4.14.0")
+}

@@ -1,0 +1,574 @@
+package com.cineforge.app.ui
+
+import android.Manifest
+import android.view.SurfaceView
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import com.cineforge.app.EditorViewModel
+import com.cineforge.app.Selection
+import com.cineforge.app.engine.CompositionFactory
+import com.cineforge.app.engine.createPlayerView
+import com.cineforge.app.model.AudioClip
+import kotlin.math.min
+
+private class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
+
+private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE)
+private val AUDIO_TOOLS = setOf(Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION)
+private val GRADE_TOOLS = setOf(
+    Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
+    Tool.CURVES, Tool.MASKS, Tool.PRESETS,
+)
+
+@Composable
+fun EditorScreen(vm: EditorViewModel) {
+    val context = LocalContext.current
+    var tool by remember { mutableStateOf<Tool?>(null) }
+    var showExport by remember { mutableStateOf(false) }
+    var showAudioMenu by remember { mutableStateOf(false) }
+    var showSounds by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var showGallery by remember { mutableStateOf(false) }
+    var showMusic by remember { mutableStateOf(false) }
+    var showAi by remember { mutableStateOf(false) }
+
+    val clipPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
+        vm.addClips(uris)
+    }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.addAudio(uri, AudioClip.KIND_MUSIC)
+    }
+    val extractPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.addAudio(uri, AudioClip.KIND_VIDEO)
+    }
+    var hasMic by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasMic = granted
+        if (granted) tool = Tool.VOICE
+    }
+    val systemClipPicker = { clipPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    val addClips = { showGallery = true }
+    val openVoice = { if (hasMic) tool = Tool.VOICE else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+
+    LaunchedEffect(vm.selection) {
+        val t = tool
+        if (t in CLIP_TOOLS && vm.selection !is Selection.Clip) tool = null
+        if (t in AUDIO_TOOLS && vm.selection !is Selection.Audio) tool = null
+        if (vm.selection is Selection.Cut) tool = Tool.TRANSITION
+        else if (t == Tool.TRANSITION) tool = null
+    }
+
+    // Masks belong to the grade being edited: pick that grade's first mask when the target changes.
+    LaunchedEffect(tool, vm.gradeClip?.id) {
+        if (tool == Tool.MASKS) {
+            if (vm.masks.none { it.id == vm.selectedMaskId }) vm.selectMask(vm.masks.firstOrNull()?.id)
+            else vm.selectMask(vm.selectedMaskId)
+        } else {
+            vm.endMaskEditing()
+        }
+    }
+
+    BackHandler {
+        when {
+            showAi -> showAi = false
+            showGallery -> showGallery = false
+            showMusic -> showMusic = false
+            showSounds -> showSounds = false
+            showAudioMenu -> showAudioMenu = false
+            showExport && !vm.exporting -> showExport = false
+            tool == Tool.TRANSITION -> vm.clearSelection()
+            tool != null -> { if (vm.isRecording) vm.stopRecording(); tool = null }
+            vm.selection != Selection.None -> vm.clearSelection()
+            else -> vm.closeProject()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Bg)) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            TopBar(vm, onRename = { showRename = true }, onExport = { vm.clearSaved(); showExport = true })
+            PreviewArea(vm, tool, Modifier.weight(1f))
+            PlaybackRow(vm)
+            Timeline(
+                vm,
+                onAddClip = addClips,
+                onAddAudio = { showAudioMenu = true },
+                modifier = Modifier.fillMaxWidth().height(if (tool == null) 232.dp else 128.dp),
+            )
+            Box(
+                Modifier.fillMaxWidth().height(if (tool == null) 152.dp else 288.dp)
+                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(PanelBg),
+            ) {
+                val t = tool
+                if (t == null) {
+                    ContextToolbar(
+                        vm,
+                        onTool = { tool = it },
+                        onAddClip = addClips,
+                        onAudio = { showAudioMenu = true },
+                        onAi = { showAi = true },
+                    )
+                } else {
+                    ToolContent(vm, t, onDone = {
+                        if (vm.isRecording) vm.stopRecording()
+                        if (t == Tool.TRANSITION) vm.clearSelection()
+                        tool = null
+                    }, onNeedMic = {
+                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }, hasMic = hasMic)
+                }
+            }
+        }
+
+        vm.busy?.let { text ->
+            Row(
+                Modifier.align(Alignment.TopCenter).padding(top = 70.dp).clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xE6111111)).border(1.dp, LineColor, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(text, fontSize = 13.sp, color = White)
+            }
+        }
+
+        if (showAudioMenu) {
+            AudioMenuSheet(
+                onDismiss = { showAudioMenu = false },
+                onAi = { showAudioMenu = false; showAi = true },
+                onSounds = { showAudioMenu = false; showSounds = true },
+                onFiles = { showAudioMenu = false; showMusic = true },
+                onVoice = { showAudioMenu = false; openVoice() },
+                onExtract = {
+                    showAudioMenu = false
+                    extractPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                },
+            )
+        }
+        if (showSounds) {
+            SoundsScreen(
+                vm,
+                onClose = { vm.stopPreview(); showSounds = false },
+                onFiles = { showSounds = false; showMusic = true },
+                onRecord = { showSounds = false; openVoice() },
+            )
+        }
+        if (showGallery) {
+            GalleryScreen(
+                title = "Add clips",
+                confirmLabel = "Add",
+                onClose = { showGallery = false },
+                onPicked = { uris ->
+                    showGallery = false
+                    vm.addClips(uris)
+                },
+                onSystemPicker = {
+                    showGallery = false
+                    systemClipPicker()
+                },
+            )
+        }
+        if (showMusic) {
+            MusicScreen(
+                onClose = { showMusic = false },
+                onPicked = { uri ->
+                    showMusic = false
+                    vm.addAudio(uri, AudioClip.KIND_MUSIC)
+                },
+                onFiles = {
+                    showMusic = false
+                    audioPicker.launch(arrayOf("audio/*"))
+                },
+            )
+        }
+        if (showAi) {
+            AiStudioScreen(vm, onClose = { vm.stopPreview(); showAi = false })
+        }
+        if (showExport || vm.exporting) {
+            ExportSheet(vm, onDismiss = { if (!vm.exporting) showExport = false })
+        }
+        if (showRename) {
+            RenameDialog(vm.project?.name ?: "", onDismiss = { showRename = false }) { name ->
+                vm.project?.let { vm.renameProject(it.id, name) }
+                showRename = false
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- top bar / preview / transport
+
+@Composable
+private fun TopBar(vm: EditorViewModel, onRename: () -> Unit, onExport: () -> Unit) {
+    val p = vm.project
+    Row(
+        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).clickable { vm.closeProject() },
+            contentAlignment = Alignment.Center,
+        ) { GlyphIcon(Glyph.CLOSE, Modifier.size(20.dp), strokeWidth = 2.2f) }
+        Text(
+            p?.name ?: "", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = White,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).clickable(onClick = onRename).padding(horizontal = 4.dp, vertical = 8.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        if (p != null) Tag(p.aspect)
+        if (vm.anyHdr) {
+            Spacer(Modifier.width(5.dp))
+            Tag("HDR")
+        }
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(if (p?.clips?.isNotEmpty() == true) White else Dim)
+                .clickable(enabled = p?.clips?.isNotEmpty() == true, onClick = onExport).padding(horizontal = 18.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("Export", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Bg) }
+    }
+}
+
+@Composable
+fun Tag(text: String) {
+    Text(
+        text, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = White,
+        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(ChipBg).padding(horizontal = 6.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
+private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
+    Box(modifier.fillMaxWidth().background(Bg)) {
+        AndroidView(
+            factory = { ctx -> createPlayerView(ctx, vm.player).also { vm.attachPreview(it.videoSurfaceView as? SurfaceView) } },
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { vm.togglePlay() }) })
+        if (tool == Tool.MASKS && vm.masks.isNotEmpty()) {
+            MaskOverlay(vm, Modifier.fillMaxSize())
+        }
+        if (tool == Tool.TRANSFORM && vm.selectedClip != null) {
+            TransformOverlay(vm, Modifier.fillMaxSize())
+        }
+        ScopeOverlay(vm, Modifier.align(Alignment.TopStart).padding(8.dp))
+        if (vm.project?.clips?.isNotEmpty() == true) {
+            ScopeButton(vm, Modifier.align(Alignment.BottomStart).padding(12.dp))
+        }
+        if (vm.project?.clips?.isEmpty() == true) {
+            Text("Add clips to start your movie", fontSize = 13.sp, color = Muted, modifier = Modifier.align(Alignment.Center))
+        }
+        if (vm.comparing) {
+            Text(
+                "ORIGINAL", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = White,
+                modifier = Modifier.align(Alignment.TopCenter).padding(10.dp).clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xAA000000)).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+        Box(
+            Modifier.align(Alignment.BottomEnd).padding(12.dp).size(42.dp).clip(CircleShape)
+                .background(Color(0xB3000000)).border(1.dp, Color(0xFF333333), CircleShape)
+                .pointerInput(Unit) {
+                    detectTapGestures(onPress = {
+                        vm.setCompare(true)
+                        tryAwaitRelease()
+                        vm.setCompare(false)
+                    })
+                },
+            contentAlignment = Alignment.Center,
+        ) { GlyphIcon(Glyph.COMPARE, Modifier.size(20.dp)) }
+    }
+}
+
+@Composable
+private fun PlaybackRow(vm: EditorViewModel) {
+    Box(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp)) {
+        Row(Modifier.align(Alignment.CenterStart)) {
+            Text(fmtTime(vm.positionMs), fontSize = 12.sp, color = White)
+            Text(" / ${fmtTime(vm.durationMs)}", fontSize = 12.sp, color = Muted)
+        }
+        Box(
+            Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).clickable { vm.togglePlay() },
+            contentAlignment = Alignment.Center,
+        ) { GlyphIcon(if (vm.isPlaying) Glyph.PAUSE else Glyph.PLAY, Modifier.size(22.dp)) }
+        Row(Modifier.align(Alignment.CenterEnd)) {
+            Box(Modifier.size(38.dp).clip(CircleShape).clickable(enabled = vm.canUndo) { vm.undo() }, contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.UNDO, Modifier.size(20.dp), color = if (vm.canUndo) White else Dim)
+            }
+            Box(Modifier.size(38.dp).clip(CircleShape).clickable(enabled = vm.canRedo) { vm.redo() }, contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.REDO, Modifier.size(20.dp), color = if (vm.canRedo) White else Dim)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- toolbars
+
+@Composable
+private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddClip: () -> Unit, onAudio: () -> Unit, onAi: () -> Unit) {
+    val clip = vm.selectedClip
+    val audio = vm.selectedAudio
+    when {
+        clip != null -> {
+            val idx = vm.project?.clips?.indexOfFirst { it.id == clip.id } ?: 0
+            val count = vm.project?.clips?.size ?: 0
+            ToolbarWithHeader(
+                title = if (clip.isImage) "Photo ${idx + 1}" else "Clip ${idx + 1}",
+                meta = "${fmtShort(clip.lengthMs)} · ${"%.2g".format(clip.speed)}× · vol ${(clip.volume * 100).toInt()}%" +
+                    if (clip.grade != null) " · own grade" else "",
+                onDone = { vm.clearSelection() },
+                items = listOf(
+                    ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                    ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
+                    ToolItem("Speed", Glyph.SPEED, enabled = !clip.isImage) { onTool(Tool.CLIP_SPEED) },
+                    ToolItem("Volume", Glyph.VOLUME, enabled = !clip.isImage) { onTool(Tool.CLIP_VOLUME) },
+                    ToolItem("Stabilize", Glyph.STABILIZE, enabled = !clip.isImage) { onTool(Tool.STABILIZE) },
+                    ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
+                    ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
+                    ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                    ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
+                    ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
+                    ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
+                    ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
+                    ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
+                    ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
+                    ToolItem("Copy grade", Glyph.COPY) { vm.copyGrade() },
+                    ToolItem("Paste grade", Glyph.PASTE, enabled = vm.gradeClipboard != null) { vm.pasteGrade() },
+                    ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
+                    ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                    ToolItem("Move ◀", Glyph.LEFT, enabled = idx > 0) { vm.moveSelectedClip(-1) },
+                    ToolItem("Move ▶", Glyph.RIGHT, enabled = idx < count - 1) { vm.moveSelectedClip(1) },
+                    ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+                ),
+            )
+        }
+        audio != null -> ToolbarWithHeader(
+            title = audio.name,
+            meta = "starts ${fmtTime(audio.offsetMs)} · ${fmtShort(audio.lengthMs)} · vol ${(audio.volume * 100).toInt()}%",
+            onDone = { vm.clearSelection() },
+            items = listOf(
+                ToolItem("Volume", Glyph.VOLUME) { onTool(Tool.AUDIO_VOLUME) },
+                ToolItem("Fade", Glyph.FADE) { onTool(Tool.AUDIO_FADE) },
+                ToolItem("Trim", Glyph.TRIM) { onTool(Tool.AUDIO_TRIM) },
+                ToolItem("Position", Glyph.POSITION) { onTool(Tool.AUDIO_POSITION) },
+                ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+            ),
+        )
+        else -> {
+            val hasClips = vm.project?.clips?.isNotEmpty() == true
+            Column(Modifier.fillMaxSize().padding(top = 16.dp)) {
+                ToolRow(
+                    listOf(
+                        ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
+                        ToolItem("Audio", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
+                        ToolItem("AI Sound", Glyph.AI, onClick = onAi),
+                        ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
+                        ToolItem("Transitions", Glyph.TRANSITION, enabled = (vm.project?.clips?.size ?: 0) > 1) { vm.selectNearestCut() },
+                        ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
+                        ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                        ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
+                        ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
+                        ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
+                        ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
+                        ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
+                        ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
+                        ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
+                        ToolItem("Cinema", Glyph.CINEMA) { onTool(Tool.CINEMA) },
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarWithHeader(title: String, meta: String, onDone: () -> Unit, items: List<ToolItem>) {
+    Column(Modifier.fillMaxSize().padding(top = 10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Spacer(Modifier.width(8.dp))
+            Text(meta, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Box(
+                Modifier.height(28.dp).clip(RoundedCornerShape(14.dp)).background(White).clickable(onClick = onDone).padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Done", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Bg) }
+        }
+        ToolRow(items, tile = 44)
+    }
+}
+
+@Composable
+private fun ToolRow(items: List<ToolItem>, tile: Int = 48) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        items(items) { t ->
+            Column(
+                Modifier.width(70.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = t.enabled, onClick = t.onClick)
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.size(tile.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+                    GlyphIcon(t.glyph, Modifier.size(23.dp), color = if (t.enabled) White else Dim)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(t.label, fontSize = 11.sp, color = if (t.enabled) White else Dim, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeedMic: () -> Unit, hasMic: Boolean) {
+    val reset: () -> Unit = { resetTool(vm, t) }
+    val title = if (t in GRADE_TOOLS) "${t.label} · ${vm.gradeTargetLabel}" else t.label
+    val firstClip = vm.project?.clips?.firstOrNull()
+    val thumb = firstClip?.let { c -> vm.thumbs[c.uri]?.let { it[min(it.size / 2, it.lastIndex)] } }
+    when (t) {
+        Tool.FILTERS -> PanelShell(title, reset, onDone) { FiltersPanel(vm, thumb) }
+        Tool.ADJUST -> PanelShell(title, reset, onDone) { ParamStrip(vm, ADJUST_PARAMS) }
+        Tool.HSL -> PanelShell(title, reset, onDone) { HslPanel(vm) }
+        Tool.WHEELS -> PanelShell(title, reset, onDone) { WheelsPanel(vm) }
+        Tool.EFFECTS -> PanelShell(title, reset, onDone) { ParamStrip(vm, EFFECT_PARAMS) }
+        Tool.LENS -> PanelShell(title, reset, onDone) { ParamStrip(vm, LENS_PARAMS) }
+        Tool.CINEMA -> PanelShell(title, reset, onDone) { CinemaPanel(vm) }
+        Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
+        Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }
+        Tool.PRESETS -> PanelShell(title, reset, onDone) { PresetsPanel(vm) }
+        Tool.CLIP_TRIM -> vm.selectedClip?.let { c -> PanelShell(t.label, reset, onDone) { ClipTrimPanel(vm, c) } }
+        Tool.CLIP_SPEED -> vm.selectedClip?.let { c -> PanelShell(t.label, reset, onDone) { ClipSpeedPanel(vm, c) } }
+        Tool.CLIP_VOLUME -> vm.selectedClip?.let { c -> PanelShell(t.label, reset, onDone) { ClipVolumePanel(vm, c) } }
+        Tool.AUDIO_VOLUME -> vm.selectedAudio?.let { a -> PanelShell(t.label, reset, onDone) { AudioVolumePanel(vm, a) } }
+        Tool.AUDIO_FADE -> vm.selectedAudio?.let { a -> PanelShell(t.label, reset, onDone) { AudioFadePanel(vm, a) } }
+        Tool.AUDIO_TRIM -> vm.selectedAudio?.let { a -> PanelShell(t.label, reset, onDone) { AudioTrimPanel(vm, a) } }
+        Tool.AUDIO_POSITION -> vm.selectedAudio?.let { a -> PanelShell(t.label, reset, onDone) { AudioPositionPanel(vm, a) } }
+        Tool.VOICE -> PanelShell(t.label, null, onDone) { VoicePanel(vm, onNeedMic, hasMic) }
+        Tool.TRANSITION -> vm.selectedCut?.let { id -> PanelShell(t.label, reset, onDone) { TransitionPanel(vm, id) } }
+        Tool.TRANSFORM -> vm.selectedClip?.let { c -> PanelShell("Transform · keyframes", reset, onDone) { TransformPanel(vm, c) } }
+        Tool.STABILIZE -> vm.selectedClip?.let { c -> PanelShell("Stabilize · ${vm.gradeTargetLabel}", reset, onDone) { StabilizePanel(vm, c) } }
+        Tool.KEYFRAMES -> vm.selectedClip?.let { c -> PanelShell("Keyframes · ${vm.gradeTargetLabel}", reset, onDone) { KeyframesPanel(vm, c) } }
+    }
+}
+
+// ---------------------------------------------------------------- sheets & dialogs
+
+@Composable
+private fun AudioMenuSheet(onDismiss: () -> Unit, onAi: () -> Unit, onSounds: () -> Unit, onFiles: () -> Unit, onVoice: () -> Unit, onExtract: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0xB3000000)).pointerInput(Unit) { detectTapGestures { onDismiss() } }) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(PanelBg)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .navigationBarsPadding().padding(20.dp),
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp).clip(CircleShape).background(Color(0xFF3A3A3A)))
+            Text("Add audio", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = White, modifier = Modifier.padding(top = 14.dp, bottom = 12.dp))
+            MenuRow(Glyph.AI, "AI Studio", "Create sound effects, film score or songs with AI", onAi)
+            MenuRow(Glyph.SEARCH, "Sound library", "Free Creative Commons sounds (Freesound)", onSounds)
+            MenuRow(Glyph.FOLDER, "My music & files", "Songs and sounds on your phone", onFiles)
+            MenuRow(Glyph.MIC, "Voice-over", "Record your voice while the movie plays", onVoice)
+            MenuRow(Glyph.EXTRACT, "Extract audio", "Use the sound from another video", onExtract)
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(glyph: Glyph, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
+            GlyphIcon(glyph, Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = White)
+            Text(subtitle, fontSize = 12.sp, color = Muted)
+        }
+        GlyphIcon(Glyph.RIGHT, Modifier.size(18.dp), color = Muted)
+    }
+}
+
+@Composable
+fun RenameDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PanelBg,
+        title = { Text("Rename project", color = White) },
+        text = {
+            OutlinedTextField(
+                value = text, onValueChange = { text = it }, singleLine = true,
+                colors = bwFieldColors(),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Save", color = White) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) } },
+    )
+}
+
+@Composable
+fun bwFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = White,
+    unfocusedBorderColor = Color(0xFF3A3A3A),
+    cursorColor = White,
+    focusedTextColor = White,
+    unfocusedTextColor = White,
+    focusedPlaceholderColor = Muted,
+    unfocusedPlaceholderColor = Muted,
+)
+
+@Suppress("unused")
+private val keep = CompositionFactory

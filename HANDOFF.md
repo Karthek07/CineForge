@@ -1,0 +1,160 @@
+# Amarudu (formerly CineForge) — handoff for the next chat
+
+Read this first. It holds the project state, the rules the owner set, and the build plan for the next five rounds.
+
+**App name: "Amarudu".** Renamed in round 3. Everything the user sees says Amarudu (launcher label via `res/values/strings.xml` `app_name`, home title, settings footer, export notification, gallery folder `Movies/Amarudu`, exported files `Amarudu_<project>_<date>.mp4`, release asset `Amarudu.apk`). Use `BuildConfigInfo.APP_NAME` for new user-facing text. **Internal names stay**: package / applicationId `com.cineforge.app`, Kotlin packages, the keystore, the `cineforge` SharedPreferences file (renaming it would lose the user's keys) — so new builds still install as updates.
+
+## The owner's rules (always apply)
+
+1. **High-end quality and top performance in everything** (owner repeated this on 9 Dec). Treat every feature as for a professional editor (Premiere Pro / DaVinci / CapCut Pro level). No basic or placeholder versions, and nothing outdated. Use the latest techniques and APIs. Every effect must stay sharp in 4K/8K export, not just look right in the preview.
+2. **Free only.** No paid APIs, credits, subscriptions or trials. Offline / on-device is preferred. Free internet services are fine.
+3. **Black-and-white UI**, CapCut / Premiere / VN-style layout, clean and professional.
+4. **Personal use** on a Samsung Galaxy S25 Ultra (Android 15+, Snapdragon 8 Elite). The iPhone version is deferred.
+5. **Never put API keys or tokens in code or commits.** The Freesound key and the HF token are entered in-app (Settings) and stored on the phone only.
+6. The owner likes to see designs before big UI changes. The design canvas artifact slug is `8c062121-5adb-40a5-8049-4e01764fa5f2`, a Design-type artifact. Boards live under `project/*.dc.html`, and a Transitions / Keyframes / Masks / Overlay / Text row already exists at y=2560.
+7. Watch usage. Keep rounds focused, batch work, and avoid re-reading huge files without need.
+
+## Project state (now v1.9, versionCode 11 — see the round status sections below)
+
+Repo: `Karthek07/CineForge`. Each push to `main` makes GitHub Actions build a signed APK and publish a release `build-N` with `Amarudu.apk` (it was `CineForge.apk` up to build-13/15). The keystore is committed (`app/cineforge.keystore`, pass `REMOVED`, alias `cineforge`), so updates install over the old app. **Bump `versionCode` / `versionName` in `app/build.gradle.kts` and `BuildConfigInfo.VERSION` in `MainActivity.kt` each round.**
+
+Note: the cloud sandbox can't reach Google Maven, so Gradle can't build locally. Push and read the Actions log. Use `gh run list`, `gh run view --log-failed`, and the REST API for dispatch.
+
+Stack:
+- AGP 9.0.1, Gradle 9.1.0, built-in Kotlin 2.2, compileSdk / targetSdk 36, minSdk 29
+- Compose BOM 2026.05.00 with Material3
+- **Media3 1.11.1**: CompositionPlayer for preview, Transformer for export
+- kotlinx-serialization
+
+### Code map (`app/src/main/java/com/cineforge/app/`)
+
+- **`engine/GradeParams.kt`**: the `@Serializable GradeParams` (every grade field, plus 8-band HSL), `LOOKS` (19 film looks), and `ParamsHolder` (volatile live params read by the shader).
+- **`engine/CineGradeEffect.kt`**: a single-pass GLSL ES 1.00 grading shader (`BaseGlShaderProgram`) that works in linear light. It handles looks, 3D LUT (RGBA16F atlas), HSL, colour wheels, halation, bloom, Pro-Mist, grain, vignette, sharpen, chromatic aberration, bars, dither and an HDR path. The shader was validated headlessly with node `gl` and xvfb (see /tmp/glcheck in the old session; recreate if needed).
+- **`engine/CompositionFactory.kt`**: `build(project, holder, shortSide, hdrMode)` turns a Project into a Media3 `Composition`:
+  - the main video sequence: Presentation, then CineGradeEffect, plus speed and gain
+  - audio-only sequences for each audio layer, with a leading gap and fades
+- **`engine/CubeLut.kt`**: the .cube parser. LUT import already works.
+- **`model/Project.kt`**: `VideoClip`, `AudioClip` and `Project` (all `@Serializable`). Autosave goes through `ProjectStore` (JSON in `filesDir/projects`).
+- **`EditorViewModel.kt`**: the player, autosave, undo / redo, selection, every edit operation, export (HEVC, `ExportService` foreground service) and AI Studio.
+- **UI** (`ui/`):
+  - `EditorScreen.kt`: top bar, preview, toolbars, tool panels
+  - `Timeline.kt`: center playhead, pinch zoom, thumbnails, waveforms
+  - `Panels.kt`: sliders, param strips and every tool panel
+  - `Glyphs.kt`: Canvas-drawn icons
+  - `Theme.kt`: the black-and-white palette
+  - other screens: Home, Gallery, Export, AI Studio
+- **`audio/`**: Freesound, the voice recorder, waveforms, the Gradio client, and AI audio (Stable Audio 3 for SFX / score, ACE-Step 1.5 for songs).
+
+## Round 1 status: DONE (v1.4, versionCode 6, release build-15)
+- `engine/Transitions.kt`: `TransitionType` catalogue (15), `TransitionPlanner` (per-clip windows in composition µs; half = min(T/2, 45% of either clip)), speed-ramp `SpeedProvider` (8 slices averaging 1×, so the timeline length is unchanged).
+- `engine/CineTransitionEffect.kt`: one GLSL ES 1.00 pass, placed before `CineGradeEffect`. It only gets added to clips that touch a transition. `uE` = eased envelope (1 at the cut), `uSide` -1 out / +1 in, `uG` = global progress. Effects see composition timestamps in both preview and export (verified in Media3 sources).
+- All 15 are Phase A (cut-centred). Push / luma / ink / iris go "through" the cut, with no double exposure. A/B-roll true overlap (Phase B) is still open. If wanted, try `MultipleInputVideoGraph` and test on the device first.
+- Shader check: `/tmp/glcheck/run.js` (node `gl` + xvfb). It compiles the shader out of the .kt and renders contact sheets. Recreate it if needed.
+- UI: `Selection.Cut(clipId)`, cut markers in `Timeline.kt`, `ui/TransitionsPanel.kt`, and a "Transitions" button on the main toolbar.
+- Not done: updating the Transitions board on the design canvas to the final 15.
+
+## Round 2 status: DONE (v1.5, versionCode 7)
+- **Per-clip grades:** `VideoClip.grade: GradeParams?` (null = follows `Project.grade`). Colour tools edit the selected clip, or "All clips" when nothing is selected (panel title shows the target). `ParamsHolder.clipParams` + `paramsFor(clipId)`; `CineGradeEffect(holder, clipId)`. `vm.syncHolder(p)` keeps the holder in step (call it after any grade change).
+- **`engine/ColorModel.kt`:** `Mask` (Radial, Linear, Mirror, Rectangle, Luma range, Sky; feather, invert, opacity, luma qualifier, exposure/contrast/highlights/shadows/temp/tint/sat, sharpness −blur..+sharp), `CurveSet` (Master/R/G/B, monotone cubic Fritsch–Carlson, baked to a 1024-entry RGBA16F texture). Mask geometry: frame space, y down, sizes in frame heights, rotation clockwise degrees; the shader flips y.
+- **Shader:** up to 4 masks as vec4 uniforms (`uMA..uME0-3`), weights computed once on the exposed image, applied after HSL + curves and before look/LUT. Masked **lens blur** = linear-light downsample pyramid (exact 4×4 box to level 2, then 2× tent) + separable Gaussian at the level where σ is 2–4 texels; σ scales with frame height so preview = 4K/8K export. Red mask overlay is preview-only (`holder.overlayMaskId`). Validated with `/tmp/glscripts/run.js` (node `gl` in /tmp/glcheck + xvfb) — recreate if needed.
+- **UI (`ui/ColorPanels.kt`):** Masks panel + on-preview handles (drag, pinch, twist, edge/rotation/feather handles, 45° snap, tap to pick a mask), Curves editor (tap to add, drag, drag off to delete), Presets panel (save/apply/delete JSON presets in `filesDir/grade_presets.json`, copy/paste grade, paste to all, grade → all, use project grade), Scopes (Waveform, RGB Parade, Histogram, Vectorscope via `PixelCopy` of the preview SurfaceView, `engine/Scopes.kt`). LUT strength slider already existed (Filters panel).
+- Not done: design-canvas boards for Masks/Curves were not updated.
+
+## Round 3 status: DONE — Part A (v1.6, versionCode 8, build-18) + Part B (v1.7, versionCode 9)
+- **Rename to Amarudu** (see top).
+- **`engine/Keyframes.kt`:** `Keyframe(tUs, v, ease, x1,y1,x2,y2)`, `KeyTrack(id, keys)`, `Ease` (Linear, Ease in, Ease out, Smooth, Hold, Custom = per-key cubic Bézier; exact Newton + bisection solve), `Interp` (LINEAR, LOG for scale = constant perceived zoom speed, CIRCULAR for wheel hues = shortest way round). `Channel<T>` registry: `GRADE_CHANNELS` (all scalar grade values, wheels, look/LUT strength, film/lens, 24 HSL values `hslHue.N` …), `TRANSFORM_CHANNELS` (`tx.x`, `tx.y`, `tx.scale`, `tx.rot`, `tx.cropL/T/R/B`). `gradeChannel(id)` → `maskChannel(id)` hook is a stub for Part B (`m.<maskId>.<field>`).
+- **Key times are SOURCE media µs** (Premiere/Resolve style): trim, speed changes and splits never move a key off its frame; both halves of a split keep the full animation. `VideoClip.sourceUsAt(localMs)` / `localMsOf(srcUs)`; `ClipTiming.sourceUs(compUs)` in the effects. The easing on a key shapes the segment that leaves it.
+- **Model:** `VideoClip.transform: ClipTransform` (x/y in frame widths/heights from centre, y down; scale 1 = fit; rotation ° clockwise; crop fractions of the clip's own picture; flipH/V) and `VideoClip.keyframes: List<KeyTrack>`. Old projects load (defaults).
+- **Engine:** `ParamsHolder.anim` (per clip `ClipAnim`: timing, grade tracks, transform, transform tracks), `paramsAt(clipId, compUs)` (used by `CineGradeEffect.drawFrame`) and `transformAt`. `vm.syncHolder` fills it (timeline starts from `TransitionPlanner.clipLengthUs`).
+- **`engine/ClipTransformEffect.kt` replaces Media3 `Presentation`** (first effect of every clip): fit + transform + crop in ONE resample from the decoded source: 9-tap Catmull-Rom bicubic when magnifying, footprint supersampling (2×2 / 4×4 along the rotated axes) when minifying, analytic anti-aliased edges/crop. Output = canvas size, so transitions/grade are unchanged. `TransformMapping.of()` is the shared maths. Validated headlessly (`/tmp/glscripts/tx.js` with node `gl` in `/tmp/glcheck` + xvfb: compiles the FRAGMENT out of the .kt, renders fit / zoom+rotate+crop / flip+downscale) — recreate if needed.
+- **VM:** `baseParams` (static) vs `params` (keyframes evaluated at the playhead, what panels show). `update(g)` diffs against `params`: animated channels get a key at the playhead (`writeAnimated`), others stay static — so every existing slider works with keyframes for free. `toggleKey(ids)`, `setKeyEase`, `clearKeys`, `dropKeys` (Reset), `jumpKey(dir, ids)` (empty ids = any key of the clip), `keyUi(id)`, `transformOf(c)`, `updateTransform`, `kenBurns(zoomIn)` (fill-scale start, +18% push, gentle drift, Smooth), `fillScale`, `resetTransform`. Key tolerance = half a frame.
+- **UI:** `ui/KeyframeUi.kt`: `KeyControls` (‹ ◆ › — tap ◆ add/remove, long-press on a key → easing menu with curve icons + "Remove all keys"), `TransformPanel` (Scale, Position X/Y, Rotation, Crop ×4 + Ken Burns in/out, Fill, Fit, Flip H/V), `TransformOverlay` (drag / pinch / twist on the preview, centre + 90° snapping with guides). ◆ added to Adjust/Effects/Lens strips (chips show a small ◆ when keyed), HSL, each colour wheel, look/LUT strength. Clip toolbar: "Transform". Timeline: ◆ markers on clips with keys. Tapping ◆ with nothing selected keys the clip under the playhead.
+- **Part B — mask keyframes:** per-mask channels `m.<maskId>.<field>` (`cx, cy, rx, ry, rotation, feather, roundness, opacity, lumaLo, lumaHi, exposure, contrast, highlights, shadows, temperature, tint, saturation, sharpness`; rx/ry interpolate in log space) via `maskChannel()` (cached in a `ConcurrentHashMap`, the GPU thread looks them up per frame). Masks panel: ◆ on every mask slider, a "Shape ◆" that keys `MASK_SHAPE_FIELDS` together (Resolve-style window keyframe, for following a subject), keyed chips show ◆. On-preview mask drags write keys automatically once a value is keyed. Deleting a mask drops its tracks (pruned in `vm.update`); duplicating copies them.
+- **Part B — keyframe lanes (`ui/KeyframeLanes.kt`, Tool.KEYFRAMES, clip toolbar "Keyframes"):** one lane per animated value (order: transform, grade, masks; labels like "Mask 2 · Feather"), clip length across the width, playhead line, faint value sparkline per lane, Hold keys drawn as squares. Tap ◆ = select + seek; drag = retime (kept between neighbours, snaps to the playhead within 8 dp); tap empty lane = scrub. Selected key: Linear / Ease in / Ease out / Smooth / Hold / Curve… / delete. Header ‹ › jumps across all keys of the clip. Panel Reset = remove all keys (values kept). VM: `lanes`, `trackLabel`, `moveKey`, `setKeyCurve`, `applyCurveToTrack`, `setKeyCurveAtPlayhead`, `keyAtPlayhead`, `deleteKey`, `seekSource`, `trackValue`.
+- **Part B — custom curve editor (`CurveEditorDialog` in `ui/KeyframeUi.kt`):** cubic-Bézier graph with two draggable handles (x clamped 0..1, y −0.6..1.6 for overshoot / anticipation, values rounded to 0.01, snap to box edges), live motion-preview dot vs linear reference, `cubic-bezier(…)` read-out, 11 presets (Linear, Smooth, Ease in/out, Expo in/out/both, Snap, Overshoot, Anticipate, Back both), Apply / "All keys". Opened from a lane key ("Curve…") or the ◆ long-press menu ("Custom curve…"). Stored as `Ease.CUSTOM` + x1,y1,x2,y2 on the key.
+- Not keyframed yet: curves (needs per-frame re-bake of the curve texture), volume (needs a `GainProvider` on the clip). Masks stay in frame space (they don't follow the clip's Ken Burns transform) — motion tracking is in the backlog.
+- Design canvas boards for Keyframes were not updated.
+
+## Rounds 4–5 status: Video stabilization DONE (v1.8, versionCode 10) — not yet tested on the phone
+- **Dependency:** `org.opencv:opencv:4.14.0` (Maven Central). `ndk.abiFilters = arm64-v8a` and `jniLibs.useLegacyPackaging = true` keep the APK small. `OpenCVLoader.initLocal()` is called inside the analyzer.
+- **`engine/Stabilizer.kt`:**
+  - `StabSettings` (on `VideoClip.stab`): mode Off/Smooth/Locked, strength, crop (2–25%, default 8%), `data` = sidecar file name in `filesDir/stab`, analysed source range.
+  - `StabAnalyzer.analyze()`: MediaExtractor + MediaCodec (KEY_PRIORITY 1, flexible YUV, `getOutputImage`, 8-bit and P010 luma), box-downscaled to 640 px long side, rotated to display orientation; Shi–Tomasi (400) + pyramidal LK (21×21, 3 levels) with forward–backward check (<0.7 px), `estimateAffinePartial2D` RANSAC 1.5 px; stores centre motion dx/dy (frame heights), da, log-ds per frame; rejects cut/whip frames. Cancellable, progress callback.
+  - `StabData` binary sidecar (save/load). `StabSmoother.build()`: per channel minimises Σw(p−c)² + λ₁Σ(Δp)² + λ₂Σ(Δ²p)² with pentadiagonal Cholesky; hard crop bounds via reweighting (×8, 16 passes) + clamp; final per-frame corner test (binary search shrink) so no black edges. Smooth: cut-off period 0.25–3.25 s from strength; Locked: λ₁ = 1e8. Verified numerically (`/tmp/glscripts/smooth.py`): 6 Hz shake jerk ↓ ~300×, corrections within bounds.
+- **Apply:** `ClipAnim.stab: StabTrack`; `ParamsHolder.stabAt()` picks the analysed frame NEAREST to the frame's source time (never blends). `TransformMapping.withStab()` prepends C⁻¹ to the clip's mapping, so stabilization + Ken Burns + crop are still ONE bicubic resample from source pixels (4K/8K-safe). `ClipTiming` is now piecewise (`withRamp`) using `TransitionPlanner.rampSegments` — exact inverse of the speed-ramp SpeedProvider, also used by keyframes.
+- **VM:** `analyzeStab(clipId)`, `cancelStab`, `setStab` (undo-grouped), `stabProgress` (state map), `stabNeedsReanalysis`; `ensureStab(p)` (called from `syncHolder`) loads sidecars / recomputes tracks in the background when settings change or a project opens (cache keyed by clip id + settings).
+- **UI:** clip toolbar "Stabilize" → `ui/StabilizePanel.kt` (Analyze clip, progress + Cancel, Off/Smooth/Locked, Smoothness, Crop margin, Re-analyze, warning when trimmed past the analysed range). Reset keeps the analysis, restores default settings.
+- Not done: rolling-shutter (jello) correction; a dynamic (per-shot adaptive) crop; using the phone's gyro (Samsung MP4s don't carry it).
+
+## AI subject tracking DONE (v1.9, versionCode 11, build-23) — not yet tested on the phone
+- **Model:** OpenCV Zoo VitTrack (`object_tracking_vittrack_2023sep.onnx`, 715 kB, Apache-2.0). The sandbox can't reach Hugging Face, so **CI downloads it** into `app/src/main/assets/models/vittrack.onnx` (step in `build.yml`, size-checked; folder is git-ignored). To build locally, download it to that path. If missing at runtime, `TrackerMIL` is used.
+- **`engine/VideoFrames.kt`** (shared by stabilization + tracking): hardware decode of a source range, display orientation. Fast path wraps the Image planes as zero-copy Mats → `INTER_AREA` resize → `cvtColorTwoPlane` at the small size (NV12/P010/I420); Kotlin per-pixel path is the fallback.
+- **`engine/SubjectTracker.kt`:** `TrackerVit` (via `TrackerVit_Params.set_net`) per frame, forward from the anchor frame to the clip end, then backward in 1.5 s chunks to the clip start. Per-frame box + `getTrackingScore()`. `BoxTrack` sidecar in `filesDir/tracks`; `refined()` bridges frames with score < 0.2 from confident neighbours, then zero-phase Gaussian (σ 1.3 frames position, 3.5 frames size).
+- **Masks follow subjects:** `VideoClip.maskTracks: List<MaskTrackLink>` (maskId, data, offset, refH, followSize). `ParamsHolder.evaluate()` applies keyframes then tracking; `boxInFrame()` maps the source box through the clip's exact transform + stabilization (`mappingAt`), so tracked masks stay on the subject during Ken Burns / stabilized shots. `vm.params` now comes from `holder.evaluate` (the overlay follows during playback).
+- **Editing tracked masks:** dragging moves the offset (`updateMask`), resizing divides by the current subject scale (`stripTracking` in `update`, compared against `paramsUntracked`) so sizes never drift. Deleting a mask drops its link.
+- **UI (Masks panel actions row):** Track subject → progress % + Cancel → Tracked ✓ / Follow size / Re-track here / Untrack. Tracking needs a selected clip (it gives the clip its own grade if needed) and the playhead on a frame where the subject is visible; Linear/Mirror/Sky masks track a 0.3-frame-height box at their centre.
+- Next ideas: track for text/stickers once those exist (backlog), a box-drawing tool on the preview, optional rotation following.
+
+## Plan: next five rounds (owner-approved, in this order)
+
+### Round 1 — Cinematic transitions (modern only, no old-style basics)
+
+These 15 transitions, all GPU shaders, sharp at 4K/8K:
+
+**Camera-move**
+1. Whip Pan Blur (directional motion blur, 4 directions)
+2. Zoom Punch (zoom through the cut with radial blur)
+3. Push / Parallax Slide (with motion blur)
+4. Camera Shake Impact
+5. Speed Ramp (accelerate into the cut, decelerate out, using Media3 variable `SpeedProvider`)
+
+**Lens & light**
+6. Light Leak (procedural, organic, warm)
+7. Film Burn
+8. Anamorphic Flare Sweep
+9. Exposure Flash
+10. Lens Defocus / rack focus (bokeh blur)
+
+**Stylized**
+11. Luma Fade
+12. Chromatic Split (RGB split plus lens warp)
+13. Glass Refraction
+14. Ink / Smoke Reveal (procedural noise)
+15. Iris / Shape Reveal (soft-edged)
+
+**Controls:** duration 0.2–2 s, direction, intensity, easing, "Apply to all cuts", and "Random cinematic". Transitions show in the preview and in export, are stored on the project (a `transitions` list keyed by the cut, e.g. the id of the clip *after* the cut), and support undo. **UI:** a small square marker between clips on the timeline; tap it to open the transitions panel (see the Transitions board on the canvas, and update it to these 15).
+
+**Implementation approach (verify against Media3 1.11.1 sources; github.com/androidx/media is reachable):**
+- *Phase A, no overlap (keeps timeline length):* split each transition into an "out" half on the last T/2 of clip A and an "in" half on the first T/2 of clip B. Implement as one time-aware `CineTransitionEffect` (a GlEffect) per clip that knows its clip-local time windows. Works for: whip, zoom punch, shake, flash, film burn, light leak, flare, defocus, chromatic split, glass, speed ramp.
+- *Phase B, true overlap:* push / slide, luma fade, ink reveal, iris. Use A/B-roll: two video sequences with alternating clips, overlapping by T, combined with `DefaultVideoCompositor` plus a `VideoCompositorSettings` whose per-frame `OverlaySettings` drive alpha, scale and position. Shape reveals: the incoming clip's effect writes an alpha mask (luma / noise / iris), which the compositor blends. CompositionPlayer needs a video graph factory with `supportsMultipleInputs()` for more than one sequence; check this works for preview and Transformer export. If overlap proves unreliable, fall back to Phase A versions of these (e.g. a luma fade through a black frame).
+
+### Round 2 — Masking + advanced colour
+- Masks: Radial, Linear, Mirror, Rectangle (and maybe Sky / luma-range), with feather, invert, multiple masks per clip, and on-preview handles (drag, pinch, rotate). Each mask has its own exposure, contrast, temperature, tint, saturation and sharpness/blur. Done in `CineGradeEffect` with mask uniforms (up to 4 masks).
+- Colour:
+  - curves (Master / R / G / B, a 256-entry 1D LUT texture) with an editable spline UI
+  - a histogram and waveform scope (downscaled preview readback)
+  - a LUT strength slider
+  - saved grade presets (JSON), plus copy / paste grade between clips
+
+### Round 3 — Keyframes
+- A ◆ keyframe button next to every adjustable value (grade, masks, transform, volume). A keyframe lane on the selected clip, with jump to previous / next keyframe.
+- Clip transform (position, scale, rotation, crop) with keyframes, for Ken Burns moves. Use Media3 `MatrixTransformation` (time-aware).
+- Easing: Linear, Ease in, Ease out, Smooth (cubic Bézier), Hold. The effects evaluate keyframes from `presentationTimeUs`.
+
+### Rounds 4–5 — Video stabilization
+- "Analyze clip" runs on a background thread with progress:
+  1. decode downscaled frames with MediaCodec
+  2. track features with OpenCV (Maven Central `org.opencv:opencv` 4.x, arm64 only to limit size): `goodFeaturesToTrack`, LK optical flow, then `estimateAffinePartial2D`
+  3. build a cumulative trajectory, then smooth it (Gaussian or L1-optimal)
+- Save per-frame correction transforms in the project (a sidecar file). Apply them with a time-aware matrix effect, plus a crop-zoom to hide the edges.
+- Modes: Smooth (strength slider), Locked (tripod), and a crop amount. Also rolling-shutter-aware smoothing if feasible. Must work in preview and in 4K/8K export.
+
+### Later (owner's backlog, not now)
+Text & titles, Overlay / PiP and green screen, auto captions (on-device Whisper), AI background removal (on-device segmentation), motion tracking. The owner plans to add one heavy feature per week. Also proposed and unconfirmed: a "My PC" ACE-Step engine, and offline phone SFX.
+
+## How to work a round
+1. Read only the files you need.
+2. Implement, then bump the version.
+3. Commit (end commit messages with the session attribution lines) and push to `main`.
+4. Watch the Actions run and fix errors until it's green.
+5. Send the owner the release link (or the APK via SendUserFile) with a short "what's new / how to use". The release asset is `Amarudu.apk`.

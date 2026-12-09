@@ -1,0 +1,697 @@
+package com.cineforge.app.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cineforge.app.EditorViewModel
+import com.cineforge.app.engine.GRADE_CHANNELS
+import com.cineforge.app.engine.StabSettings
+import com.cineforge.app.engine.GradeParams
+import com.cineforge.app.engine.HSL_BANDS
+import com.cineforge.app.engine.LOOKS
+import com.cineforge.app.engine.Look
+import com.cineforge.app.model.AudioClip
+import com.cineforge.app.model.Project
+import com.cineforge.app.model.VideoClip
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+enum class Tool(val label: String) {
+    FILTERS("Filters"), ADJUST("Adjust"), HSL("HSL"), WHEELS("Color wheels"), EFFECTS("Effects"),
+    LENS("Lens"), CINEMA("Cinema"), CURVES("Curves"), MASKS("Masks"), PRESETS("Presets"),
+    CLIP_TRIM("Trim clip"), CLIP_SPEED("Speed"), CLIP_VOLUME("Clip volume"),
+    AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
+    VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"),
+}
+
+class ParamDef(
+    val label: String,
+    val range: ClosedFloatingPointRange<Float>,
+    val default: Float,
+    val get: (GradeParams) -> Float,
+    val set: (GradeParams, Float) -> GradeParams,
+    val fmt: (Float) -> String = ::signedPct,
+) {
+    /** The keyframe track id of this value (grade channels share the label). */
+    val key: String get() = GRADE_CHANNELS.values.firstOrNull { it.label == label }?.id ?: ""
+}
+
+fun signedPct(v: Float): String {
+    val n = (v * 100).roundToInt()
+    return if (n > 0) "+$n" else "$n"
+}
+
+fun plainPct(v: Float): String = "${(v * 100).roundToInt()}"
+
+fun fmtTime(ms: Long): String {
+    val tenths = (ms / 100).coerceAtLeast(0)
+    val s = tenths / 10
+    return "%02d:%02d.%d".format(s / 60, s % 60, tenths % 10)
+}
+
+fun fmtShort(ms: Long): String = "%.1fs".format(ms / 1000f)
+
+val ADJUST_PARAMS = listOf(
+    ParamDef("Exposure", -3f..3f, 0f, { it.exposure }, { p, v -> p.copy(exposure = v) }, { "%+.1f".format(it) }),
+    ParamDef("Contrast", -1f..1f, 0f, { it.contrast }, { p, v -> p.copy(contrast = v) }),
+    ParamDef("Highlights", -1f..1f, 0f, { it.highlights }, { p, v -> p.copy(highlights = v) }),
+    ParamDef("Shadows", -1f..1f, 0f, { it.shadows }, { p, v -> p.copy(shadows = v) }),
+    ParamDef("Whites", -1f..1f, 0f, { it.whites }, { p, v -> p.copy(whites = v) }),
+    ParamDef("Blacks", -1f..1f, 0f, { it.blacks }, { p, v -> p.copy(blacks = v) }),
+    ParamDef("Temp", -1f..1f, 0f, { it.temperature }, { p, v -> p.copy(temperature = v) }),
+    ParamDef("Tint", -1f..1f, 0f, { it.tint }, { p, v -> p.copy(tint = v) }),
+    ParamDef("Saturation", -1f..1f, 0f, { it.saturation }, { p, v -> p.copy(saturation = v) }),
+    ParamDef("Vibrance", -1f..1f, 0f, { it.vibrance }, { p, v -> p.copy(vibrance = v) }),
+)
+
+val EFFECT_PARAMS = listOf(
+    ParamDef("Film grain", 0f..1f, 0f, { it.grain }, { p, v -> p.copy(grain = v) }, ::plainPct),
+    ParamDef("Grain size", 0.6f..4f, 1.6f, { it.grainSize }, { p, v -> p.copy(grainSize = v) }, { "%.1f".format(it) }),
+    ParamDef("Halation", 0f..1f, 0f, { it.halation }, { p, v -> p.copy(halation = v) }, ::plainPct),
+    ParamDef("Bloom", 0f..1f, 0f, { it.bloom }, { p, v -> p.copy(bloom = v) }, ::plainPct),
+    ParamDef("Pro-Mist", 0f..1f, 0f, { it.mist }, { p, v -> p.copy(mist = v) }, ::plainPct),
+    ParamDef("Fade", 0f..1f, 0f, { it.fade }, { p, v -> p.copy(fade = v) }, ::plainPct),
+    ParamDef("Vignette", 0f..1f, 0f, { it.vignette }, { p, v -> p.copy(vignette = v) }, ::plainPct),
+)
+
+val LENS_PARAMS = listOf(
+    ParamDef("Sharpen", 0f..1f, 0f, { it.sharpen }, { p, v -> p.copy(sharpen = v) }, ::plainPct),
+    ParamDef("Chromatic", 0f..1f, 0f, { it.chromatic }, { p, v -> p.copy(chromatic = v) }, ::plainPct),
+)
+
+/** Keyframe tracks owned by a grading tool (Reset removes them too). */
+fun toolKeyIds(tool: Tool): List<String> = when (tool) {
+    Tool.ADJUST -> ADJUST_PARAMS.map { it.key }
+    Tool.EFFECTS -> EFFECT_PARAMS.map { it.key }
+    Tool.LENS -> LENS_PARAMS.map { it.key }
+    Tool.HSL -> GRADE_CHANNELS.keys.filter { it.startsWith("hsl") }
+    Tool.WHEELS -> listOf("shadowHue", "shadowAmt", "midHue", "midAmt", "highHue", "highAmt")
+    Tool.FILTERS -> listOf("lookAmount", "lutAmount")
+    Tool.PRESETS -> GRADE_CHANNELS.keys.toList()
+    else -> emptyList()
+}
+
+fun resetTool(vm: EditorViewModel, tool: Tool) {
+    val d = GradeParams()
+    toolKeyIds(tool).takeIf { it.isNotEmpty() }?.let { vm.dropKeys(it) }
+    if (tool == Tool.TRANSFORM) { vm.resetTransform(); return }
+    if (tool == Tool.KEYFRAMES) {
+        vm.selectedClip?.let { c -> vm.lanes(c).map { it.id }.takeIf { it.isNotEmpty() }?.let { vm.clearKeys(*it.toTypedArray()) } }
+        return
+    }
+    val p = vm.params
+    when (tool) {
+        Tool.FILTERS -> {
+            vm.update(p.copy(look = 0, lookAmount = 1f, lutAmount = 1f))
+            vm.removeLut()
+        }
+        Tool.ADJUST -> vm.update(ADJUST_PARAMS.fold(p) { acc, def -> def.set(acc, def.default) })
+        Tool.EFFECTS -> vm.update(EFFECT_PARAMS.fold(p) { acc, def -> def.set(acc, def.default) })
+        Tool.LENS -> vm.update(LENS_PARAMS.fold(p) { acc, def -> def.set(acc, def.default) })
+        Tool.HSL -> vm.update(p.copy(hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))
+        Tool.WHEELS -> vm.update(
+            p.copy(shadowHue = d.shadowHue, shadowAmt = 0f, midHue = d.midHue, midAmt = 0f, highHue = d.highHue, highAmt = 0f)
+        )
+        Tool.CINEMA -> vm.update(p.copy(bars = 0f))
+        Tool.CURVES -> vm.update(p.copy(curves = d.curves))
+        Tool.MASKS -> { vm.update(p.copy(masks = emptyList())); vm.selectMask(null) }
+        Tool.PRESETS -> vm.resetAll()
+        Tool.CLIP_TRIM -> vm.selectedClip?.let { vm.setClipTrim(it.id, 0L, if (it.isImage) 3000L else it.sourceDurationMs) }
+        Tool.CLIP_SPEED -> vm.selectedClip?.let { vm.setClipSpeed(it.id, 1f) }
+        Tool.CLIP_VOLUME -> vm.selectedClip?.let { vm.setClipVolume(it.id, 1f) }
+        Tool.AUDIO_VOLUME -> vm.selectedAudio?.let { vm.setAudioVolume(it.id, 1f) }
+        Tool.AUDIO_FADE -> vm.selectedAudio?.let { vm.setAudioFades(it.id, 0L, 0L) }
+        Tool.AUDIO_TRIM -> vm.selectedAudio?.let { vm.setAudioTrim(it.id, 0L, it.sourceDurationMs) }
+        Tool.AUDIO_POSITION -> vm.selectedAudio?.let { vm.setAudioOffset(it.id, 0L) }
+        Tool.VOICE -> Unit
+        Tool.TRANSITION -> vm.selectedCut?.let { vm.setTransition(it, null) }
+        Tool.TRANSFORM, Tool.KEYFRAMES -> Unit
+        Tool.STABILIZE -> vm.selectedClip?.let { c -> c.stab?.let { vm.setStab(c.id, StabSettings(data = it.data, rangeStartMs = it.rangeStartMs, rangeEndMs = it.rangeEndMs)) } }
+    }
+}
+
+// ---------------------------------------------------------------- shared controls
+
+@Composable
+fun panelSliderColors() = SliderDefaults.colors(
+    thumbColor = White,
+    activeTrackColor = White,
+    inactiveTrackColor = Color(0xFF333333),
+    activeTickColor = Color.Transparent,
+    inactiveTickColor = Color.Transparent,
+)
+
+@Composable
+fun ValueSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onFinished: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    onChange: (Float) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(Modifier.padding(horizontal = 4.dp).height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, fontSize = 13.sp, color = Muted)
+            Spacer(Modifier.weight(1f))
+            Text(valueText, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = White)
+            if (trailing != null) {
+                Spacer(Modifier.width(6.dp))
+                trailing()
+            }
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            onValueChangeFinished = onFinished,
+            colors = panelSliderColors(),
+        )
+    }
+}
+
+@Composable
+fun PanelShell(title: String, onReset: (() -> Unit)?, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).fillMaxWidth(), content = content)
+        HorizontalDivider(color = LineColor)
+        Row(
+            Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onReset != null) {
+                TextButton(onClick = onReset) { Text("Reset", color = Muted) }
+            } else {
+                Spacer(Modifier.width(64.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Text(title, fontWeight = FontWeight.Bold, color = White, fontSize = 14.sp)
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onDone),
+                contentAlignment = Alignment.Center,
+            ) { GlyphIcon(Glyph.CHECK, Modifier.size(24.dp), strokeWidth = 2.4f) }
+        }
+    }
+}
+
+/** CapCut-style: one slider on top, a row of parameter chips below. */
+@Composable
+fun ParamStrip(vm: EditorViewModel, defs: List<ParamDef>) {
+    var sel by remember(defs) { mutableIntStateOf(0) }
+    val def = defs[sel]
+    val p = vm.params
+    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+        ValueSlider(def.label, def.fmt(def.get(p)), def.get(p), def.range, trailing = { KeyControls(vm, def.key) }) {
+            vm.update(def.set(vm.params, it))
+        }
+        Spacer(Modifier.height(4.dp))
+        val clip = vm.gradeClip
+        LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(defs) { i, d ->
+                val v = d.get(p)
+                ParamChip(d.label, d.fmt(v), changed = v != d.default, selected = i == sel, keyed = clip?.track(d.key) != null) { sel = i }
+            }
+        }
+    }
+}
+
+@Composable
+fun ParamChip(label: String, value: String, changed: Boolean, selected: Boolean, keyed: Boolean = false, onClick: () -> Unit) {
+    Column(
+        Modifier.width(66.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(46.dp).clip(CircleShape)
+                .background(if (selected) ChipSel else ChipBg)
+                .border(1.5.dp, if (selected) White else Color.Transparent, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(value, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (changed) White else Dim)
+            if (keyed) {
+                Canvas(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(7.dp)) {
+                    diamond(center, size.minDimension / 2f, filled = true)
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (selected) White else Muted)
+    }
+}
+
+@Composable
+fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text,
+        fontSize = 12.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = if (selected) Bg else White,
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (selected) White else ChipBg)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+    )
+}
+
+// ---------------------------------------------------------------- grading panels
+
+@Composable
+fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
+    val p = vm.params
+    val lutPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.loadLut(uri)
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+        when {
+            p.look != 0 -> ValueSlider("Strength", plainPct(p.lookAmount), p.lookAmount, 0f..1f, trailing = { KeyControls(vm, "lookAmount") }) {
+                vm.update(vm.params.copy(lookAmount = it))
+            }
+            vm.lutName != null -> ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }) {
+                vm.update(vm.params.copy(lutAmount = it))
+            }
+            else -> Text(
+                "Pick a cinematic look", fontSize = 13.sp, color = Muted,
+                modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 16.dp),
+            )
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                LutCard(vm.lutName) { if (vm.lutName == null) lutPicker.launch(arrayOf("*/*")) else vm.removeLut() }
+            }
+            items(LOOKS) { look ->
+                LookCard(look, thumb, selected = p.look == look.id) { vm.update(vm.params.copy(look = look.id)) }
+            }
+        }
+    }
+}
+
+private fun lookFilter(look: Look): ColorFilter? {
+    if (look.id == 0) return null
+    val m = ColorMatrix().apply { setToSaturation(look.sat) }
+    m.timesAssign(ColorMatrix().apply { setToScale(look.r, look.g, look.b, 1f) })
+    return ColorFilter.colorMatrix(m)
+}
+
+@Composable
+private fun LookCard(look: Look, thumb: ImageBitmap?, selected: Boolean, onClick: () -> Unit) {
+    Column(Modifier.width(66.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(66.dp).clip(RoundedCornerShape(10.dp))
+                .background(Brush.linearGradient(listOf(Color(look.c1), Color(look.c2))))
+                .border(2.dp, if (selected) White else Color.Transparent, RoundedCornerShape(10.dp)),
+        ) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb, contentDescription = null, contentScale = ContentScale.Crop,
+                    colorFilter = lookFilter(look),
+                    modifier = Modifier.fillMaxSize().padding(if (selected) 3.dp else 0.dp).clip(RoundedCornerShape(8.dp)),
+                )
+            }
+        }
+        Text(
+            look.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (selected) White else Muted,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.padding(top = 5.dp),
+        )
+    }
+}
+
+@Composable
+private fun LutCard(name: String?, onClick: () -> Unit) {
+    Column(Modifier.width(66.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(66.dp).clip(RoundedCornerShape(10.dp)).background(ChipBg)
+                .border(1.dp, if (name != null) White else LineColor, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(if (name == null) "+ LUT" else "LUT ✓", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = White)
+        }
+        Text(
+            if (name != null) "Remove" else "Import .cube",
+            fontSize = 11.sp, maxLines = 1, color = Muted, modifier = Modifier.padding(top = 5.dp),
+        )
+    }
+}
+
+@Composable
+fun HslPanel(vm: EditorViewModel) {
+    var band by remember { mutableIntStateOf(0) }
+    val p = vm.params
+    fun setAt(list: List<Float>, v: Float): List<Float> = list.toMutableList().also { it[band] = v }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            HSL_BANDS.forEachIndexed { i, (_, color) ->
+                Box(
+                    Modifier.size(30.dp).clip(CircleShape).background(Color(color))
+                        .border(2.5.dp, if (band == i) White else Color.Transparent, CircleShape)
+                        .clickable { band = i },
+                )
+            }
+        }
+        Text(
+            HSL_BANDS[band].first, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 20.dp, top = 8.dp),
+        )
+        ValueSlider("Hue", signedPct(p.hslHue[band]), p.hslHue[band], -1f..1f, trailing = { KeyControls(vm, "hslHue.$band") }) {
+            vm.update(vm.params.copy(hslHue = setAt(vm.params.hslHue, it)))
+        }
+        ValueSlider("Saturation", signedPct(p.hslSat[band]), p.hslSat[band], -1f..1f, trailing = { KeyControls(vm, "hslSat.$band") }) {
+            vm.update(vm.params.copy(hslSat = setAt(vm.params.hslSat, it)))
+        }
+        ValueSlider("Luminance", signedPct(p.hslLum[band]), p.hslLum[band], -1f..1f, trailing = { KeyControls(vm, "hslLum.$band") }) {
+            vm.update(vm.params.copy(hslLum = setAt(vm.params.hslLum, it)))
+        }
+    }
+}
+
+@Composable
+fun WheelsPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Row(Modifier.fillMaxSize().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ColorWheel("Shadows", p.shadowHue, p.shadowAmt) { h, a -> vm.update(vm.params.copy(shadowHue = h, shadowAmt = a)) }
+            KeyControls(vm, "shadowAmt", "shadowHue")
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ColorWheel("Midtones", p.midHue, p.midAmt) { h, a -> vm.update(vm.params.copy(midHue = h, midAmt = a)) }
+            KeyControls(vm, "midAmt", "midHue")
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ColorWheel("Highlights", p.highHue, p.highAmt) { h, a -> vm.update(vm.params.copy(highHue = h, highAmt = a)) }
+            KeyControls(vm, "highAmt", "highHue")
+        }
+    }
+}
+
+@Composable
+private fun ColorWheel(label: String, hue: Float, amount: Float, onChange: (Float, Float) -> Unit) {
+    val callback by rememberUpdatedState(onChange)
+    val currentHue by rememberUpdatedState(hue)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(
+            Modifier.size(98.dp).pointerInput(Unit) {
+                fun handle(pos: Offset) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val r = min(cx, cy)
+                    val dx = pos.x - cx
+                    val dy = pos.y - cy
+                    val dist = (sqrt(dx * dx + dy * dy) / r).coerceIn(0f, 1f)
+                    var a = (atan2(-dy, dx) / (2.0 * PI)).toFloat()
+                    if (a < 0f) a += 1f
+                    callback(a, dist)
+                }
+                detectDragGestures(onDragStart = { handle(it) }) { change, _ ->
+                    change.consume()
+                    handle(change.position)
+                }
+            },
+        ) {
+            val r = size.minDimension / 2f
+            drawCircle(
+                brush = Brush.sweepGradient(
+                    listOf(Color.Red, Color.Magenta, Color.Blue, Color.Cyan, Color.Green, Color.Yellow, Color.Red), center,
+                ),
+                radius = r,
+            )
+            drawCircle(brush = Brush.radialGradient(listOf(Color(0xFF6E6E6E), Color(0x006E6E6E)), center, r), radius = r)
+            drawCircle(Color.Black, radius = r, style = Stroke(1.5f))
+            val ang = currentHue * 2f * PI.toFloat()
+            val puck = Offset(center.x + cos(ang) * amount * r, center.y - sin(ang) * amount * r)
+            drawCircle(Color.Black, radius = 8.dp.toPx(), center = puck, style = Stroke(4.dp.toPx()))
+            drawCircle(Color.White, radius = 8.dp.toPx(), center = puck, style = Stroke(2.dp.toPx()))
+        }
+        Text(label, fontSize = 12.sp, color = White, modifier = Modifier.padding(top = 8.dp))
+        Text(
+            "${(amount * 100).roundToInt()} · reset", fontSize = 11.sp, color = Muted,
+            modifier = Modifier.clickable { callback(currentHue, 0f) }.padding(4.dp),
+        )
+    }
+}
+
+@Composable
+fun CinemaPanel(vm: EditorViewModel) {
+    val bars = listOf(0f to "Off", 1.85f to "1.85", 2.0f to "2.00", 2.39f to "2.39", 2.76f to "2.76")
+    val aspects = listOf(Project.ASPECT_16_9, Project.ASPECT_9_16, Project.ASPECT_1_1, Project.ASPECT_239)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 14.dp, start = 18.dp, end = 18.dp)) {
+        Text("Cinema bars (letterbox)", fontSize = 13.sp, color = Muted)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            bars.forEach { (v, l) -> Pill(l, vm.params.bars == v) { vm.update(vm.params.copy(bars = v)) } }
+        }
+        Text("Movie frame", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 18.dp))
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            aspects.forEach { a -> Pill(a, vm.project?.aspect == a) { vm.setAspect(a) } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- clip panels
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClipTrimPanel(vm: EditorViewModel, c: VideoClip) {
+    val max = if (c.isImage) 60_000f else c.sourceDurationMs.toFloat()
+    var range by remember(c.id, c.startMs, c.endMs) { mutableStateOf(c.startMs.toFloat()..c.endMs.toFloat()) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row {
+            Text("In ${fmtTime(range.start.toLong())}", fontSize = 12.sp, color = Muted)
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (c.isImage) "Photo shows ${fmtShort((range.endInclusive - range.start).toLong())}"
+                else "Length ${fmtShort(((range.endInclusive - range.start) / c.speed).toLong())}",
+                fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.weight(1f))
+            Text("Out ${fmtTime(range.endInclusive.toLong())}", fontSize = 12.sp, color = Muted)
+        }
+        RangeSlider(
+            value = range,
+            onValueChange = { r -> range = if (c.isImage) 0f..r.endInclusive.coerceAtLeast(300f) else r },
+            valueRange = 0f..max,
+            onValueChangeFinished = { vm.setClipTrim(c.id, range.start.toLong(), range.endInclusive.toLong()) },
+            colors = panelSliderColors(),
+        )
+        Text(
+            if (c.isImage) "Drag the right handle to set how long the photo stays on screen."
+            else "Drag the handles to set where this clip starts and ends.",
+            fontSize = 11.sp, color = Muted,
+        )
+    }
+}
+
+@Composable
+fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
+    var v by remember(c.id, c.speed) { mutableFloatStateOf(c.speed) }
+    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+        ValueSlider("Speed", "%.2f×".format(v), v, 0.25f..4f, onFinished = { vm.setClipSpeed(c.id, v) }) { v = it }
+        Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f).forEach { s ->
+                Pill("${if (s % 1f == 0f) s.toInt().toString() else s.toString()}×", v == s) { v = s; vm.setClipSpeed(c.id, s) }
+            }
+        }
+        Text(
+            "Below 1× = slow motion (best from 60/120 fps footage). Pitch is kept natural.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+        )
+    }
+}
+
+@Composable
+fun ClipVolumePanel(vm: EditorViewModel, c: VideoClip) {
+    var v by remember(c.id, c.volume) { mutableFloatStateOf(c.volume) }
+    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+        ValueSlider("Clip volume", "${(v * 100).roundToInt()}%", v, 0f..1f, onFinished = { vm.setClipVolume(c.id, v) }) { v = it }
+        Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Mute clip", v == 0f) { v = 0f; vm.setClipVolume(c.id, 0f) }
+            Pill("Mute all clips", false) { vm.setAllClipsVolume(0f) }
+            Pill("All 100%", false) { vm.setAllClipsVolume(1f) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- audio panels
+
+@Composable
+fun AudioVolumePanel(vm: EditorViewModel, a: AudioClip) {
+    var v by remember(a.id, a.volume) { mutableFloatStateOf(a.volume) }
+    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+        ValueSlider("Volume", "${(v * 100).roundToInt()}%", v, 0f..1f, onFinished = { vm.setAudioVolume(a.id, v) }) { v = it }
+        Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0.25f, 0.5f, 0.8f, 1f).forEach { s ->
+                Pill("${(s * 100).roundToInt()}%", v == s) { v = s; vm.setAudioVolume(a.id, s) }
+            }
+        }
+        Text(
+            "Tip: background music usually sits at 20–35% under dialogue.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp),
+        )
+    }
+}
+
+@Composable
+fun AudioFadePanel(vm: EditorViewModel, a: AudioClip) {
+    val maxFade = (a.lengthMs / 2).coerceIn(500L, 10_000L).toFloat()
+    var fi by remember(a.id, a.fadeInMs) { mutableFloatStateOf(a.fadeInMs.toFloat()) }
+    var fo by remember(a.id, a.fadeOutMs) { mutableFloatStateOf(a.fadeOutMs.toFloat()) }
+    Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
+        ValueSlider("Fade in", fmtShort(fi.toLong()), fi, 0f..maxFade, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fi = it }
+        ValueSlider("Fade out", fmtShort(fo.toLong()), fo, 0f..maxFade, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fo = it }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AudioTrimPanel(vm: EditorViewModel, a: AudioClip) {
+    var range by remember(a.id, a.startMs, a.endMs) { mutableStateOf(a.startMs.toFloat()..a.endMs.toFloat()) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row {
+            Text("In ${fmtTime(range.start.toLong())}", fontSize = 12.sp, color = Muted)
+            Spacer(Modifier.weight(1f))
+            Text("Length ${fmtShort((range.endInclusive - range.start).toLong())}", fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text("Out ${fmtTime(range.endInclusive.toLong())}", fontSize = 12.sp, color = Muted)
+        }
+        RangeSlider(
+            value = range,
+            onValueChange = { range = it },
+            valueRange = 0f..a.sourceDurationMs.toFloat(),
+            onValueChangeFinished = { vm.setAudioTrim(a.id, range.start.toLong(), range.endInclusive.toLong()) },
+            colors = panelSliderColors(),
+        )
+        Text("Choose which part of the sound plays.", fontSize = 11.sp, color = Muted)
+    }
+}
+
+@Composable
+fun AudioPositionPanel(vm: EditorViewModel, a: AudioClip) {
+    val total = vm.durationMs.coerceAtLeast(1000L).toFloat()
+    var off by remember(a.id, a.offsetMs) { mutableFloatStateOf(a.offsetMs.toFloat()) }
+    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+        ValueSlider("Starts at", fmtTime(off.toLong()), off, 0f..(total - 300f).coerceAtLeast(1f), onFinished = { vm.setAudioOffset(a.id, off.toLong()) }) { off = it }
+        Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Start of movie", false) { off = 0f; vm.setAudioOffset(a.id, 0L) }
+            Pill("At playhead", false) { off = vm.positionMs.toFloat(); vm.setAudioOffset(a.id, vm.positionMs) }
+        }
+    }
+}
+
+@Composable
+fun VoicePanel(vm: EditorViewModel, onNeedPermission: () -> Unit, hasPermission: Boolean) {
+    Column(
+        Modifier.fillMaxSize().padding(top = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            if (vm.isRecording) "Recording… ${fmtTime(vm.recordMs)}" else "Records from the playhead while the video plays",
+            fontSize = 13.sp, color = if (vm.isRecording) White else Muted,
+        )
+        Spacer(Modifier.height(14.dp))
+        Box(
+            Modifier.size(76.dp).clip(CircleShape).background(if (vm.isRecording) White else ChipBg)
+                .border(3.dp, White, CircleShape)
+                .clickable {
+                    when {
+                        vm.isRecording -> vm.stopRecording()
+                        !hasPermission -> onNeedPermission()
+                        else -> vm.startRecording()
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (vm.isRecording) {
+                Box(Modifier.size(26.dp).clip(RoundedCornerShape(5.dp)).background(Bg))
+            } else {
+                Box(Modifier.size(30.dp).clip(CircleShape).background(White))
+            }
+        }
+        Text(
+            if (vm.isRecording) "Tap to stop" else "Tap to record",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
+@Composable
+fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = White, fontSize = 14.sp)
+            Text(subtitle, fontSize = 11.sp, color = Muted)
+        }
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Bg, checkedTrackColor = White,
+                uncheckedThumbColor = Muted, uncheckedTrackColor = ChipBg, uncheckedBorderColor = Color(0xFF3A3A3A),
+            ),
+        )
+    }
+}
+
+@Suppress("unused")
+private val keepSize = Size.Zero

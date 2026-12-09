@@ -1,0 +1,46 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Fetch AI tracker model (OpenCV Zoo VitTrack, Apache-2.0)
+        run: |
+          mkdir -p app/src/main/assets/models
+          curl -fL --retry 4 --retry-delay 3 -o app/src/main/assets/models/vittrack.onnx \
+            https://huggingface.co/opencv/object_tracking_vittrack/resolve/main/object_tracking_vittrack_2023sep.onnx
+          ls -l app/src/main/assets/models
+          # sanity: the model is ~715 kB
+          test $(stat -c%s app/src/main/assets/models/vittrack.onnx) -gt 500000
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk Amarudu.apk
+
+      - name: Publish to Releases (download this on your phone)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Amarudu build ${{ github.run_number }}
+          body: "Open this on your phone and tap Amarudu.apk to install."
+          files: Amarudu.apk
+          make_latest: true

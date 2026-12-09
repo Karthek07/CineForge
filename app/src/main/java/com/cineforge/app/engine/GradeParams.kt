@@ -1,0 +1,194 @@
+package com.cineforge.app.engine
+
+import kotlinx.serialization.Serializable
+
+/** Every grading control. Defaults = untouched footage. */
+@Serializable
+data class GradeParams(
+    // Light
+    val exposure: Float = 0f,     // -3..3 EV (applied in linear light)
+    val contrast: Float = 0f,     // -1..1
+    val highlights: Float = 0f,   // -1..1
+    val shadows: Float = 0f,      // -1..1
+    val whites: Float = 0f,       // -1..1
+    val blacks: Float = 0f,       // -1..1
+    // Color
+    val temperature: Float = 0f,  // -1..1 (applied in linear light)
+    val tint: Float = 0f,         // -1..1
+    val saturation: Float = 0f,   // -1..1
+    val vibrance: Float = 0f,     // -1..1
+    // Color wheels (hue 0..1, amount 0..1)
+    val shadowHue: Float = 0.55f, val shadowAmt: Float = 0f,
+    val midHue: Float = 0.08f, val midAmt: Float = 0f,
+    val highHue: Float = 0.10f, val highAmt: Float = 0f,
+    // Looks
+    val look: Int = 0,
+    val lookAmount: Float = 1f,
+    val lutAmount: Float = 1f,
+    // Film
+    val grain: Float = 0f,        // 0..1
+    val grainSize: Float = 1.6f,  // 0.6..4 px
+    val halation: Float = 0f,     // 0..1
+    val bloom: Float = 0f,        // 0..1
+    val mist: Float = 0f,         // 0..1  (Black Pro-Mist style diffusion)
+    val fade: Float = 0f,         // 0..1  (matte blacks)
+    val vignette: Float = 0f,     // 0..1
+    // Lens
+    val sharpen: Float = 0f,      // 0..1
+    val chromatic: Float = 0f,    // 0..1
+    val bars: Float = 0f,         // 0 = off, otherwise target aspect (2.39, 2.0, 1.85 ...)
+    // HSL mixer: 8 color ranges (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta), -1..1
+    val hslHue: List<Float> = List(8) { 0f },
+    val hslSat: List<Float> = List(8) { 0f },
+    val hslLum: List<Float> = List(8) { 0f },
+    // Curves (Master / R / G / B)
+    val curves: CurveSet = CurveSet(),
+    // Local adjustments, up to MAX_MASKS
+    val masks: List<Mask> = emptyList(),
+)
+
+val HSL_BANDS = listOf(
+    "Red" to 0xFFE5484D, "Orange" to 0xFFF76B15, "Yellow" to 0xFFFFD60A, "Green" to 0xFF30A46C,
+    "Aqua" to 0xFF12A594, "Blue" to 0xFF0090FF, "Purple" to 0xFF8E4EC6, "Magenta" to 0xFFD6409F,
+)
+
+/**
+ * A cinematic look. [sat]/[r]/[g]/[b] are only used to tint the small preview thumbnails;
+ * the real look is computed in the GPU shader (applyLook ids must match).
+ */
+data class Look(
+    val id: Int, val name: String, val c1: Long, val c2: Long,
+    val sat: Float, val r: Float, val g: Float, val b: Float,
+)
+
+val LOOKS = listOf(
+    Look(0, "None", 0xFF3A3A3F, 0xFF8A8A90, 1f, 1f, 1f, 1f),
+    Look(1, "Teal Orange", 0xFF0E5A66, 0xFFF0954A, 1.15f, 1.08f, 1f, 0.92f),
+    Look(2, "Blockbuster", 0xFF073B4C, 0xFFFF8C32, 1.25f, 1.12f, 1f, 0.88f),
+    Look(3, "Warm Film", 0xFF5A3A22, 0xFFF2C38B, 0.9f, 1.08f, 1.02f, 0.9f),
+    Look(4, "Cool Film", 0xFF22384F, 0xFFB9D3E4, 0.9f, 0.92f, 1f, 1.08f),
+    Look(5, "Bleach", 0xFF2B2E2F, 0xFFBFC4C2, 0.5f, 1f, 1f, 1f),
+    Look(6, "Noir", 0xFF050505, 0xFFE8E8E8, 0f, 1f, 1f, 1f),
+    Look(7, "Neo Noir", 0xFF0B3D49, 0xFFD45A9E, 0.85f, 0.95f, 0.98f, 1.1f),
+    Look(8, "Forest", 0xFF13261C, 0xFF8DA37A, 0.75f, 0.92f, 1.02f, 0.92f),
+    Look(9, "Vintage 70s", 0xFF5C4325, 0xFFE8CF8F, 0.8f, 1.08f, 1f, 0.82f),
+    Look(10, "Night Blue", 0xFF071226, 0xFF6E8FC4, 0.8f, 0.82f, 0.92f, 1.12f),
+    Look(11, "Desert Gold", 0xFF6B4011, 0xFFF5C25C, 1.05f, 1.15f, 1f, 0.78f),
+    Look(12, "Pastel", 0xFF9C8FB5, 0xFFF4D9E2, 0.75f, 1.02f, 0.98f, 1.04f),
+    Look(13, "Matte", 0xFF3C3C40, 0xFFCFCBC4, 0.85f, 0.95f, 0.95f, 0.95f),
+    Look(14, "Cyber Neon", 0xFF2A0E5C, 0xFF00E5FF, 1.4f, 1.05f, 0.9f, 1.15f),
+    Look(15, "Silver", 0xFF2C2E33, 0xFFD9DCE2, 0f, 1f, 1f, 1.02f),
+    Look(16, "Arctic", 0xFF33475C, 0xFFE3F0F7, 0.7f, 0.94f, 1f, 1.08f),
+    Look(17, "Golden Hour", 0xFF6E3412, 0xFFFFC46B, 1.15f, 1.12f, 1.02f, 0.85f),
+    Look(18, "Thriller", 0xFF1C2410, 0xFFC9C46A, 0.7f, 1f, 1.04f, 0.85f),
+)
+
+/**
+ * Shared between the UI thread and the GPU thread. The shader reads the latest values on every
+ * frame, so slider changes appear live without rebuilding the video pipeline.
+ */
+class ParamsHolder {
+    /** The project ("all clips") grade. */
+    @Volatile var params: GradeParams = GradeParams()
+    /** Clips that have their own grade, by clip id. Others follow [params]. */
+    @Volatile var clipParams: Map<String, GradeParams> = emptyMap()
+    @Volatile var bypass: Boolean = false
+    /** Preview only: id of a mask to show as a red overlay while it is being edited. */
+    @Volatile var overlayMaskId: String? = null
+    @Volatile var lut: CubeLut? = null
+    @Volatile var lutVersion: Int = 0
+    /** Linear value of SDR reference white inside Media3's HDR working space. */
+    @Volatile var hdrWhite: Float = 0.265f
+
+    /** Keyframes, transform and timing of every clip, by clip id. */
+    @Volatile var anim: Map<String, ClipAnim> = emptyMap()
+
+    fun paramsFor(clipId: String?): GradeParams = clipId?.let { clipParams[it] } ?: params
+
+    /** The clip's grade at composition time [compUs], keyframes and tracked masks applied. */
+    fun paramsAt(clipId: String?, compUs: Long): GradeParams {
+        val base = paramsFor(clipId)
+        return if (clipId == null) base else evaluate(clipId, base, compUs)
+    }
+
+    /** [base] with the clip's keyframes (and, when [tracking], tracked masks) applied at [compUs]. */
+    fun evaluate(clipId: String, base: GradeParams, compUs: Long, tracking: Boolean = true): GradeParams {
+        val a = anim[clipId] ?: return base
+        var p = if (a.gradeTracks.isEmpty()) base else animate(base, a.gradeTracks, a.timing.sourceUs(compUs), ::gradeChannel)
+        if (tracking && a.maskTracks.isNotEmpty() && p.masks.isNotEmpty()) {
+            for ((link, box) in a.maskTracks) {
+                val b = boxInFrame(clipId, box, compUs) ?: continue
+                val f = if (link.followSize && link.refH > 1e-4f) (b[2] / link.refH).coerceIn(0.05f, 20f) else 1f
+                p = p.copy(masks = p.masks.map { m ->
+                    if (m.id != link.maskId) m
+                    else m.copy(
+                        cx = b[0] + link.offX * f, cy = b[1] + link.offY * f,
+                        rx = if (link.followSize) m.rx * f else m.rx,
+                        ry = if (link.followSize) m.ry * f else m.ry,
+                    )
+                })
+            }
+        }
+        return p
+    }
+
+    /** Source → movie-frame mapping of a clip at [compUs] (transform + stabilization), in the clip's reference sizes. */
+    fun mappingAt(clipId: String, compUs: Long): TransformMapping? {
+        val a = anim[clipId] ?: return null
+        var m = TransformMapping.of(transformAt(clipId, compUs), a.srcW, a.srcH, a.canvasW, a.canvasH)
+        stabAt(clipId, compUs)?.let { (st, k) -> m = TransformMapping.withStab(m, st, k, a.srcW, a.srcH) }
+        return m
+    }
+
+    /**
+     * Where the tracked box is in the movie frame at [compUs]: (centre x, centre y as fractions of
+     * the frame, height in frame heights), following the clip's Ken Burns move and stabilization.
+     */
+    fun boxInFrame(clipId: String, box: BoxTrack, compUs: Long): FloatArray? {
+        val a = anim[clipId] ?: return null
+        val i = box.indexAt(a.timing.sourceUs(compUs))
+        if (i < 0) return null
+        val m = mappingAt(clipId, compUs) ?: return null
+        val det = m.a * m.d - m.b * m.c
+        if (kotlin.math.abs(det) < 1e-12f) return null
+        val sx = box.cx[i] * a.srcW - m.tx
+        val sy = box.cy[i] * a.srcH - m.ty
+        val px = (m.d * sx - m.b * sy) / det
+        val py = (-m.c * sx + m.a * sy) / det
+        val hPx = box.h[i] * a.srcH / kotlin.math.sqrt(kotlin.math.abs(det))
+        return floatArrayOf(px / a.canvasW, py / a.canvasH, hPx / a.canvasH)
+    }
+
+    /** Current size factor of a tracked mask (1 when it doesn't follow size). */
+    fun trackScale(clipId: String, maskId: String, compUs: Long): Float {
+        val a = anim[clipId] ?: return 1f
+        val (link, box) = a.maskTracks.firstOrNull { it.first.maskId == maskId } ?: return 1f
+        if (!link.followSize || link.refH <= 1e-4f) return 1f
+        val b = boxInFrame(clipId, box, compUs) ?: return 1f
+        return (b[2] / link.refH).coerceIn(0.05f, 20f)
+    }
+
+    /** Stabilization correction for the frame at composition time [compUs] (index into the track), or null. */
+    fun stabAt(clipId: String, compUs: Long): Pair<StabTrack, Int>? {
+        val a = anim[clipId] ?: return null
+        val s = a.stab ?: return null
+        val i = s.indexAt(a.timing.sourceUs(compUs))
+        return if (i < 0) null else s to i
+    }
+
+    /** The clip's transform at composition time [compUs], keyframes applied. */
+    fun transformAt(clipId: String, compUs: Long): ClipTransform {
+        val a = anim[clipId] ?: return ClipTransform()
+        if (a.transformTracks.isEmpty()) return a.transform
+        return animate(a.transform, a.transformTracks, a.timing.sourceUs(compUs)) { TRANSFORM_CHANNELS[it] }
+    }
+
+    fun snapshot(): ParamsHolder = ParamsHolder().also {
+        it.params = params
+        it.clipParams = clipParams
+        it.anim = anim
+        it.lut = lut
+        it.lutVersion = lutVersion
+        it.hdrWhite = hdrWhite
+    }
+}
