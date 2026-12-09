@@ -1,0 +1,842 @@
+@file:OptIn(UnstableApi::class)
+
+package com.cineforge.app.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.graphics.SurfaceTexture
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.opengl.EGL14
+import android.opengl.GLES20
+import android.opengl.Matrix
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.media3.common.VideoFrameProcessingException
+import androidx.media3.common.util.GlProgram
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BaseGlShaderProgram
+import androidx.media3.effect.GlEffect
+import androidx.media3.effect.GlShaderProgram
+import com.cineforge.app.model.OverlayClip
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/** An overlay as the GPU thread sees it: settings + its tracked subject (if attached). */
+class OverlayRuntime(val o: OverlayClip, val box: BoxTrack?)
+
+/** Tracking + in / out animations of overlays, evaluated per frame. */
+object OverlayMotion {
+
+    private fun easeOut(u: Float) = 1f - (1f - u).pow(3)
+    private fun backOut(u: Float): Float {
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        val v = u - 1f
+        return 1f + c3 * v * v * v + c1 * v * v
+    }
+
+    /** (in progress, out progress), 1 = fully in. */
+    private fun phases(o: OverlayClip, compUs: Long, a: ClipAnim): Pair<Float, Float> {
+        val local = (compUs - a.timing.clipStartUs) / 1000f
+        val len = a.timing.clipLengthUs / 1000f
+        val pin = if (o.anim.inType == 0) 1f else (local / o.anim.inMs.coerceAtLeast(50L)).coerceIn(0f, 1f)
+        val pout = if (o.anim.outType == 0) 1f else ((len - local) / o.anim.outMs.coerceAtLeast(50L)).coerceIn(0f, 1f)
+        return pin to pout
+    }
+
+    fun fade(o: OverlayClip, compUs: Long, a: ClipAnim): Float {
+        val (pin, pout) = phases(o, compUs, a)
+        var f = 1f
+        if (o.anim.inType == 1 || o.anim.inType == 3) f *= easeOut(pin)
+        if (o.anim.inType == 4) f *= (pin * 3f).coerceAtMost(1f)
+        if (o.anim.outType == 1 || o.anim.outType == 3) f *= easeOut(pout)
+        if (o.anim.outType == 4) f *= (pout * 3f).coerceAtMost(1f)
+        return f
+    }
+
+    fun apply(h: ParamsHolder, ov: OverlayRuntime, t0: ClipTransform, compUs: Long, a: ClipAnim): ClipTransform {
+        var t = t0
+        val fl = ov.o.follow
+        val box = ov.box
+        if (fl != null && box != null) {
+            h.boxInFrame(fl.clipId, box, compUs)?.let { b ->
+                val f = if (fl.followSize && fl.refH > 1e-4f) (b[2] / fl.refH).coerceIn(0.05f, 20f) else 1f
+                t = t.copy(x = b[0] - 0.5f + fl.offX * f, y = b[1] - 0.5f + fl.offY * f, scale = t.scale * f)
+            }
+        }
+        val (pin, pout) = phases(ov.o, compUs, a)
+        fun slide(dir: Int, e: Float, tt: ClipTransform): ClipTransform {
+            val d = 1.15f * (1f - e)
+            return when (dir) {
+                0 -> tt.copy(x = tt.x - d)
+                1 -> tt.copy(x = tt.x + d)
+                2 -> tt.copy(y = tt.y - d)
+                else -> tt.copy(y = tt.y + d)
+            }
+        }
+        when (ov.o.anim.inType) {
+            2 -> t = slide(ov.o.anim.inDir, easeOut(pin), t)
+            3 -> t = t.copy(scale = t.scale * (0.6f + 0.4f * easeOut(pin)))
+            4 -> t = t.copy(scale = t.scale * backOut(pin).coerceAtLeast(0.01f))
+        }
+        when (ov.o.anim.outType) {
+            2 -> t = slide(ov.o.anim.outDir, easeOut(pout), t)
+            3 -> t = t.copy(scale = t.scale * (0.6f + 0.4f * easeOut(pout)))
+            4 -> t = t.copy(scale = t.scale * backOut(pout).coerceAtLeast(0.01f))
+        }
+        return t
+    }
+}
+
+// ================================================================== overlay media on the GL thread
+
+/** A texture with an overlay's current picture (video frame or photo), owned by one GL context. */
+internal interface OverlaySource {
+    val texId: Int
+    val oes: Boolean
+    val width: Int
+    val height: Int
+    /** Maps quad texture coordinates (y up) to the texture. */
+    val matrix: FloatArray
+    var lastUsed: Long
+    val glContext: Any
+    /** Makes the texture show the frame for source time [srcUs]; false if nothing to show. */
+    fun prepare(srcUs: Long): Boolean
+    fun release(glCurrent: Boolean)
+}
+
+private class ImageSource(context: Context, uri: Uri) : OverlaySource {
+    override val texId: Int
+    override val oes = false
+    override val width: Int
+    override val height: Int
+    override val matrix = FloatArray(16).also {
+        // Bitmap rows go top → bottom; flip so the quad's y-up coordinates read it upright.
+        Matrix.setIdentityM(it, 0); Matrix.translateM(it, 0, 0f, 1f, 0f); Matrix.scaleM(it, 0, 1f, -1f, 1f)
+    }
+    override var lastUsed = SystemClock.uptimeMillis()
+    override val glContext: Any = EGL14.eglGetCurrentContext()
+
+    init {
+        val src = ImageDecoder.createSource(context.contentResolver, uri)
+        val bmp = ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+            val s = 4096f / max(info.size.width, info.size.height)
+            if (s < 1f) dec.setTargetSize((info.size.width * s).roundToInt().coerceAtLeast(1), (info.size.height * s).roundToInt().coerceAtLeast(1))
+            dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }.let { if (it.config != Bitmap.Config.ARGB_8888) it.copy(Bitmap.Config.ARGB_8888, false) else it }
+        width = bmp.width
+        height = bmp.height
+        texId = GlUtil.createTexture(bmp)
+        bmp.recycle()
+    }
+
+    override fun prepare(srcUs: Long) = true
+    override fun release(glCurrent: Boolean) {
+        if (glCurrent) runCatching { GlUtil.deleteTexture(texId) }
+    }
+}
+
+/**
+ * Frame-accurate overlay video decoding straight into an external texture: hardware decoder →
+ * SurfaceTexture, frames before the wanted time are skipped without rendering, the wanted frame is
+ * rendered and latched. Sequential playback costs one decode per frame; jumps seek to the previous
+ * sync frame. Works the same in the live preview and in the (non-realtime) export.
+ */
+private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySource {
+    override val texId: Int = GlUtil.createExternalTexture()
+    override val oes = true
+    override val width: Int
+    override val height: Int
+    override val matrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    override var lastUsed = SystemClock.uptimeMillis()
+    override val glContext: Any = EGL14.eglGetCurrentContext()
+
+    private val thread = HandlerThread("overlay-dec").apply { start() }
+    private val st = SurfaceTexture(texId)
+    private val surface: Surface
+    private val ex = MediaExtractor()
+    private val codec: MediaCodec
+    private val lock = Object()
+    private var available = false
+    private val halfUs = (500_000f / fps.coerceIn(1f, 240f)).toLong().coerceAtLeast(2_000L)
+    private var shownPts = Long.MIN_VALUE
+    private var pendIdx = -1
+    private var pendPts = 0L
+    private var inputEos = false
+    private var outputEos = false
+    private val info = MediaCodec.BufferInfo()
+
+    init {
+        st.setOnFrameAvailableListener({ synchronized(lock) { available = true; lock.notifyAll() } }, Handler(thread.looper))
+        surface = Surface(st)
+        ex.setDataSource(context, uri, null)
+        val track = (0 until ex.trackCount).firstOrNull {
+            ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+        } ?: error("No video track")
+        ex.selectTrack(track)
+        val format = ex.getTrackFormat(track)
+        val rot = if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION) else {
+            val r = MediaMetadataRetriever()
+            try { r.setDataSource(context, uri); r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0 }
+            catch (e: Exception) { 0 } finally { r.release() }
+        }
+        val w = format.getInteger(MediaFormat.KEY_WIDTH)
+        val h = format.getInteger(MediaFormat.KEY_HEIGHT)
+        if (rot % 180 != 0) { width = h; height = w } else { width = w; height = h }
+        format.setInteger(MediaFormat.KEY_ROTATION, rot) // the decoder rotates into the surface
+        codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+        codec.configure(format, surface, null, 0)
+        codec.start()
+    }
+
+    private fun seek(tUs: Long) {
+        if (pendIdx >= 0) { runCatching { codec.releaseOutputBuffer(pendIdx, false) }; pendIdx = -1 }
+        ex.seekTo(tUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        codec.flush()
+        inputEos = false
+        outputEos = false
+    }
+
+    private fun feed() {
+        if (inputEos) return
+        val i = codec.dequeueInputBuffer(0)
+        if (i < 0) return
+        val buf = codec.getInputBuffer(i) ?: return
+        val n = ex.readSampleData(buf, 0)
+        if (n < 0) {
+            codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            inputEos = true
+        } else {
+            codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
+            ex.advance()
+        }
+    }
+
+    private fun latch(idx: Int, pts: Long) {
+        synchronized(lock) { available = false }
+        codec.releaseOutputBuffer(idx, true)
+        val until = SystemClock.uptimeMillis() + 600
+        synchronized(lock) {
+            while (!available && SystemClock.uptimeMillis() < until) lock.wait(20)
+            available = false
+        }
+        st.updateTexImage()
+        st.getTransformMatrix(matrix)
+        shownPts = pts
+    }
+
+    override fun prepare(srcUs: Long): Boolean {
+        val far = shownPts == Long.MIN_VALUE || srcUs < shownPts - halfUs || srcUs > shownPts + 2_000_000L
+        if (far && !(pendIdx >= 0 && srcUs >= pendPts - halfUs && srcUs <= pendPts + 2_000_000L)) seek(srcUs)
+        val deadline = SystemClock.uptimeMillis() + 2_500
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (pendIdx >= 0) {
+                if (pendPts < srcUs - halfUs) {
+                    codec.releaseOutputBuffer(pendIdx, false); pendIdx = -1; continue
+                }
+                if (pendPts <= srcUs + halfUs) {
+                    val i = pendIdx; pendIdx = -1
+                    latch(i, pendPts)
+                    return true
+                }
+                return shownPts != Long.MIN_VALUE // the next frame is still ahead: keep showing this one
+            }
+            if (outputEos) return shownPts != Long.MIN_VALUE
+            feed()
+            val o = codec.dequeueOutputBuffer(info, 4_000)
+            if (o >= 0) {
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputEos = true
+                if (info.size > 0 || !outputEos) { pendIdx = o; pendPts = info.presentationTimeUs }
+                else codec.releaseOutputBuffer(o, false)
+            }
+        }
+        return shownPts != Long.MIN_VALUE
+    }
+
+    override fun release(glCurrent: Boolean) {
+        runCatching { codec.stop() }
+        runCatching { codec.release() }
+        runCatching { ex.release() }
+        runCatching { surface.release() }
+        runCatching { st.release() }
+        thread.quitSafely()
+        if (glCurrent) runCatching { GlUtil.deleteTexture(texId) }
+    }
+}
+
+/** Overlay sources per GL context (preview and export each have their own), released when unused. */
+internal object OverlaySources {
+    private val map = HashMap<String, OverlaySource>()
+
+    @Synchronized
+    fun get(context: Context, o: OverlayClip): OverlaySource? {
+        val ctx = EGL14.eglGetCurrentContext()
+        val key = "${ctx.nativeHandle}|${o.id}|${o.clip.uri}"
+        val now = SystemClock.uptimeMillis()
+        // Drop sources nobody asked for in a while (other contexts: decoder only).
+        val it = map.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.key != key && now - e.value.lastUsed > 4_000) {
+                e.value.release(glCurrent = e.value.glContext == ctx)
+                it.remove()
+            }
+        }
+        map[key]?.let { it.lastUsed = now; return it }
+        val src = runCatching {
+            if (o.clip.isImage) ImageSource(context, Uri.parse(o.clip.uri)) else VideoSource(context, Uri.parse(o.clip.uri), o.clip.fps)
+        }.getOrNull() ?: return null
+        map[key] = src
+        return src
+    }
+
+    @Synchronized
+    fun releaseContext() {
+        val ctx = EGL14.eglGetCurrentContext()
+        val it = map.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.value.glContext == ctx) { e.value.release(true); it.remove() }
+        }
+    }
+}
+
+// ================================================================== the compositor
+
+/**
+ * Draws the overlay tracks over a main-track clip, last in its effect chain. Per overlay: key +
+ * spill (source resolution) → matte choke / softness → ONE resample into the frame (the clip
+ * transform shader: crop / keystone / Ken Burns / tracking / animation) → its own grade → shape,
+ * border, shadow and blend mode in LINEAR light → onto the frame. Then cinema bars on top.
+ * Media3's multi-input compositor only does straight-alpha "over" with the primary input on top
+ * (and its compositor can't be replaced in Transformer), so blend modes, keying and grading are
+ * done here, identically in preview and 4K/8K export.
+ */
+class OverlayCompositeEffect(
+    private val holder: ParamsHolder,
+    private val mainClipId: String,
+    private val outWidth: Int,
+    private val outHeight: Int,
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
+        OverlayCompositeProgram(context.applicationContext, useHdr, holder, mainClipId, outWidth, outHeight)
+}
+
+private class Tex(var w: Int = 0, var h: Int = 0, var tex: Int = 0, var fbo: Int = 0) {
+    fun ensure(nw: Int, nh: Int, hp: Boolean) {
+        if (nw == w && nh == h && tex != 0) return
+        free()
+        w = nw; h = nh
+        tex = GlUtil.createTexture(w, h, hp)
+        fbo = GlUtil.createFboForTexture(tex)
+    }
+    fun focus() = GlUtil.focusFramebufferUsingCurrentContext(fbo, w, h)
+    fun free() {
+        if (tex != 0) { runCatching { GlUtil.deleteFbo(fbo) }; runCatching { GlUtil.deleteTexture(tex) } }
+        tex = 0; fbo = 0; w = 0; h = 0
+    }
+}
+
+private class OverlayCompositeProgram(
+    private val context: Context,
+    private val useHdr: Boolean,
+    private val holder: ParamsHolder,
+    private val mainClipId: String,
+    private val outW: Int,
+    private val outH: Int,
+) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+
+    private val prepOes: GlProgram
+    private val prep2d: GlProgram
+    private val morph: GlProgram
+    private val blur: GlProgram
+    private val place: GlProgram
+    private val unpremul: GlProgram
+    private val comp: GlProgram
+    private val copy: GlProgram
+    private val srcA = Tex()
+    private val srcB = Tex()
+    private val placed = Tex()
+    private val unp = Tex()
+    private val graded = Tex()
+    private val acc = arrayOf(Tex(), Tex())
+    private val grades = HashMap<String, CineGradeShaderProgram>()
+
+    init {
+        try {
+            prepOes = GlProgram(VERTEX, "#extension GL_OES_EGL_image_external : require\n#define OES 1\n$PREP")
+            prep2d = GlProgram(VERTEX, PREP)
+            morph = GlProgram(VERTEX, MORPH)
+            blur = GlProgram(VERTEX, BLUR)
+            place = GlProgram(ClipTransformProgram.VERTEX, ClipTransformProgram.FRAGMENT)
+            unpremul = GlProgram(VERTEX, UNPREMUL)
+            comp = GlProgram(VERTEX, COMP)
+            copy = GlProgram(VERTEX, COPY)
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e)
+        }
+        for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy)) {
+            pr.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
+
+    private fun GlProgram.f(name: String, vararg v: Float) {
+        try {
+            if (v.size == 1) setFloatUniform(name, v[0]) else setFloatsUniform(name, v)
+        } catch (e: Exception) {
+            // optimised away
+        }
+    }
+
+    private fun draw(pr: GlProgram) {
+        pr.bindAttributesAndUniforms()
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+    }
+
+    private fun rgb(c: Int) = floatArrayOf(((c shr 16) and 255) / 255f, ((c shr 8) and 255) / 255f, (c and 255) / 255f)
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            val saved = IntArray(1)
+            GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+            val t = presentationTimeUs
+            val active = holder.overlays.filter { ov ->
+                val a = holder.anim[ov.o.id] ?: return@filter false
+                t >= a.timing.clipStartUs && t < a.timing.clipStartUs + a.timing.clipLengthUs
+            }
+            val matteId = holder.matteOverlayId
+            val bars = holder.paramsAt(mainClipId, t).bars
+            var bg = inputTexId
+            var accI = 0
+            var showMatte = false
+            for (ov in active) {
+                renderOverlay(ov, t) ?: continue
+                val target = acc[accI].also { it.ensure(outW, outH, useHdr) }
+                target.focus()
+                val matte = matteId == ov.o.id
+                composite(ov, bg, t, matte)
+                bg = target.tex
+                accI = 1 - accI
+                if (matte) { showMatte = true; break }
+            }
+            // Final: to the effect's output, cinema bars on top of everything.
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
+            GLES20.glViewport(0, 0, outW, outH)
+            copy.use()
+            copy.setSamplerTexIdUniform("uBg", bg, 0)
+            copy.f("uBars", if (showMatte) 0f else bars)
+            copy.f("uDst", outW.toFloat(), outH.toFloat())
+            draw(copy)
+            GlUtil.checkGlError()
+        } catch (e: GlUtil.GlException) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    private var lastMapping: TransformMapping? = null
+    private var lastGraded = false
+
+    /** Key + refine + place (+ grade) one overlay. Returns null when it has nothing to show. */
+    private fun renderOverlay(ov: OverlayRuntime, t: Long): Boolean? {
+        val o = ov.o
+        val a = holder.anim[o.id] ?: return null
+        val src = OverlaySources.get(context, o) ?: return null
+        if (!src.prepare(a.timing.sourceUs(t))) return null
+
+        // ---- 1. key + spill at source resolution (≤ 4096 on the long side)
+        val sc = min(1f, 4096f / max(src.width, src.height))
+        val sw = (src.width * sc).roundToInt().coerceAtLeast(2)
+        val sh = (src.height * sc).roundToInt().coerceAtLeast(2)
+        srcA.ensure(sw, sh, true)
+        srcB.ensure(sw, sh, true)
+        val key = o.key?.takeIf { it.enabled }
+        val refine = key != null && (key.choke != 0f || key.softness > 0.001f)
+        srcA.focus()
+        val pr = if (src.oes) prepOes else prep2d
+        pr.use()
+        pr.setSamplerTexIdUniform("uTex", src.texId, 0)
+        pr.setFloatsUniform("uTexMatrix", src.matrix)
+        pr.f("uKeyOn", if (key != null) 1f else 0f)
+        key?.let { k ->
+            val c = rgb(k.color)
+            pr.f("uKey", c[0], c[1], c[2])
+            pr.f("uStrength", k.strength)
+            pr.f("uSpill", k.spill)
+        }
+        pr.f("uPremul", if (refine) 0f else 1f)
+        pr.f("uHdr", if (useHdr) 1f else 0f)
+        pr.f("uHdrWhite", holder.hdrWhite)
+        draw(pr)
+        var srcTex = srcA.tex
+        if (refine && key != null) {
+            val short = min(sw, sh).toFloat()
+            val r = (kotlin.math.abs(key.choke) * short * 0.012f).coerceAtMost(12f)
+            val sigma = (key.softness * short * 0.004f).coerceAtMost(6f)
+            fun pass(p: GlProgram, from: Tex, to: Tex, dx: Float, dy: Float, premul: Boolean) {
+                to.focus()
+                p.use()
+                p.setSamplerTexIdUniform("uTex", from.tex, 0)
+                p.f("uStep", dx / sw, dy / sh)
+                p.f("uR", r)
+                p.f("uMode", if (key.choke > 0f) 1f else -1f)
+                p.f("uSigma", sigma)
+                p.f("uPremul", if (premul) 1f else 0f)
+                draw(p)
+            }
+            var cur = srcA; var oth = srcB
+            if (r >= 0.5f) {
+                pass(morph, cur, oth, 1f, 0f, false); cur = oth.also { oth = cur }
+                pass(morph, cur, oth, 0f, 1f, sigma < 0.3f); cur = oth.also { oth = cur }
+            }
+            if (sigma >= 0.3f || r < 0.5f) {
+                pass(blur, cur, oth, 1f, 0f, false); cur = oth.also { oth = cur }
+                pass(blur, cur, oth, 0f, 1f, true); cur = oth.also { oth = cur }
+            }
+            srcTex = cur.tex
+        }
+
+        // ---- 2. one resample into the frame
+        placed.ensure(outW, outH, useHdr)
+        placed.focus()
+        val tr = holder.transformAt(o.id, t)
+        val edit = holder.cropEditClipId == o.id
+        var m = TransformMapping.of(tr, sw.toFloat(), sh.toFloat(), outW.toFloat(), outH.toFloat(), edit)
+        holder.stabAt(o.id, t)?.let { (st, i) -> m = TransformMapping.withStab(m, st, i, sw.toFloat(), sh.toFloat()) }
+        lastMapping = m
+        place.use()
+        place.setSamplerTexIdUniform("uTex", srcTex, 0)
+        val h = m.h
+        place.f("uSrc", sw.toFloat(), sh.toFloat())
+        place.f("uDst", outW.toFloat(), outH.toFloat())
+        place.f("uH0", h[0].toFloat(), h[1].toFloat(), h[2].toFloat())
+        place.f("uH1", h[3].toFloat(), h[4].toFloat(), h[5].toFloat())
+        place.f("uH2", h[6].toFloat(), h[7].toFloat(), h[8].toFloat())
+        val q = m.pic
+        place.f("uP", q[0].toFloat(), q[1].toFloat(), q[3].toFloat(), q[4].toFloat())
+        place.f("uPT", q[2].toFloat(), q[5].toFloat())
+        place.f("uCrop", m.crop[0], m.crop[1], m.crop[2], m.crop[3])
+        place.f("uPicFoot", m.picFoot)
+        place.f("uAlpha", 1f)
+        draw(place)
+
+        // ---- 3. the overlay's own grade (on straight colour)
+        lastGraded = false
+        if (holder.clipParams.containsKey(o.id) && holder.matteOverlayId != o.id) {
+            unp.ensure(outW, outH, useHdr)
+            graded.ensure(outW, outH, useHdr)
+            unp.focus()
+            unpremul.use()
+            unpremul.setSamplerTexIdUniform("uTex", placed.tex, 0)
+            draw(unpremul)
+            val g = grades.getOrPut(o.id) { CineGradeShaderProgram(useHdr, holder, o.id, drawBars = false) }
+            g.configure(outW, outH)
+            graded.focus()
+            g.drawFrame(unp.tex, t)
+            lastGraded = true
+        }
+        return true
+    }
+
+    private fun composite(ov: OverlayRuntime, bg: Int, t: Long, matte: Boolean) {
+        val o = ov.o
+        val m = lastMapping ?: return
+        comp.use()
+        comp.setSamplerTexIdUniform("uBg", bg, 0)
+        comp.setSamplerTexIdUniform("uOv", if (lastGraded) graded.tex else placed.tex, 1)
+        comp.setSamplerTexIdUniform("uOvA", placed.tex, 2)
+        comp.f("uGraded", if (lastGraded) 1f else 0f)
+        comp.f("uDst", outW.toFloat(), outH.toFloat())
+        comp.f("uOpacity", holder.overlayAlphaAt(ov, t))
+        comp.f("uBlend", o.blend.toFloat())
+        val q = m.pic
+        comp.f("uP", q[0].toFloat(), q[1].toFloat(), q[3].toFloat(), q[4].toFloat())
+        comp.f("uPT", q[2].toFloat(), q[5].toFloat())
+        comp.f("uPic", m.picW, m.picH)
+        comp.f("uPicFoot", m.picFoot)
+        val s = o.shape
+        val short = min(m.picW, m.picH)
+        val edit = holder.cropEditClipId == o.id
+        comp.f("uShape", if (edit) 0f else s.kind.toFloat(), s.corner * short, s.feather * short, if (edit) 0f else s.borderWidth * short)
+        val bc = rgb(s.borderColor)
+        comp.f("uBorderCol", bc[0], bc[1], bc[2])
+        val frameShort = min(outW, outH).toFloat()
+        val shadowOn = if (o.key?.enabled == true || edit) 0f else s.shadow
+        comp.f("uShadow", shadowOn, max(1f, s.shadowBlur * short), s.shadowX * frameShort, s.shadowY * frameShort)
+        comp.f("uHdr", if (useHdr) 1f else 0f)
+        comp.f("uHdrWhite", holder.hdrWhite)
+        comp.f("uMatte", if (matte) 1f else 0f)
+        draw(comp)
+    }
+
+    override fun release() {
+        super.release()
+        try {
+            for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy)) pr.delete()
+        } catch (e: GlUtil.GlException) {
+            // ignore
+        }
+        srcA.free(); srcB.free(); placed.free(); unp.free(); graded.free(); acc.forEach { it.free() }
+        grades.values.forEach { runCatching { it.release() } }
+        grades.clear()
+    }
+
+    companion object {
+        const val VERTEX = """
+attribute vec4 aFramePosition;
+varying vec2 vTexCoords;
+void main() {
+  gl_Position = aFramePosition;
+  vTexCoords = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+}
+"""
+
+        /** Source → straight or premultiplied RGBA with the key matte in alpha and spill removed. */
+        const val PREP = """
+precision highp float;
+#ifdef OES
+uniform samplerExternalOES uTex;
+#else
+uniform sampler2D uTex;
+#endif
+uniform mat4 uTexMatrix;
+uniform float uKeyOn;
+uniform vec3 uKey;
+uniform float uStrength;
+uniform float uSpill;
+uniform float uPremul;
+uniform float uHdr;
+uniform float uHdrWhite;
+varying vec2 vTexCoords;
+
+const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
+vec3 toYcc(vec3 c) { float y = dot(c, LW); return vec3(y, (c.b - y) / 1.8556, (c.r - y) / 1.5748); }
+vec3 toRgb(vec3 p) {
+  float r = p.x + 1.5748 * p.z;
+  float b = p.x + 1.8556 * p.y;
+  float g = (p.x - 0.2126 * r - 0.0722 * b) / 0.7152;
+  return vec3(r, g, b);
+}
+
+void main() {
+  vec2 uv = (uTexMatrix * vec4(vTexCoords, 0.0, 1.0)).xy;
+  vec4 s = texture2D(uTex, uv);
+  vec3 c = clamp(s.rgb, 0.0, 1.0);
+  float a = s.a;
+  if (uKeyOn > 0.5) {
+    // Chroma-angle keyer: rotate the chroma plane so the screen colour lies on +x. Screen-ness =
+    // chroma along the screen hue minus off-hue chroma (so yellows / cyans survive a green key),
+    // normalised by the screen's own saturation, so it works for any screen colour and exposure.
+    vec3 k = toYcc(uKey);
+    float kmag = max(length(k.yz), 1e-3);
+    vec2 kd = k.yz / kmag;
+    vec2 kp = vec2(-kd.y, kd.x);
+    vec3 p = toYcc(c);
+    float x = dot(p.yz, kd);
+    float y = dot(p.yz, kp);
+    float hue = 1.2;
+    float sn = (x - abs(y) * hue) / kmag;
+    float hi = mix(0.95, 0.22, uStrength);
+    float lo = hi * 0.3;
+    a *= 1.0 - smoothstep(lo, hi, sn);
+    // Spill: pull chroma along the screen hue back to the off-hue level (luma kept).
+    float x2 = x - uSpill * max(x - abs(y) * hue, 0.0);
+    c = clamp(toRgb(vec3(p.x, x2 * kd + y * kp)), 0.0, 1.0);
+  }
+  if (uHdr > 0.5) c = pow(c, vec3(2.2)) * uHdrWhite;
+  gl_FragColor = uPremul > 0.5 ? vec4(c * a, a) : vec4(c, a);
+}
+"""
+
+        /** Separable erode (uMode +1) / dilate (−1) of the matte, radius uR texels. */
+        const val MORPH = """
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uStep;
+uniform float uR;
+uniform float uMode;
+uniform float uPremul;
+varying vec2 vTexCoords;
+void main() {
+  vec4 c = texture2D(uTex, vTexCoords);
+  float a = c.a;
+  for (int i = 1; i <= 12; i++) {
+    if (float(i) > uR + 0.5) break;
+    float w = clamp(uR + 1.0 - float(i), 0.0, 1.0);
+    float a1 = texture2D(uTex, vTexCoords + uStep * float(i)).a;
+    float a2 = texture2D(uTex, vTexCoords - uStep * float(i)).a;
+    float m = uMode > 0.0 ? min(a1, a2) : max(a1, a2);
+    a = uMode > 0.0 ? min(a, mix(a, m, w)) : max(a, mix(a, m, w));
+  }
+  gl_FragColor = uPremul > 0.5 ? vec4(c.rgb * a, a) : vec4(c.rgb, a);
+}
+"""
+
+        /** Separable Gaussian of the matte (edge softness); colour from the centre. */
+        const val BLUR = """
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uStep;
+uniform float uSigma;
+uniform float uPremul;
+varying vec2 vTexCoords;
+void main() {
+  vec4 c = texture2D(uTex, vTexCoords);
+  float a = c.a;
+  if (uSigma > 0.05) {
+    float sum = 1.0;
+    float k = -0.5 / (uSigma * uSigma);
+    for (int i = 1; i <= 18; i++) {
+      float fi = float(i);
+      if (fi > uSigma * 3.0 + 0.5) break;
+      float w = exp(fi * fi * k);
+      a += w * (texture2D(uTex, vTexCoords + uStep * fi).a + texture2D(uTex, vTexCoords - uStep * fi).a);
+      sum += 2.0 * w;
+    }
+    a /= sum;
+  }
+  gl_FragColor = uPremul > 0.5 ? vec4(c.rgb * a, a) : vec4(c.rgb, a);
+}
+"""
+
+        const val UNPREMUL = """
+precision highp float;
+uniform sampler2D uTex;
+varying vec2 vTexCoords;
+void main() {
+  vec4 c = texture2D(uTex, vTexCoords);
+  gl_FragColor = vec4(c.a > 1e-4 ? c.rgb / c.a : vec3(0.0), 1.0);
+}
+"""
+
+        const val COPY = """
+precision highp float;
+uniform sampler2D uBg;
+uniform float uBars;
+uniform vec2 uDst;
+varying vec2 vTexCoords;
+void main() {
+  vec3 d = texture2D(uBg, vTexCoords).rgb;
+  if (uBars > 0.5) {
+    float fa = uDst.x / uDst.y;
+    if (fa < uBars) { float b = (1.0 - fa / uBars) * 0.5; if (vTexCoords.y < b || vTexCoords.y > 1.0 - b) d = vec3(0.0); }
+    else { float b = (1.0 - uBars / fa) * 0.5; if (vTexCoords.x < b || vTexCoords.x > 1.0 - b) d = vec3(0.0); }
+  }
+  gl_FragColor = vec4(d, 1.0);
+}
+"""
+
+        /** Shape / border / shadow + blend mode in linear light. */
+        const val COMP = """
+precision highp float;
+uniform sampler2D uBg;
+uniform sampler2D uOv;
+uniform sampler2D uOvA;
+uniform float uGraded;
+uniform vec2 uDst;
+uniform float uOpacity;
+uniform float uBlend;
+uniform vec4 uP;
+uniform vec2 uPT;
+uniform vec2 uPic;
+uniform float uPicFoot;
+uniform vec4 uShape;
+uniform vec3 uBorderCol;
+uniform vec4 uShadow;
+uniform float uHdr;
+uniform float uHdrWhite;
+uniform float uMatte;
+varying vec2 vTexCoords;
+
+vec3 lin(vec3 c) { return uHdr > 0.5 ? max(c, 0.0) / uHdrWhite : pow(max(c, 0.0), vec3(2.2)); }
+vec3 enc(vec3 l) { return uHdr > 0.5 ? max(l, 0.0) * uHdrWhite : pow(clamp(l, 0.0, 1.0), vec3(1.0 / 2.2)); }
+
+// Signed distance (picture px) to the overlay's shape; < 0 inside.
+float sdShape(vec2 c) {
+  vec2 h = uPic * 0.5;
+  vec2 q = c - h;
+  if (uShape.x > 1.5) {
+    return (length(q / h) - 1.0) * min(h.x, h.y);
+  }
+  float r = uShape.x > 0.5 ? min(uShape.y, min(h.x, h.y)) : 0.0;
+  vec2 d = abs(q) - h + r;
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+
+float softLight(float b, float s) {
+  if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+  float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);
+  return b + (2.0 * s - 1.0) * (d - b);
+}
+
+vec3 blend(vec3 b, vec3 s) {
+  int m = int(uBlend + 0.5);
+  if (m == 1) return b + s - b * s;                                   // Screen
+  if (m == 2) return b * s;                                           // Multiply
+  if (m == 3) {                                                       // Overlay
+    vec3 lo = 2.0 * b * s;
+    vec3 hi = 1.0 - 2.0 * (1.0 - b) * (1.0 - s);
+    return mix(lo, hi, step(0.5, b));
+  }
+  if (m == 4) return vec3(softLight(b.r, s.r), softLight(b.g, s.g), softLight(b.b, s.b));
+  if (m == 5) return b + s;                                           // Add
+  if (m == 6) return max(b, s);                                       // Lighten
+  if (m == 7) return min(b, s);                                       // Darken
+  if (m == 8) return abs(b - s);                                      // Difference
+  return s;
+}
+
+void main() {
+  vec2 p = vec2(vTexCoords.x * uDst.x, (1.0 - vTexCoords.y) * uDst.y);
+  vec2 c = vec2(uP.x * p.x + uP.y * p.y, uP.z * p.x + uP.w * p.y) + uPT;
+  vec3 bg = lin(texture2D(uBg, vTexCoords).rgb);
+
+  vec4 ovp = texture2D(uOv, vTexCoords);
+  float a = uGraded > 0.5 ? texture2D(uOvA, vTexCoords).a : ovp.a;
+  vec3 ou = uGraded > 0.5 ? ovp.rgb : (ovp.a > 1e-4 ? ovp.rgb / ovp.a : vec3(0.0));
+
+  float aa = max(uPicFoot, 1e-3);
+  float d = sdShape(c);
+  if (uShape.x > 0.5) {
+    float fw = uShape.z;
+    a *= 1.0 - smoothstep(-fw - 0.5 * aa, 0.5 * aa, d);
+  }
+  vec3 ol = lin(ou);
+  if (uShape.w > 0.0) {
+    float inside = 1.0 - smoothstep(-0.5 * aa, 0.5 * aa, d);
+    float band = inside * smoothstep(-uShape.w - 0.5 * aa, -uShape.w + 0.5 * aa, d);
+    ol = mix(ol, lin(uBorderCol), band);
+    a = max(a, band);
+  }
+  if (uMatte > 0.5) {
+    gl_FragColor = vec4(vec3(a), 1.0);
+    return;
+  }
+  // Drop shadow: analytic, from the shape, offset in frame pixels.
+  if (uShadow.x > 0.0) {
+    vec2 cs = c - vec2(uP.x * uShadow.z + uP.y * uShadow.w, uP.z * uShadow.z + uP.w * uShadow.w);
+    float ds = sdShape(cs);
+    float sh = (1.0 - smoothstep(-uShadow.y, uShadow.y, ds)) * uShadow.x * uOpacity;
+    bg *= 1.0 - sh;
+  }
+  a *= uOpacity;
+  vec3 b = blend(uHdr > 0.5 ? bg : clamp(bg, 0.0, 1.0), uHdr > 0.5 ? ol : clamp(ol, 0.0, 1.0));
+  vec3 r = mix(bg, b, clamp(a, 0.0, 1.0));
+  gl_FragColor = vec4(enc(r), 1.0);
+}
+"""
+    }
+}

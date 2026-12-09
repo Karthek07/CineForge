@@ -62,7 +62,7 @@ import kotlin.math.min
 
 private class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
-private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE, Tool.CROP)
+private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE)
 private val AUDIO_TOOLS = setOf(Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION)
 private val GRADE_TOOLS = setOf(
     Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
@@ -78,11 +78,15 @@ fun EditorScreen(vm: EditorViewModel) {
     var showSounds by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var showGallery by remember { mutableStateOf(false) }
+    var showOverlayGallery by remember { mutableStateOf(false) }
     var showMusic by remember { mutableStateOf(false) }
     var showAi by remember { mutableStateOf(false) }
 
     val clipPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
         vm.addClips(uris)
+    }
+    val overlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        vm.addOverlays(uris)
     }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.addAudio(uri, AudioClip.KIND_MUSIC)
@@ -109,6 +113,11 @@ fun EditorScreen(vm: EditorViewModel) {
         else if (t == Tool.TRANSITION) tool = null
     }
 
+    // Matte view / eyedropper only live inside the green-screen panel.
+    LaunchedEffect(tool, vm.selectedOverlay?.id) {
+        if (tool != Tool.KEY) { if (vm.matteView) vm.setMatteView(false); vm.eyedropper = false }
+    }
+
     // The crop editor shows the clip's whole (warped) picture while it is open.
     LaunchedEffect(tool, vm.selectedClip?.id) {
         if (tool == Tool.CROP && vm.selectedClip != null) vm.beginCropEdit() else vm.endCropEdit()
@@ -128,6 +137,7 @@ fun EditorScreen(vm: EditorViewModel) {
         when {
             showAi -> showAi = false
             showGallery -> showGallery = false
+            showOverlayGallery -> showOverlayGallery = false
             showMusic -> showMusic = false
             showSounds -> showSounds = false
             showAudioMenu -> showAudioMenu = false
@@ -162,6 +172,7 @@ fun EditorScreen(vm: EditorViewModel) {
                         onAddClip = addClips,
                         onAudio = { showAudioMenu = true },
                         onAi = { showAi = true },
+                        onOverlay = { showOverlayGallery = true },
                     )
                 } else {
                     ToolContent(vm, t, onDone = {
@@ -207,6 +218,21 @@ fun EditorScreen(vm: EditorViewModel) {
                 onClose = { vm.stopPreview(); showSounds = false },
                 onFiles = { showSounds = false; showMusic = true },
                 onRecord = { showSounds = false; openVoice() },
+            )
+        }
+        if (showOverlayGallery) {
+            GalleryScreen(
+                title = "Add overlay",
+                confirmLabel = "Add",
+                onClose = { showOverlayGallery = false },
+                onPicked = { uris ->
+                    showOverlayGallery = false
+                    vm.addOverlays(uris)
+                },
+                onSystemPicker = {
+                    showOverlayGallery = false
+                    overlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                },
             )
         }
         if (showGallery) {
@@ -304,8 +330,11 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
         if (tool == Tool.MASKS && vm.masks.isNotEmpty()) {
             MaskOverlay(vm, Modifier.fillMaxSize())
         }
-        if (tool == Tool.TRANSFORM && vm.selectedClip != null) {
+        if ((tool == Tool.TRANSFORM || ((tool == null || tool == Tool.OVERLAY || tool == Tool.SHAPE) && vm.selectedOverlay != null)) && vm.selectedClip != null) {
             TransformOverlay(vm, Modifier.fillMaxSize())
+        }
+        if (tool == Tool.KEY && vm.eyedropper && vm.selectedOverlay != null) {
+            EyedropperLayer(vm, Modifier.fillMaxSize())
         }
         if (tool == Tool.CROP && vm.selectedClip != null) {
             CropOverlay(vm, Modifier.fillMaxSize())
@@ -364,10 +393,41 @@ private fun PlaybackRow(vm: EditorViewModel) {
 // ---------------------------------------------------------------- toolbars
 
 @Composable
-private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddClip: () -> Unit, onAudio: () -> Unit, onAi: () -> Unit) {
+private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddClip: () -> Unit, onAudio: () -> Unit, onAi: () -> Unit, onOverlay: () -> Unit) {
     val clip = vm.selectedClip
     val audio = vm.selectedAudio
+    val overlay = vm.selectedOverlay
     when {
+        overlay != null -> {
+            val c = overlay.clip
+            val n = (vm.project?.overlays?.indexOfFirst { it.id == overlay.id } ?: 0) + 1
+            ToolbarWithHeader(
+                title = "Overlay $n",
+                meta = "${fmtShort(c.lengthMs)} · track ${overlay.layer + 1} · ${com.cineforge.app.model.OverlayClip.BLEND_NAMES[overlay.blend]}" +
+                    (if (overlay.key?.enabled == true) " · keyed" else "") + (if (c.grade != null) " · own grade" else ""),
+                onDone = { vm.clearSelection() },
+                items = listOf(
+                    ToolItem("Overlay", Glyph.TRANSFORM) { onTool(Tool.OVERLAY) },
+                    ToolItem("Green screen", Glyph.MASK) { onTool(Tool.KEY) },
+                    ToolItem("Shape", Glyph.CROP) { onTool(Tool.SHAPE) },
+                    ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
+                    ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
+                    ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
+                    ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                    ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
+                    ToolItem("Volume", Glyph.VOLUME, enabled = !c.isImage) { onTool(Tool.CLIP_VOLUME) },
+                    ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                    ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
+                    ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
+                    ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
+                    ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
+                    ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
+                    ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
+                    ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                    ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+                ),
+            )
+        }
         clip != null -> {
             val idx = vm.project?.clips?.indexOfFirst { it.id == clip.id } ?: 0
             val count = vm.project?.clips?.size ?: 0
@@ -423,6 +483,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     listOf(
                         ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
                         ToolItem("Audio", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
+                        ToolItem("Overlay", Glyph.TRANSFORM, enabled = hasClips, onClick = onOverlay),
                         ToolItem("AI Sound", Glyph.AI, onClick = onAi),
                         ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
                         ToolItem("Transitions", Glyph.TRANSITION, enabled = (vm.project?.clips?.size ?: 0) > 1) { vm.selectNearestCut() },
@@ -506,6 +567,9 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.TRANSITION -> vm.selectedCut?.let { id -> PanelShell(t.label, reset, onDone) { TransitionPanel(vm, id) } }
         Tool.TRANSFORM -> vm.selectedClip?.let { c -> PanelShell("Transform · keyframes", reset, onDone) { TransformPanel(vm, c) } }
         Tool.STABILIZE -> vm.selectedClip?.let { c -> PanelShell("Stabilize · ${vm.gradeTargetLabel}", reset, onDone) { StabilizePanel(vm, c) } }
+        Tool.OVERLAY -> vm.selectedOverlay?.let { o -> PanelShell("Overlay · blend · animation", reset, onDone) { OverlayPanel(vm, o) } }
+        Tool.KEY -> vm.selectedOverlay?.let { o -> PanelShell("Green screen", reset, onDone) { KeyPanel(vm, o) } }
+        Tool.SHAPE -> vm.selectedOverlay?.let { o -> PanelShell("Shape · border · shadow", reset, onDone) { ShapePanel(vm, o) } }
         Tool.CROP -> vm.selectedClip?.let { c -> PanelShell("Crop · perspective", reset, onDone) { CropPanel(vm, c) } }
         Tool.KEYFRAMES -> vm.selectedClip?.let { c -> PanelShell("Keyframes · ${vm.gradeTargetLabel}", reset, onDone) { KeyframesPanel(vm, c) } }
     }

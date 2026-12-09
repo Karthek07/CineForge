@@ -317,6 +317,8 @@ data class ClipTransform(
     /** Locked crop shape (picture width / height), 0 = free. Editor setting, not animated. */
     val cropAspect: Float = 0f,
     val autoFill: Boolean = true,
+    /** Overlays: opacity 0..1 (keyframable). */
+    val opacity: Float = 1f,
 ) {
     val isIdentity: Boolean get() = this == ClipTransform()
 
@@ -354,6 +356,7 @@ val TRANSFORM_CHANNELS: Map<String, Channel<ClipTransform>> = listOf<Channel<Cli
     Channel("tx.cy0", "Crop box top", get = { it.cropY0 }, set = { t, v -> t.copy(cropY0 = v) }),
     Channel("tx.cx1", "Crop box right", get = { it.cropX1 }, set = { t, v -> t.copy(cropX1 = v) }),
     Channel("tx.cy1", "Crop box bottom", get = { it.cropY1 }, set = { t, v -> t.copy(cropY1 = v) }),
+    Channel("tx.op", "Opacity", get = { it.opacity }, set = { t, v -> t.copy(opacity = v) }),
 ).associateBy { it.id }
 
 /** Crop-box tracks, keyed together (Resolve-style) so the box moves as one. */

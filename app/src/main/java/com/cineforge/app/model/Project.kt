@@ -36,6 +36,8 @@ data class VideoClip(
     val stab: StabSettings? = null,
     /** Masks of this clip's grade that follow a tracked subject. */
     val maskTracks: List<MaskTrackLink> = emptyList(),
+    /** False when the file has no sound (overlays then get no audio layer). */
+    val hasAudio: Boolean = true,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
     fun sourceUsAt(localMs: Long): Long =
@@ -93,6 +95,89 @@ data class Transition(
     val easing: Int = 1,
 )
 
+/** Green / blue screen key. Colour is 0xRRGGBB of the screen. */
+@Serializable
+data class ChromaKey(
+    val enabled: Boolean = true,
+    val color: Int = 0x00B140,
+    /** How much of the screen colour range is removed (0..1). */
+    val strength: Float = 0.5f,
+    /** Edge softness: blur of the matte (0..1). */
+    val softness: Float = 0.15f,
+    /** Spill suppression: removes the screen colour cast on the subject (0..1). */
+    val spill: Float = 0.6f,
+    /** Choke: + shrinks the matte edge, − grows it (−1..1). */
+    val choke: Float = 0f,
+)
+
+/** PiP frame: shape mask, border and drop shadow (sizes in fractions of the picture's short side). */
+@Serializable
+data class OverlayShape(
+    /** 0 = full picture (rectangle), 1 = rounded rectangle, 2 = circle / ellipse. */
+    val kind: Int = 0,
+    val corner: Float = 0.12f,
+    val feather: Float = 0f,
+    val borderWidth: Float = 0f,
+    val borderColor: Int = 0xFFFFFF,
+    val shadow: Float = 0f,
+    val shadowBlur: Float = 0.08f,
+    val shadowX: Float = 0.02f,
+    val shadowY: Float = 0.03f,
+)
+
+/** In / out animation of an overlay. Types: 0 none, 1 fade, 2 slide, 3 zoom, 4 pop. */
+@Serializable
+data class OverlayAnim(
+    val inType: Int = 0,
+    val inMs: Long = 500L,
+    val outType: Int = 0,
+    val outMs: Long = 500L,
+    /** Slide direction: 0 left, 1 right, 2 up, 3 down (where it comes from / goes to). */
+    val inDir: Int = 0,
+    val outDir: Int = 1,
+)
+
+/** Overlay attached to a subject tracked in a main-track clip. */
+@Serializable
+data class OverlayFollow(
+    val clipId: String,
+    /** Box track sidecar (filesDir/tracks). */
+    val data: String,
+    val offX: Float = 0f,
+    val offY: Float = 0f,
+    /** Subject height in frame heights when attached (for follow size). */
+    val refH: Float = 0f,
+    val followSize: Boolean = true,
+    val scale0: Float = 1f,
+)
+
+/**
+ * A video or photo on an overlay track above the main video. [clip] carries the media, trim,
+ * transform (crop / position / scale / rotation), keyframes and grade exactly like a main clip, so
+ * every clip tool works on it; [offsetMs] is where it starts on the timeline.
+ */
+@Serializable
+data class OverlayClip(
+    val clip: VideoClip,
+    val offsetMs: Long = 0L,
+    /** 0 = just above the main video, 1 = above layer 0. */
+    val layer: Int = 0,
+    val blend: Int = BLEND_NORMAL,
+    val key: ChromaKey? = null,
+    val shape: OverlayShape = OverlayShape(),
+    val anim: OverlayAnim = OverlayAnim(),
+    val follow: OverlayFollow? = null,
+) {
+    val id: String get() = clip.id
+    val endMs: Long get() = offsetMs + clip.lengthMs
+
+    companion object {
+        const val LAYERS = 2
+        const val BLEND_NORMAL = 0
+        val BLEND_NAMES = listOf("Normal", "Screen", "Multiply", "Overlay", "Soft light", "Add", "Lighten", "Darken", "Difference")
+    }
+}
+
 @Serializable
 data class Project(
     val id: String = newId(),
@@ -106,7 +191,30 @@ data class Project(
     val lutUri: String? = null,
     val lutName: String? = null,
     val transitions: List<Transition> = emptyList(),
+    val overlays: List<OverlayClip> = emptyList(),
 ) {
+    fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
+
+    /** A main clip or an overlay's clip by id. */
+    fun findClip(id: String): VideoClip? = clips.firstOrNull { it.id == id } ?: overlay(id)?.clip
+
+    fun isOverlay(id: String): Boolean = overlays.any { it.id == id }
+
+    /** Timeline start (ms) of a main clip or overlay, or null. */
+    fun startMsOf(id: String): Long? {
+        val i = clips.indexOfFirst { it.id == id }
+        if (i >= 0) return clipStartMs(i)
+        return overlay(id)?.offsetMs
+    }
+
+    /** Replaces the clip [id] (main track or overlay) with [f] of it. */
+    fun mapClip(id: String, f: (VideoClip) -> VideoClip): Project =
+        if (clips.any { it.id == id }) copy(clips = clips.map { if (it.id == id) f(it) else it })
+        else copy(overlays = overlays.map { if (it.id == id) it.copy(clip = f(it.clip)) else it })
+
+    fun mapOverlay(id: String, f: (OverlayClip) -> OverlayClip): Project =
+        copy(overlays = overlays.map { if (it.id == id) f(it) else it })
+
     /** The transition on the cut before clip [clipId], if any. */
     fun transitionBefore(clipId: String): Transition? = transitions.firstOrNull { it.clipId == clipId }
 

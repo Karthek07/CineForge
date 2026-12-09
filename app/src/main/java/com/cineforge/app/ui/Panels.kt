@@ -87,6 +87,7 @@ enum class Tool(val label: String) {
     CLIP_TRIM("Trim clip"), CLIP_SPEED("Speed"), CLIP_VOLUME("Clip volume"),
     AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
+    OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"),
 }
 
 class ParamDef(
@@ -161,6 +162,14 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
     toolKeyIds(tool).takeIf { it.isNotEmpty() }?.let { vm.dropKeys(it) }
     if (tool == Tool.TRANSFORM) { vm.resetTransform(); return }
     if (tool == Tool.CROP) { vm.resetCrop(); return }
+    vm.selectedOverlay?.let { o ->
+        when (tool) {
+            Tool.OVERLAY -> { vm.updateOverlay(o.id) { it.copy(blend = 0, anim = com.cineforge.app.model.OverlayAnim()) }; vm.updateTransform(vm.transformOf(o.clip).copy(opacity = 1f)); return }
+            Tool.KEY -> { vm.updateOverlay(o.id) { it.copy(key = null) }; return }
+            Tool.SHAPE -> { vm.updateOverlay(o.id) { it.copy(shape = com.cineforge.app.model.OverlayShape()) }; return }
+            else -> Unit
+        }
+    }
     if (tool == Tool.KEYFRAMES) {
         vm.selectedClip?.let { c -> vm.lanes(c).map { it.id }.takeIf { it.isNotEmpty() }?.let { vm.clearKeys(*it.toTypedArray()) } }
         return
@@ -191,7 +200,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.AUDIO_POSITION -> vm.selectedAudio?.let { vm.setAudioOffset(it.id, 0L) }
         Tool.VOICE -> Unit
         Tool.TRANSITION -> vm.selectedCut?.let { vm.setTransition(it, null) }
-        Tool.TRANSFORM, Tool.KEYFRAMES, Tool.CROP -> Unit
+        Tool.TRANSFORM, Tool.KEYFRAMES, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE -> Unit
         Tool.STABILIZE -> vm.selectedClip?.let { c -> c.stab?.let { vm.setStab(c.id, StabSettings(data = it.data, rangeStartMs = it.rangeStartMs, rangeEndMs = it.rangeEndMs)) } }
     }
 }

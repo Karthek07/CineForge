@@ -134,6 +134,10 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
                 Column {
                     Ruler(total, pxPerMs, contentW)
                     Spacer(Modifier.height(6.dp))
+                    if (p.overlays.isNotEmpty()) {
+                        // Overlay tracks above the main video, top = highest layer.
+                        for (layer in com.cineforge.app.model.OverlayClip.LAYERS - 1 downTo 0) OverlayLane(vm, layer, pxPerMs, contentW)
+                    }
                     if (p.clips.isEmpty()) {
                         Box(
                             Modifier.width(halfDp).height(VIDEO_H).clip(RoundedCornerShape(8.dp))

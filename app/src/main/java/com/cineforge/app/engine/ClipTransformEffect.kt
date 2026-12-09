@@ -57,6 +57,9 @@ class TransformMapping(
     val crop: FloatArray,
     /** Picture pixels per output pixel. */
     val picFoot: Float,
+    /** Picture (crop box) size in pixels. */
+    val picW: Float = 1f,
+    val picH: Float = 1f,
 ) {
     private val hInv: DoubleArray by lazy { Geometry.inv(h) }
 
@@ -91,7 +94,7 @@ class TransformMapping(
             val ox = ccx - (ka * (ccx + dx) + kb * (ccy + dy))
             val oy = ccy - (kc * (ccx + dx) + kd * (ccy + dy))
             val sm = Geometry.affine(ka.toDouble(), kb.toDouble(), kc.toDouble(), kd.toDouble(), ox.toDouble(), oy.toDouble())
-            return TransformMapping(Geometry.mul(sm, m.h), m.pic, m.crop, m.picFoot)
+            return TransformMapping(Geometry.mul(sm, m.h), m.pic, m.crop, m.picFoot, m.picW, m.picH)
         }
 
         /**
@@ -134,12 +137,12 @@ class TransformMapping(
                 val bt = tt.cropB.coerceIn(0f, 0.95f - tp)
                 floatArrayOf(l * picW, tp * picH, picW * (1f - r), picH * (1f - bt))
             }
-            return TransformMapping(h, pic, crop, g)
+            return TransformMapping(h, pic, crop, g, picW, picH)
         }
     }
 }
 
-private class ClipTransformProgram(
+internal class ClipTransformProgram(
     useHdr: Boolean,
     private val holder: ParamsHolder,
     private val clipId: String,

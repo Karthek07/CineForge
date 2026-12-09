@@ -48,11 +48,20 @@ object CompositionFactory {
         if (project.clips.isEmpty()) return null
         val (w, h) = canvasSize(project.aspect, shortSide)
         val plan = TransitionPlanner.plan(project)
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], holder, w, h) }
+        val hasOverlays = project.overlays.isNotEmpty()
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], holder, w, h, hasOverlays) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
         project.audio.forEach { a -> audioSequence(a, total)?.let { sequences.add(it) } }
+        // Overlay videos keep their sound (an audio-only sequence placed at the overlay's start).
+        project.overlays.filter { !it.clip.isImage && it.clip.hasAudio && it.clip.volume > 0.001f }.forEach { o ->
+            val a = AudioClip(
+                id = o.id, uri = o.clip.uri, sourceDurationMs = o.clip.sourceDurationMs,
+                startMs = o.clip.startMs, endMs = o.clip.endMs, offsetMs = o.offsetMs, volume = o.clip.volume,
+            )
+            audioSequence(a, total)?.let { sequences.add(it) }
+        }
         return Composition.Builder(sequences).setHdrMode(hdrMode).build()
     }
 
@@ -61,14 +70,16 @@ object CompositionFactory {
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, holder: ParamsHolder, w: Int, h: Int): EditedMediaItem {
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
         val video = buildList<Effect> {
             add(ClipTransformEffect(holder, c.id, w, h))
             if (!tr.isEmpty) add(CineTransitionEffect(tr, holder))
-            add(CineGradeEffect(holder, c.id))
+            add(CineGradeEffect(holder, c.id, drawBars = !overlays))
+            // Overlay tracks over this clip (blend modes, keys, grades), then the cinema bars.
+            if (overlays) add(OverlayCompositeEffect(holder, c.id, w, h))
         }
         if (c.isImage) {
             val len = (c.endMs - c.startMs).coerceAtLeast(100L)

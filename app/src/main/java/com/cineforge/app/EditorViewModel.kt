@@ -62,6 +62,7 @@ import com.cineforge.app.engine.StabSettings
 import com.cineforge.app.engine.StabSmoother
 import com.cineforge.app.engine.StabTrack
 import com.cineforge.app.engine.Geometry
+import com.cineforge.app.engine.OverlayRuntime
 import com.cineforge.app.engine.AutoStraighten
 import com.cineforge.app.engine.CROP_BOX_TRACKS
 import com.cineforge.app.engine.TRANSFORM_CHANNELS
@@ -86,6 +87,7 @@ import com.cineforge.app.engine.ScopeMode
 import com.cineforge.app.engine.Scopes
 import com.cineforge.app.model.AudioClip
 import com.cineforge.app.model.MediaProbe
+import com.cineforge.app.model.OverlayClip
 import com.cineforge.app.model.Project
 import com.cineforge.app.model.ProjectStore
 import com.cineforge.app.model.Transition
@@ -153,7 +155,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var project by mutableStateOf<Project?>(null)
         private set
     /** The static grade being edited: the selected clip's own grade (or what it inherits), else the project grade. */
-    val baseParams: GradeParams get() = gradeClip?.let { it.grade ?: project?.grade } ?: project?.grade ?: GradeParams()
+    val baseParams: GradeParams get() = gradeClip?.let { it.grade ?: inheritedGrade(it) } ?: project?.grade ?: GradeParams()
+
+    /** The grade a clip shows before it has its own: the project grade, or neutral for overlays. */
+    fun inheritedGrade(c: VideoClip): GradeParams =
+        if (project?.isOverlay(c.id) == true) GradeParams() else project?.grade ?: GradeParams()
 
     /** What the colour tools show: [baseParams] with the clip's keyframes evaluated at the playhead. */
     val params: GradeParams
@@ -175,9 +181,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Composition time (µs) of the playhead, clamped into clip [c]. */
     fun playheadCompUs(c: VideoClip): Long {
         val p = project ?: return 0L
-        val i = p.clips.indexOfFirst { it.id == c.id }
-        if (i < 0) return 0L
-        val start = p.clipStartMs(i) * 1000L
+        val start = (p.startMsOf(c.id) ?: return 0L) * 1000L
         return (positionMs * 1000L).coerceIn(start, start + max(0L, c.lengthMs * 1000L - 1))
     }
 
@@ -186,7 +190,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** "Clip 2" / "All clips": what the colour tools are editing right now. */
     val gradeTargetLabel: String
-        get() = gradeClip?.let { c -> "Clip ${(project?.clips?.indexOfFirst { it.id == c.id } ?: 0) + 1}" } ?: "All clips"
+        get() = gradeClip?.let { c ->
+            val p = project
+            val oi = p?.overlays?.indexOfFirst { it.id == c.id } ?: -1
+            if (oi >= 0) "Overlay ${oi + 1}" else "Clip ${(p?.clips?.indexOfFirst { it.id == c.id } ?: 0) + 1}"
+        } ?: "All clips"
 
     var selectedMaskId by mutableStateOf<String?>(null)
     /** "Show mask": keep the red overlay on. It also shows automatically while a handle is dragged. */
@@ -387,6 +395,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         positionMs = 0L
         rebuild(seekTo = 0L)
         p.clips.forEach { loadThumbs(it) }
+        p.overlays.forEach { loadThumbs(it.clip) }
         p.audio.forEach { loadWave(it) }
     }
 
@@ -455,7 +464,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         project = newProject.copy(updatedAt = System.currentTimeMillis(), transitions = newProject.prunedTransitions())
         val sel = selection
-        if (sel is Selection.Clip && newProject.clips.none { it.id == sel.id }) selection = Selection.None
+        if (sel is Selection.Clip && newProject.findClip(sel.id) == null) selection = Selection.None
         if (sel is Selection.Audio && newProject.audio.none { it.id == sel.id }) selection = Selection.None
         if (sel is Selection.Cut && newProject.clips.drop(1).none { it.id == sel.clipId }) selection = Selection.None
         scheduleSave()
@@ -596,7 +605,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 canvasH = ch.toFloat(),
                 maskTracks = c.maskTracks.mapNotNull { l -> synchronized(trackCache) { trackCache[l.data] }?.let { l to it } },
             )
-        }.toMap()
+        }.toMap() + p.overlays.associate { o ->
+            val c = o.clip
+            val live = c.keyframes.filter { it.keys.isNotEmpty() }
+            c.id to ClipAnim(
+                timing = ClipTiming(o.offsetMs * 1000L, c.lengthMs * 1000L, c.startMs * 1000L, if (c.isImage) 1f else c.speed),
+                gradeTracks = live.filterNot { isTransformTrack(it.id) },
+                transform = c.transform,
+                transformTracks = live.filter { isTransformTrack(it.id) },
+                stab = if (c.stab?.active == true) stabTracks[c.id]?.second else null,
+                srcW = (if (c.width > 0) c.width else cw).toFloat(),
+                srcH = (if (c.height > 0) c.height else ch).toFloat(),
+                canvasW = cw.toFloat(),
+                canvasH = ch.toFloat(),
+                maskTracks = c.maskTracks.mapNotNull { l -> synchronized(trackCache) { trackCache[l.data] }?.let { l to it } },
+            )
+        }
+        holder.clipParams = holder.clipParams + p.overlays.mapNotNull { o -> o.clip.grade?.let { o.id to it } }
+        holder.overlays = p.overlays.sortedBy { it.layer }.map { o ->
+            OverlayRuntime(o, o.follow?.let { f -> synchronized(trackCache) { trackCache[f.data] } })
+        }
         ensureStab(p)
         ensureTracks(p)
     }
@@ -607,7 +635,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** (Re)computes the correction of every stabilized clip whose settings changed, in the background. */
     private fun ensureStab(p: Project) {
-        for (c in p.clips) {
+        for (c in p.clips + p.overlays.map { it.clip }) {
             val s = c.stab ?: continue
             val file = s.data ?: continue
             if (!s.active || stabTracks[c.id]?.first == s) continue
@@ -704,7 +732,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         val pushUndo = now - lastGradeUndoAt > 1500
         lastGradeUndoAt = now
-        val next = p.copy(clips = p.clips.map { if (it.id == clipId) it.copy(stab = s) else it })
+        val next = p.mapClip(clipId) { it.copy(stab = s) }
         commit(next, rebuild = false, undoable = pushUndo)
         syncHolder(next)
         redraw()
@@ -724,7 +752,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             // Keys and tracking of masks that no longer exist go with them.
             val tracks = written.filter { tr -> parseMaskTrack(tr.id)?.let { (mid, _) -> newBase.masks.any { it.id == mid } } ?: true }
             val links = clip.maskTracks.filter { l -> newBase.masks.any { it.id == l.maskId } }
-            p.copy(clips = p.clips.map { if (it.id == clip.id) it.copy(grade = newBase, keyframes = tracks, maskTracks = links) else it })
+            p.mapClip(clip.id) { it.copy(grade = newBase, keyframes = tracks, maskTracks = links) }
         } else p.copy(grade = g)
         commit(next, rebuild = false, undoable = pushUndo)
         syncHolder(project ?: next)
@@ -741,17 +769,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Source time under the playhead for clip [c] (clamped to the clip). */
     fun playheadSourceUs(c: VideoClip): Long {
         val p = project ?: return 0L
-        val i = p.clips.indexOfFirst { it.id == c.id }
-        if (i < 0) return c.startMs * 1000L
-        return c.sourceUsAt(positionMs - p.clipStartMs(i))
+        val start = p.startMsOf(c.id) ?: return c.startMs * 1000L
+        return c.sourceUsAt(positionMs - start)
     }
 
     /** True when the playhead is over clip [c]. */
     fun playheadInside(c: VideoClip): Boolean {
         val p = project ?: return false
-        val i = p.clips.indexOfFirst { it.id == c.id }
-        if (i < 0) return false
-        val local = positionMs - p.clipStartMs(i)
+        val start = p.startMsOf(c.id) ?: return false
+        val local = positionMs - start
         return local >= 0 && local <= c.lengthMs
     }
 
@@ -821,7 +847,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val tol = keyTolerance(c)
         val on = trackIds.any { id -> c.track(id)?.keyIndexAt(t, tol)?.let { it >= 0 } == true }
         // Grade keys need the clip to have its own grade (it starts as a copy of the project grade).
-        var grade: GradeParams? = c.grade ?: if (trackIds.any { !isTransformTrack(it) }) p.grade else null
+        var grade: GradeParams? = c.grade ?: if (trackIds.any { !isTransformTrack(it) }) inheritedGrade(c) else null
         var transform = c.transform
         var tracks = c.keyframes
         for (id in trackIds) {
@@ -832,7 +858,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (nt.keys.isEmpty()) {
                 // Last key removed: the value stays where it is now, as a static value.
                 if (isTransformTrack(id)) TRANSFORM_CHANNELS[id]?.let { transform = it.set(transform, v) }
-                else gradeChannel(id)?.let { ch -> grade = ch.set(grade ?: p.grade, v) }
+                else gradeChannel(id)?.let { ch -> grade = ch.set(grade ?: inheritedGrade(c), v) }
                 tracks = tracks.filterNot { it.id == id }
             } else {
                 tracks = if (tracks.any { it.id == id }) tracks.map { if (it.id == id) nt else it } else tracks + nt
@@ -847,7 +873,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = gradeClip ?: return
         if (c.keyframes.none { it.id in ids }) return
         val p = project ?: return
-        val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(keyframes = it.keyframes.filterNot { tr -> tr.id in ids }) else it })
+        val next = p.mapClip(c.id) { it.copy(keyframes = it.keyframes.filterNot { tr -> tr.id in ids }) }
         commit(next, rebuild = false)
         lastGradeUndoAt = System.currentTimeMillis()
         syncHolder(next)
@@ -875,7 +901,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         for (id in trackIds) {
             val v = currentValue(c, id) ?: continue
             if (isTransformTrack(id)) TRANSFORM_CHANNELS[id]?.let { transform = it.set(transform, v) }
-            else gradeChannel(id)?.let { ch -> grade = ch.set(grade ?: p.grade, v) }
+            else gradeChannel(id)?.let { ch -> grade = ch.set(grade ?: inheritedGrade(c), v) }
         }
         lastGradeUndoAt = 0L
         commitClip(c.copy(grade = grade, transform = transform, keyframes = c.keyframes.filterNot { it.id in trackIds }))
@@ -888,8 +914,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpKey(dir: Int, vararg trackIds: String) {
         val p = project ?: return
         val c = (if (trackIds.isNotEmpty()) keyClip(trackIds.first()) else selectedClip) ?: return
-        val i = p.clips.indexOfFirst { it.id == c.id }
-        if (i < 0) return
+        val st = p.startMsOf(c.id) ?: return
         val t = playheadSourceUs(c)
         val tol = keyTolerance(c)
         val lo = c.startMs * 1000L
@@ -900,7 +925,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val target = if (dir < 0) times.filter { it < t - tol }.maxOrNull() else times.filter { it > t + tol }.minOrNull()
         if (target == null) return
         pause()
-        seek(p.clipStartMs(i) + c.localMsOf(target).coerceIn(0L, c.lengthMs))
+        seek(st + c.localMsOf(target).coerceIn(0L, c.lengthMs))
     }
 
     /** Every keyframe time of the selected clip as timeline ms (for the timeline markers). */
@@ -911,7 +936,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun commitClip(c: VideoClip) {
         val p = project ?: return
-        val next = p.copy(clips = p.clips.map { if (it.id == c.id) c else it })
+        val next = p.mapClip(c.id) { c }
         commit(next, rebuild = false)
         syncHolder(next)
         redraw()
@@ -955,7 +980,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val pushUndo = now - lastGradeUndoAt > 1500
         lastGradeUndoAt = now
         val p = project ?: return fromUs
-        val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(keyframes = it.keyframes.map { k -> if (k.id == trackId) nt else k }) else it })
+        val next = p.mapClip(c.id) { it.copy(keyframes = it.keyframes.map { k -> if (k.id == trackId) nt else k }) }
         commit(next, rebuild = false, undoable = pushUndo)
         syncHolder(next)
         redraw()
@@ -1020,7 +1045,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val tracks = if (left.isEmpty()) {
             val v = tr.keys.firstOrNull()?.v ?: 0f
             if (isTransformTrack(trackId)) TRANSFORM_CHANNELS[trackId]?.let { transform = it.set(transform, v) }
-            else gradeChannel(trackId)?.let { ch -> grade = ch.set(grade ?: p.grade, v) }
+            else gradeChannel(trackId)?.let { ch -> grade = ch.set(grade ?: inheritedGrade(c), v) }
             c.keyframes.filterNot { it.id == trackId }
         } else c.keyframes.map { if (it.id == trackId) it.copy(keys = left) else it }
         lastGradeUndoAt = 0L
@@ -1030,10 +1055,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Moves the playhead to source time [tUs] of clip [c]. */
     fun seekSource(c: VideoClip, tUs: Long) {
         val p = project ?: return
-        val i = p.clips.indexOfFirst { it.id == c.id }
-        if (i < 0) return
+        val st = p.startMsOf(c.id) ?: return
         pause()
-        seek(p.clipStartMs(i) + c.localMsOf(tUs).coerceIn(0L, c.lengthMs))
+        seek(st + c.localMsOf(tUs).coerceIn(0L, c.lengthMs))
     }
 
     /** A track's value at source time [tUs] (for lane value read-outs). */
@@ -1059,7 +1083,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         lastGradeUndoAt = now
         val (base, tracks) = writeAnimated(t, transformOf(c), c.transform, c) { TRANSFORM_CHANNELS[it] }
         val p = project ?: return
-        val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(transform = base, keyframes = tracks) else it })
+        val next = p.mapClip(c.id) { it.copy(transform = base, keyframes = tracks) }
         commit(next, rebuild = false, undoable = pushUndo)
         syncHolder(next)
         redraw()
@@ -1115,7 +1139,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun beginCropEdit() {
         val c = selectedClip ?: return
         pause()
-        if (!playheadInside(c)) project?.let { p -> p.clips.indexOfFirst { it.id == c.id }.takeIf { it >= 0 }?.let { seek(p.clipStartMs(it) + c.lengthMs / 2) } }
+        if (!playheadInside(c)) project?.startMsOf(c.id)?.let { seek(it + c.lengthMs / 2) }
         cropEditing = true
         holder.cropEditClipId = c.id
         redraw()
@@ -1228,7 +1252,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val clip = gradeClip
         val next = when {
             toAll -> p.copy(grade = g, clips = p.clips.map { it.copy(grade = null) })
-            clip != null -> p.copy(clips = p.clips.map { if (it.id == clip.id) it.copy(grade = g) else it })
+            clip != null -> p.mapClip(clip.id) { it.copy(grade = g) }
             else -> p.copy(grade = g)
         }
         commit(next, rebuild = false)
@@ -1241,7 +1265,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val clip = gradeClip ?: return
         if (clip.grade == null) return
-        val next = p.copy(clips = p.clips.map { if (it.id == clip.id) it.copy(grade = null) else it })
+        val next = p.mapClip(clip.id) { it.copy(grade = null) }
         commit(next, rebuild = false)
         syncHolder(next)
         redraw()
@@ -1316,7 +1340,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val s = holder.trackScale(c.id, id, playheadCompUs(c))
             val nl = link.copy(offX = link.offX + (new.cx - old.cx) / s, offY = link.offY + (new.cy - old.cy) / s)
             val p = project ?: return
-            val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(maskTracks = it.maskTracks.map { l -> if (l.maskId == id) nl else l }) else it })
+            val next = p.mapClip(c.id) { it.copy(maskTracks = it.maskTracks.map { l -> if (l.maskId == id) nl else l }) }
             commit(next, rebuild = false, undoable = System.currentTimeMillis() - lastGradeUndoAt > 1500)
             lastGradeUndoAt = System.currentTimeMillis()
             syncHolder(next)
@@ -1357,7 +1381,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (trackJobs[maskId]?.isActive == true) return
         if (c.grade == null) {
             // The mask must belong to this clip's own grade.
-            commitClip(c.copy(grade = p0.grade))
+            commitClip(c.copy(grade = inheritedGrade(c)))
             c = project?.clips?.firstOrNull { it.id == c.id } ?: return
         }
         pause()
@@ -1445,14 +1469,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun ensureTracks(p: Project) {
-        for (c in p.clips) for (l in c.maskTracks) {
-            if (synchronized(trackCache) { trackCache.containsKey(l.data) }) continue
-            if (!trackLoading.add(l.data)) continue
+        val files = (p.clips + p.overlays.map { it.clip }).flatMap { c -> c.maskTracks.map { it.data } } +
+            p.overlays.mapNotNull { it.follow?.data }
+        for (data in files) {
+            if (synchronized(trackCache) { trackCache.containsKey(data) }) continue
+            if (!trackLoading.add(data)) continue
             viewModelScope.launch {
-                val box = withContext(Dispatchers.IO) { BoxTrack.load(File(trackDir, l.data))?.refined() }
-                trackLoading.remove(l.data)
+                val box = withContext(Dispatchers.IO) { BoxTrack.load(File(trackDir, data))?.refined() }
+                trackLoading.remove(data)
                 if (box != null) {
-                    synchronized(trackCache) { trackCache[l.data] = box }
+                    synchronized(trackCache) { trackCache[data] = box }
                     project?.let { syncHolder(it) }
                     redraw()
                 }
@@ -1485,7 +1511,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (copied.isNotEmpty()) {
                 val p = project
                 if (p != null) {
-                    val next = p.copy(clips = p.clips.map { if (it.id == c.id) it.copy(keyframes = it.keyframes + copied) else it })
+                    val next = p.mapClip(c.id) { it.copy(keyframes = it.keyframes + copied) }
                     commit(next, rebuild = false, undoable = false)
                     syncHolder(next)
                     redraw()
@@ -1702,13 +1728,230 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val selectedClip: VideoClip?
-        get() = (selection as? Selection.Clip)?.let { s -> project?.clips?.firstOrNull { it.id == s.id } }
+        get() = (selection as? Selection.Clip)?.let { s -> project?.findClip(s.id) }
+
+    /** The selected overlay (its clip is also [selectedClip], so every clip tool works on it). */
+    val selectedOverlay: com.cineforge.app.model.OverlayClip?
+        get() = (selection as? Selection.Clip)?.let { s -> project?.overlay(s.id) }
     val selectedAudio: AudioClip?
         get() = (selection as? Selection.Audio)?.let { s -> project?.audio?.firstOrNull { it.id == s.id } }
+
+    // ---------------------------------------------------------------- overlays (picture-in-picture)
+
+    /** Overlay matte view (white = kept) for keying, preview only. */
+    var matteView by mutableStateOf(false)
+        private set
+    /** Eyedropper armed: the next tap on the preview picks the key colour. */
+    var eyedropper by mutableStateOf(false)
+
+    fun setMatteView(on: Boolean) {
+        matteView = on
+        holder.matteOverlayId = if (on) selectedOverlay?.id else null
+        redraw()
+    }
+
+    /** Adds photos / videos as overlays at the playhead, on the lowest free layer. */
+    fun addOverlays(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val p0 = project ?: return
+        if (p0.clips.isEmpty()) { message = "Add a main clip first, then overlays on top of it"; return }
+        viewModelScope.launch {
+            busy = "Adding overlay…"
+            val clips = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    persist(uri)
+                    val info = MediaProbe.probe(ctx, uri) ?: return@mapNotNull null
+                    if (!info.isImage && !info.hasVideo) return@mapNotNull null
+                    VideoClip(
+                        uri = uri.toString(), name = info.name, sourceDurationMs = info.durationMs,
+                        startMs = 0L, endMs = if (info.isImage) MediaProbe.IMAGE_DEFAULT_MS else info.durationMs,
+                        width = info.width, height = info.height, colorTransfer = info.colorTransfer,
+                        fps = info.fps, isImage = info.isImage, hasAudio = info.hasAudio,
+                        transform = ClipTransform(scale = 0.5f),
+                    )
+                }
+            }
+            busy = null
+            if (clips.isEmpty()) { message = "Those files couldn't be opened as video or photos."; return@launch }
+            var p = project ?: return@launch
+            val total = p.totalMs()
+            var at = positionMs.coerceIn(0L, (total - 200L).coerceAtLeast(0L))
+            var last: String? = null
+            for (c0 in clips) {
+                val len = c0.lengthMs.coerceAtMost((total - at).coerceAtLeast(200L))
+                val c = c0.copy(endMs = c0.startMs + len)
+                val layer = (0 until OverlayClip.LAYERS).firstOrNull { l ->
+                    p.overlays.none { it.layer == l && it.offsetMs < at + len && it.endMs > at }
+                } ?: (OverlayClip.LAYERS - 1)
+                p = p.copy(overlays = p.overlays + OverlayClip(clip = c, offsetMs = at, layer = layer))
+                last = c.id
+                loadThumbs(c)
+                at = (at + len).coerceAtMost((total - 200L).coerceAtLeast(0L))
+            }
+            commit(p)
+            last?.let { selection = Selection.Clip(it) }
+        }
+    }
+
+    /** Edits an overlay's own settings (blend, opacity, key, shape, animation). Live, no rebuild. */
+    fun updateOverlay(id: String, rebuild: Boolean = false, f: (OverlayClip) -> OverlayClip) {
+        val p = project ?: return
+        val now = System.currentTimeMillis()
+        val pushUndo = now - lastGradeUndoAt > 1500
+        lastGradeUndoAt = now
+        val next = p.mapOverlay(id, f)
+        commit(next, rebuild = rebuild, undoable = pushUndo)
+        syncHolder(next)
+        redraw()
+    }
+
+    /** Moves an overlay on the timeline (start ms) and to a layer. */
+    fun moveOverlay(id: String, offsetMs: Long, layer: Int) {
+        val p = project ?: return
+        val o = p.overlay(id) ?: return
+        val maxStart = (p.totalMs() - 100L).coerceAtLeast(0L)
+        val off = offsetMs.coerceIn(0L, maxStart)
+        commit(p.mapOverlay(id) { it.copy(offsetMs = off, layer = layer.coerceIn(0, OverlayClip.LAYERS - 1)) }, rebuild = true, undoable = true)
+        if (o.offsetMs != off) message = null
+    }
+
+    private fun splitOverlay(o: OverlayClip): Boolean {
+        val p = project ?: return false
+        val local = positionMs - o.offsetMs
+        if (local < 150 || local > o.clip.lengthMs - 150) {
+            message = "Move the playhead inside the overlay (not at its edge) to split."
+            return true
+        }
+        val c = o.clip
+        val cut = c.startMs + (local * (if (c.isImage) 1f else c.speed)).toLong()
+        val a = o.copy(clip = c.copy(endMs = cut))
+        val b = o.copy(clip = c.copy(id = newId(), startMs = cut), offsetMs = o.offsetMs + local)
+        commit(p.copy(overlays = p.overlays.flatMap { if (it.id == o.id) listOf(a, b) else listOf(it) }))
+        selection = Selection.Clip(b.id)
+        return true
+    }
+
+    /** Attaches the selected overlay to the subject under it in the main video (AI tracker). */
+    fun trackOverlay() {
+        val p = project ?: return
+        val o = selectedOverlay ?: return
+        val i = p.clipIndexAt(positionMs)
+        if (i < 0) return
+        val main = p.clips[i]
+        if (main.isImage) { message = "Tracking needs a video under the overlay"; return }
+        pause()
+        val compUs = playheadCompUs(main)
+        val a = holder.anim[main.id] ?: return
+        val map = holder.mappingAt(main.id, compUs) ?: return
+        val t = transformOf(o.clip)
+        // Overlay centre / size in the frame → box in the main clip's source.
+        val px = (0.5f + t.x) * a.canvasW
+        val py = (0.5f + t.y) * a.canvasH
+        val src = map.toSource(px.toDouble(), py.toDouble())
+        val k = map.scaleAt(px.toDouble(), py.toDouble()).toFloat()
+        val (sw, sh) = sourceSize(o.clip)
+        val (pw, ph) = Geometry.pictureSize(t, sw, sh)
+        val fit = kotlin.math.min(a.canvasW / pw, a.canvasH / ph) * t.scale
+        val boxW = (pw * fit * k / a.srcW).coerceIn(0.03f, 0.9f)
+        val boxH = (ph * fit * k / a.srcH).coerceIn(0.03f, 0.9f)
+        val bx = (src[0].toFloat() / a.srcW).coerceIn(0f, 1f)
+        val by = (src[1].toFloat() / a.srcH).coerceIn(0f, 1f)
+        val anchorUs = a.timing.sourceUs(compUs)
+        val key = "ov_" + o.id
+        if (trackJobs[key]?.isActive == true) return
+        trackProgress[key] = 0f
+        trackJobs[key] = viewModelScope.launch {
+            try {
+                val raw = withContext(Dispatchers.Default) {
+                    val job = coroutineContext[Job]
+                    var last = -1f
+                    SubjectTracker.track(
+                        ctx, Uri.parse(main.uri), main.startMs * 1000L, main.endMs * 1000L, anchorUs, bx, by, boxW, boxH,
+                        onProgress = { f -> if (f - last >= 0.01f) { last = f; viewModelScope.launch { trackProgress[key] = f } } },
+                        isCancelled = { job?.isActive == false },
+                    )
+                }
+                if (raw.size < 2) { message = "Couldn't follow the subject"; return@launch }
+                val file = "trk_${key}_${System.currentTimeMillis()}.bin"
+                withContext(Dispatchers.IO) { raw.save(File(trackDir, file)) }
+                val box = withContext(Dispatchers.Default) { raw.refined() }
+                synchronized(trackCache) { trackCache[file] = box }
+                // Offset so the overlay stays where it is now relative to the subject.
+                val b = holder.boxInFrame(main.id, box, compUs)
+                val offX = if (b != null) (0.5f + t.x) - b[0] else 0f
+                val offY = if (b != null) (0.5f + t.y) - b[1] else 0f
+                val follow = com.cineforge.app.model.OverlayFollow(main.id, file, offX, offY, b?.get(2) ?: 0f, true, t.scale)
+                lastGradeUndoAt = 0L
+                updateOverlay(o.id) { it.copy(follow = follow) }
+                message = "Overlay follows the subject"
+            } finally {
+                trackProgress.remove(key)
+            }
+        }
+    }
+
+
+    /**
+     * Eyedropper: reads the overlay's own (un-keyed, un-graded) colour under frame point (fx, fy)
+     * from its source frame, averaged over a small patch, and sets it as the key colour.
+     */
+    fun pickKeyColor(fx: Float, fy: Float) {
+        val o = selectedOverlay ?: return
+        eyedropper = false
+        val compUs = playheadCompUs(o.clip)
+        val a = holder.anim[o.id] ?: return
+        val map = holder.mappingAt(o.id, compUs) ?: return
+        val s = map.toSource((fx * a.canvasW).toDouble(), (fy * a.canvasH).toDouble())
+        val u = (s[0] / a.srcW).toFloat()
+        val v = (s[1] / a.srcH).toFloat()
+        if (u !in 0f..1f || v !in 0f..1f) { message = "Tap on the overlay to pick its screen colour"; return }
+        val srcUs = a.timing.sourceUs(compUs)
+        viewModelScope.launch {
+            val color = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bmp = if (o.clip.isImage) {
+                        android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(ctx.contentResolver, Uri.parse(o.clip.uri))) { d, info, _ ->
+                            val k = 1280f / kotlin.math.max(info.size.width, info.size.height)
+                            if (k < 1f) d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
+                            d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                        }
+                    } else {
+                        val r = android.media.MediaMetadataRetriever()
+                        try {
+                            r.setDataSource(ctx, Uri.parse(o.clip.uri))
+                            r.getScaledFrameAtTime(srcUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 1280, 1280)
+                        } finally { r.release() }
+                    } ?: return@runCatching null
+                    // If the frame came back unrotated, read it in display orientation.
+                    val swapped = (bmp.width > bmp.height) != (a.srcW > a.srcH) && kotlin.math.abs(a.srcW - a.srcH) > 1f
+                    val bx = if (swapped) v else u
+                    val by = if (swapped) 1f - u else v
+                    val cx = (bx * (bmp.width - 1)).toInt()
+                    val cy = (by * (bmp.height - 1)).toInt()
+                    var r = 0; var g = 0; var b = 0; var n = 0
+                    for (dy in -3..3) for (dx in -3..3) {
+                        val x = (cx + dx).coerceIn(0, bmp.width - 1)
+                        val y = (cy + dy).coerceIn(0, bmp.height - 1)
+                        val px = bmp.getPixel(x, y)
+                        r += (px shr 16) and 255; g += (px shr 8) and 255; b += px and 255; n++
+                    }
+                    ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
+                }.getOrNull()
+            }
+            if (color == null) { message = "Couldn't read that frame"; return@launch }
+            lastGradeUndoAt = 0L
+            updateOverlay(o.id) { it.copy(key = (it.key ?: com.cineforge.app.model.ChromaKey()).copy(enabled = true, color = color)) }
+        }
+    }
+
+    fun cancelOverlayTrack() { selectedOverlay?.let { trackJobs["ov_" + it.id]?.cancel() } }
+    fun overlayTrackProgress(id: String): Float? = trackProgress["ov_$id"]
+    fun untrackOverlay() { selectedOverlay?.let { o -> lastGradeUndoAt = 0L; updateOverlay(o.id) { it.copy(follow = null) } } }
 
     fun splitAtPlayhead() {
         val p = project ?: return
         val s = selection
+        if (s is Selection.Clip) p.overlay(s.id)?.let { if (splitOverlay(it)) return }
         if (s is Selection.Audio) {
             val a = p.audio.firstOrNull { it.id == s.id } ?: return
             val local = positionMs - a.offsetMs
@@ -1742,7 +1985,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSelected() {
         val p = project ?: return
         when (val s = selection) {
-            is Selection.Clip -> commit(p.copy(clips = p.clips.filterNot { it.id == s.id }))
+            is Selection.Clip -> commit(p.copy(clips = p.clips.filterNot { it.id == s.id }, overlays = p.overlays.filterNot { it.id == s.id }))
             is Selection.Audio -> commit(p.copy(audio = p.audio.filterNot { it.id == s.id }))
             is Selection.Cut -> {
                 setTransition(s.clipId, null)
@@ -1757,6 +2000,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         when (val s = selection) {
             is Selection.Clip -> {
+                p.overlay(s.id)?.let { o ->
+                    val other = (o.layer + 1) % OverlayClip.LAYERS
+                    val copy = o.copy(clip = o.clip.copy(id = newId()), layer = other, follow = null)
+                    commit(p.copy(overlays = p.overlays + copy))
+                    selection = Selection.Clip(copy.id)
+                    return
+                }
                 val i = p.clips.indexOfFirst { it.id == s.id }
                 if (i < 0) return
                 val copy = p.clips[i].copy(id = newId())
@@ -1790,7 +2040,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun updateClip(id: String, f: (VideoClip) -> VideoClip) {
         val p = project ?: return
-        commit(p.copy(clips = p.clips.map { if (it.id == id) f(it) else it }))
+        commit(p.mapClip(id) { f(it) })
     }
 
     private fun updateAudio(id: String, f: (AudioClip) -> AudioClip) {

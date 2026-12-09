@@ -95,6 +95,10 @@ class ParamsHolder {
     @Volatile var bypass: Boolean = false
     /** Preview only: id of a mask to show as a red overlay while it is being edited. */
     @Volatile var overlayMaskId: String? = null
+    /** Overlays (sorted bottom → top) with their tracked subject, if any. */
+    @Volatile var overlays: List<OverlayRuntime> = emptyList()
+    /** Preview only: overlay shown as its key matte (white = kept). */
+    @Volatile var matteOverlayId: String? = null
     /** Preview only: clip shown uncropped (whole warped picture) while the crop editor is open. */
     @Volatile var cropEditClipId: String? = null
     @Volatile var lut: CubeLut? = null
@@ -178,11 +182,23 @@ class ParamsHolder {
         return if (i < 0) null else s to i
     }
 
-    /** The clip's transform at composition time [compUs], keyframes applied. */
-    fun transformAt(clipId: String, compUs: Long): ClipTransform {
+    /**
+     * The clip's transform at composition time [compUs], keyframes applied. Overlays also follow
+     * their tracked subject and play their in / out animation ([raw] = keyframes only, for editing).
+     */
+    fun transformAt(clipId: String, compUs: Long, raw: Boolean = false): ClipTransform {
         val a = anim[clipId] ?: return ClipTransform()
-        if (a.transformTracks.isEmpty()) return a.transform
-        return animate(a.transform, a.transformTracks, a.timing.sourceUs(compUs)) { TRANSFORM_CHANNELS[it] }
+        val t = if (a.transformTracks.isEmpty()) a.transform
+        else animate(a.transform, a.transformTracks, a.timing.sourceUs(compUs)) { TRANSFORM_CHANNELS[it] }
+        if (raw) return t
+        val ov = overlays.firstOrNull { it.o.id == clipId } ?: return t
+        return OverlayMotion.apply(this, ov, t, compUs, a)
+    }
+
+    /** Overlay opacity at [compUs] (fade animations included). */
+    fun overlayAlphaAt(ov: OverlayRuntime, compUs: Long): Float {
+        val a = anim[ov.o.id] ?: return 0f
+        return transformAt(ov.o.id, compUs, raw = true).opacity.coerceIn(0f, 1f) * OverlayMotion.fade(ov.o, compUs, a)
     }
 
     fun snapshot(): ParamsHolder = ParamsHolder().also {
@@ -192,5 +208,6 @@ class ParamsHolder {
         it.lut = lut
         it.lutVersion = lutVersion
         it.hdrWhite = hdrWhite
+        it.overlays = overlays
     }
 }

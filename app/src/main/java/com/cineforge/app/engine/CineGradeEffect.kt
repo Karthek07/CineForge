@@ -22,15 +22,22 @@ import java.nio.ByteOrder
  * The whole CineForge grade as one GPU pass: runs at the clip's full resolution, in 16-bit float
  * when the video is HDR, used both for the live preview and for the final export.
  */
-class CineGradeEffect(private val holder: ParamsHolder, private val clipId: String? = null) : GlEffect {
+class CineGradeEffect(
+    private val holder: ParamsHolder,
+    private val clipId: String? = null,
+    /** false when the overlay compositor draws the bars (above the overlays). */
+    private val drawBars: Boolean = true,
+) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CineGradeShaderProgram(useHdr, holder, clipId)
+        CineGradeShaderProgram(useHdr, holder, clipId, drawBars)
 }
 
-private class CineGradeShaderProgram(
+/** Also used directly by the overlay compositor to grade an overlay into its own framebuffer. */
+internal class CineGradeShaderProgram(
     private val useHdr: Boolean,
     private val holder: ParamsHolder,
     private val clipId: String?,
+    private val drawBars: Boolean = true,
 ) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
 
     private val program: GlProgram
@@ -146,7 +153,7 @@ private class CineGradeShaderProgram(
             f("uVignette", p.vignette)
             f("uSharpen", p.sharpen)
             f("uCA", p.chromatic)
-            f("uBars", p.bars)
+            f("uBars", if (drawBars) p.bars else 0f)
             f("uSeed", ((presentationTimeUs / 1000L) % 9973L).toFloat() * 0.0137f % 97f)
             f("uTexelX", 1f / width)
             f("uTexelY", 1f / height)

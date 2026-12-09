@@ -262,6 +262,7 @@ fun TransformOverlay(vm: EditorViewModel, modifier: Modifier) {
     val clipAspect = vm.sourceSize(c).let { (w, h) -> com.cineforge.app.engine.Geometry.pictureSize(tNow, w, h) }.let { it.first / it.second }
     var guideX by remember { mutableStateOf(false) }
     var guideY by remember { mutableStateOf(false) }
+    var guideEdge by remember { mutableStateOf(false) }
 
     Canvas(
         modifier.pointerInput(aspect, c.id) {
@@ -300,10 +301,27 @@ fun TransformOverlay(vm: EditorViewModel, modifier: Modifier) {
                         y = if (sy) 0f else rawY.coerceIn(-1.5f, 1.5f),
                         rotation = snapRotation(rawRot).coerceIn(-720f, 720f),
                     )
+                    // Snap the picture's edges to the frame's edges (PiP corners).
+                    if (!sx || !sy) {
+                        val pts = clipCorners(n, r, clipAspect)
+                        val th = 0.012f * r.width
+                        val minX = pts.minOf { it.x }; val maxX = pts.maxOf { it.x }
+                        val minY = pts.minOf { it.y }; val maxY = pts.maxOf { it.y }
+                        var e = false
+                        if (!sx) when {
+                            abs(minX - r.left) < th -> { n = n.copy(x = n.x + (r.left - minX) / r.width); e = true }
+                            abs(maxX - r.right) < th -> { n = n.copy(x = n.x + (r.right - maxX) / r.width); e = true }
+                        }
+                        if (!sy) when {
+                            abs(minY - r.top) < th -> { n = n.copy(y = n.y + (r.top - minY) / r.height); e = true }
+                            abs(maxY - r.bottom) < th -> { n = n.copy(y = n.y + (r.bottom - maxY) / r.height); e = true }
+                        }
+                        guideEdge = e
+                    }
                     cur = n
                     vm.updateTransform(n)
                 }
-                guideX = false; guideY = false
+                guideX = false; guideY = false; guideEdge = false
             }
         },
     ) {
@@ -319,7 +337,7 @@ fun TransformOverlay(vm: EditorViewModel, modifier: Modifier) {
         if (guideX) drawLine(Color(0xCCFFFFFF), Offset(r.center.x, r.top), Offset(r.center.x, r.bottom), 1.dp.toPx(), pathEffect = dash)
         if (guideY) drawLine(Color(0xCCFFFFFF), Offset(r.left, r.center.y), Offset(r.right, r.center.y), 1.dp.toPx(), pathEffect = dash)
         // Frame outline so you can see what ends up in the movie.
-        drawRect(Color(0x66FFFFFF), r.topLeft, r.size, style = Stroke(1.dp.toPx()))
+        drawRect(if (guideEdge) White else Color(0x66FFFFFF), r.topLeft, r.size, style = Stroke((if (guideEdge) 2 else 1).dp.toPx()))
     }
 }
 
