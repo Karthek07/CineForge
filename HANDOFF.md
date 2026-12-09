@@ -14,7 +14,7 @@ Read this first. It holds the project state, the rules the owner set, and the bu
 6. The owner likes to see designs before big UI changes. The design canvas artifact slug is `8c062121-5adb-40a5-8049-4e01764fa5f2`, a Design-type artifact. Boards live under `project/*.dc.html`, and a Transitions / Keyframes / Masks / Overlay / Text row already exists at y=2560.
 7. Watch usage. Keep rounds focused, batch work, and avoid re-reading huge files without need.
 
-## Project state (now v2.2, versionCode 14 — see the round status sections below)
+## Project state (now v2.3, versionCode 15 — see the round status sections below)
 
 Repo: `Karthek07/CineForge`. Each push to `main` makes GitHub Actions build a signed APK and publish a release `build-N` with `Amarudu.apk` (it was `CineForge.apk` up to build-13/15). The keystore is committed (`app/cineforge.keystore`, pass `REMOVED`, alias `cineforge`), so updates install over the old app. **Bump `versionCode` / `versionName` in `app/build.gradle.kts` and `BuildConfigInfo.VERSION` in `MainActivity.kt` each round.**
 
@@ -117,6 +117,10 @@ Stack:
 ## App logo (v2.2, versionCode 14)
 - Owner picked **A7 "The cut"** from the design canvas (board `project/AppLogoA.dc.html`, A1–A9; first concepts in `project/AppLogo.dc.html`): a solid white A whose counter is a play-button hole, sliced diagonally and the right half slipped up-right, on black.
 - `res/drawable/ic_fg.xml` (vector, evenOdd hole, two clip-path groups, scaled 0.70 into the 66 dp safe zone), `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` (background `@color/ic_bg_black`, `<monochrome>` = same drawable for Android 13+ themed icons), `android:roundIcon` in the manifest.
+
+## Preview zoom + full screen (v2.3, versionCode 15)
+- Pinch on the preview = viewer zoom 1–8× about the fingers, one-finger drag pans when zoomed, double-tap = 2.5× at that point / back to fit, "2.4× · Fit" chip resets. Done as a preview-only last GPU step (`engine/ViewZoom.kt`, Catmull-Rom from the 1080p preview frame; `CompositionFactory.build(preview = true)` only; `holder.viewZoom` is not in `snapshot()`), so SurfaceView/HDR preview and scopes are untouched. On-preview editing handles sit in a `graphicsLayer` with the same scale/translation, so masks / transform / crop handles line up while zoomed.
+- Full-screen button (top-right of the preview): hides top bar, timeline and tools; wide frames turn the phone to landscape (`configChanges` added to the activity so it doesn't restart). Back exits.
 
 ## Plan: next five rounds (owner-approved, in this order)
 
