@@ -25,6 +25,38 @@ import kotlin.math.roundToInt
  */
 object VideoFrames {
 
+    /**
+     * Creates, configures and starts a decoder for [format]. Dolby Vision tracks (iPhone HDR is
+     * profile 8.4) fall back to their backwards-compatible base layer — HEVC (profiles 4/5/7/8),
+     * AVC (9) or AV1 (10) — when the phone has no usable "video/dolby-vision" decoder, which is the
+     * usual case for apps; the picture is the same HDR10/HLG base layer the gallery shows.
+     */
+    fun openDecoder(format: MediaFormat, surface: android.view.Surface?): MediaCodec {
+        val mime = format.getString(MediaFormat.KEY_MIME)!!
+        val first = runCatching {
+            MediaCodec.createDecoderByType(mime).also { c ->
+                try { c.configure(format, surface, null, 0); c.start() } catch (e: Exception) { c.release(); throw e }
+            }
+        }
+        first.getOrNull()?.let { return it }
+        if (mime != MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION) throw first.exceptionOrNull()!!
+        val profile = if (format.containsKey(MediaFormat.KEY_PROFILE)) format.getInteger(MediaFormat.KEY_PROFILE) else 0
+        val P = MediaCodecInfo.CodecProfileLevel::class.java
+        fun pv(name: String) = runCatching { P.getField(name).getInt(null) }.getOrDefault(-1)
+        val base = when (profile) {
+            pv("DolbyVisionProfileDvavSe"), pv("DolbyVisionProfileDvavPer"), pv("DolbyVisionProfileDvavPen") -> MediaFormat.MIMETYPE_VIDEO_AVC
+            pv("DolbyVisionProfileDvav110") -> MediaFormat.MIMETYPE_VIDEO_AV1
+            else -> MediaFormat.MIMETYPE_VIDEO_HEVC
+        }
+        val f2 = MediaFormat(format)
+        f2.setString(MediaFormat.KEY_MIME, base)
+        f2.removeKey(MediaFormat.KEY_PROFILE)
+        f2.removeKey(MediaFormat.KEY_LEVEL)
+        val c = MediaCodec.createDecoderByType(base)
+        try { c.configure(f2, surface, null, 0); c.start() } catch (e: Exception) { c.release(); throw e }
+        return c
+    }
+
     class Cancelled : Exception()
 
     /**
@@ -50,11 +82,9 @@ object VideoFrames {
         val format = ex.getTrackFormat(track)
         val mime = format.getString(MediaFormat.KEY_MIME)!!
         val rotation = rotationOf(context, uri, format)
-        val codec = MediaCodec.createDecoderByType(mime)
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         format.setInteger(MediaFormat.KEY_PRIORITY, 1)
-        codec.configure(format, null, null, 0)
-        codec.start()
+        val codec = openDecoder(format, null)
         ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         val info = MediaCodec.BufferInfo()
         var inputDone = false

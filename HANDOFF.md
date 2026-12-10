@@ -14,7 +14,7 @@ Read this first. It holds the project state, the rules the owner set, and the bu
 6. The owner likes to see designs before big UI changes. The design canvas artifact slug is `8c062121-5adb-40a5-8049-4e01764fa5f2`, a Design-type artifact. Boards live under `project/*.dc.html`, and a Transitions / Keyframes / Masks / Overlay / Text row already exists at y=2560.
 7. Watch usage. Keep rounds focused, batch work, and avoid re-reading huge files without need.
 
-## Project state (now v2.5, versionCode 17 — see the round status sections below)
+## Project state (now v2.6, versionCode 18 — see the round status sections below)
 
 Repo: `Karthek07/CineForge`. Each push to `main` makes GitHub Actions build a signed APK and publish a release `build-N` with `Amarudu.apk` (it was `CineForge.apk` up to build-13/15). The keystore is committed (`app/cineforge.keystore`, pass `REMOVED`, alias `cineforge`), so updates install over the old app. **Bump `versionCode` / `versionName` in `app/build.gradle.kts` and `BuildConfigInfo.VERSION` in `MainActivity.kt` each round.**
 
@@ -123,6 +123,9 @@ Stack:
 - **Resizable preview (v2.4, versionCode 16):** the playback row is a divider (grabber pill): drag down = bigger preview. `vm.timelineDp` (saved in prefs) runs 460 → 60 dp of timeline, then on to −92 where the main toolbar slides down out of view (clipped, `wrapContentHeight(unbounded)`); double-tap the bar = big preview ↔ normal; selecting anything brings the toolbar back; open tool panels keep their full height.
 - **Smooth controls (v2.5, versionCode 17):** the bar drag is a draw-time `graphicsLayer.translationY` on the lower section (state read only in the layer lambda → no recomposition/layout while dragging); `vm.setTimelineHeight` is applied once on release, so the SurfaceView / Media3 output surface resizes once. Pinch / pan on a PAUSED frame: `vm.beginViewGesture()` PixelCopies the preview surface into `viewGestureSnap`, Compose transforms it at display rate (scale z/z0, translation (p0−p)·z·frame), the GPU zoom is set + redrawn once in `endViewGesture()` and the snapshot is dropped 140 ms later. While PLAYING the GPU zoom updates directly (no redraw calls).
 - Full-screen button (top-right of the preview): hides top bar, timeline and tools; wide frames turn the phone to landscape (`configChanges` added to the activity so it doesn't restart). Back exits.
+
+## Dolby Vision decode fix (v2.6, versionCode 18)
+- iPhone HDR (Dolby Vision 8.4) made tracking / auto-straighten / overlays fail: "Failed to initialize video/dolby-vision … NAME_NOT_FOUND". `VideoFrames.openDecoder(format, surface)` (used by `VideoFrames.decode` and the overlay `VideoSource`) tries the track's own MIME, and for `video/dolby-vision` falls back to the base layer (HEVC for profiles 4/5/7/8, AVC for 9, AV1 for 10) with profile/level keys removed. Any new MediaCodec decode path must use it.
 
 ## Plan: next five rounds (owner-approved, in this order)
 

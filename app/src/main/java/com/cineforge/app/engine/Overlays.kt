@@ -196,9 +196,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         val h = format.getInteger(MediaFormat.KEY_HEIGHT)
         if (rot % 180 != 0) { width = h; height = w } else { width = w; height = h }
         format.setInteger(MediaFormat.KEY_ROTATION, rot) // the decoder rotates into the surface
-        codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-        codec.configure(format, surface, null, 0)
-        codec.start()
+        codec = VideoFrames.openDecoder(format, surface)
     }
 
     private fun seek(tUs: Long) {
