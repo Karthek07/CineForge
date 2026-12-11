@@ -1230,30 +1230,45 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             vignette = look.vignette, fade = look.fade, bars = look.bars, contrast = look.contrast, sharpen = look.sharpen, clarity = look.clarity,
         )
         var i = 0
+        val (cwT, chT) = CompositionFactory.canvasSize(p.aspect, 1080)
+        val frameAspect = cwT.toFloat() / chT
         val clips = p.clips.map { c ->
             var cc = c
+            if (t.speed != 1f && !c.isImage) cc = cc.copy(speed = t.speed)
             // Pacing: long clips are cut to the template's beat, around their middle.
-            if (t.maxClipMs > 0 && c.lengthMs > t.maxClipMs + 300) {
-                val keep = (t.maxClipMs * (if (c.isImage) 1f else c.speed)).toLong()
-                val mid = (c.startMs + c.endMs) / 2
-                val s0 = (mid - keep / 2).coerceAtLeast(c.startMs)
-                cc = cc.copy(startMs = s0, endMs = (s0 + keep).coerceAtMost(c.endMs))
+            if (t.maxClipMs > 0 && cc.lengthMs > t.maxClipMs + 300) {
+                val keep = (t.maxClipMs * (if (cc.isImage) 1f else cc.speed)).toLong()
+                val mid = (cc.startMs + cc.endMs) / 2
+                val s0 = (mid - keep / 2).coerceAtLeast(cc.startMs)
+                cc = cc.copy(startMs = s0, endMs = (s0 + keep).coerceAtMost(cc.endMs))
             }
             cc = cc.copy(grade = cc.grade?.let(::lookOnto))
-            // Camera moves: alternate push-in / pull-out (slow, smooth).
-            if (t.moves) {
-                val fill = fillScale(cc)
-                val a = cc.sourceUsAt(0); val b = cc.sourceUsAt(cc.lengthMs)
-                val zoomIn = i % 2 == 0
-                val s0 = if (zoomIn) fill else fill * 1.15f
-                val s1 = if (zoomIn) fill * 1.15f else fill
-                val tr = KeyTrack("tx.scale", listOf(Keyframe(a, s0, Ease.SMOOTH), Keyframe(b, s1, Ease.SMOOTH)))
-                cc = cc.copy(keyframes = cc.keyframes.filterNot { it.id in setOf("tx.scale", "tx.x", "tx.y") } + tr)
+            // Camera moves (slow, smooth; scales stay above "fill" so the frame is always covered).
+            val fill = fillScale(cc)
+            val a = cc.sourceUsAt(0); val b = cc.sourceUsAt(cc.lengthMs)
+            fun k2(id: String, v0: Float, v1: Float) = KeyTrack(id, listOf(Keyframe(a, v0, Ease.SMOOTH), Keyframe(b, v1, Ease.SMOOTH)))
+            val dir = if (i % 2 == 0) 1f else -1f
+            val moveTracks: List<KeyTrack>? = when (t.moves) {
+                com.cineforge.app.ui.Moves.NONE -> null
+                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, fill * 1.15f) else k2("tx.scale", fill * 1.15f, fill))
+                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, fill * 1.16f))
+                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", fill * 1.16f, fill))
+                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", fill * 1.18f, fill * 1.18f), k2("tx.x", 0.07f * dir, -0.07f * dir))
+                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", fill * 1.06f, fill * 1.1f), k2("tx.x", -0.015f * dir, 0.015f * dir), k2("tx.y", 0.008f, -0.008f))
+                com.cineforge.app.ui.Moves.DUTCH -> {
+                    val th = Math.toRadians(5.0)
+                    val cover = (kotlin.math.cos(th) + kotlin.math.sin(th) * kotlin.math.max(frameAspect, 1f / frameAspect)).toFloat() * 1.02f
+                    listOf(k2("tx.scale", fill * cover, fill * cover * 1.05f), k2("tx.rot", 5f * dir, 5f * dir))
+                }
+            }
+            if (moveTracks != null) {
+                val ids = setOf("tx.scale", "tx.x", "tx.y", "tx.rot")
+                cc = cc.copy(keyframes = cc.keyframes.filterNot { it.id in ids } + moveTracks)
             }
             i++
             cc
         }
-        val transitions = clips.drop(1).mapIndexed { k, c ->
+        val transitions = if (t.transitions.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k, c ->
             val type = t.transitions[k % t.transitions.size]
             Transition(clipId = c.id, type = type.first.id, durationMs = type.second, direction = type.third)
         }

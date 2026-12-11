@@ -277,72 +277,156 @@ fun ReframePanel(vm: EditorViewModel) {
 
 // ================================================================== cinematic templates
 
+/** Camera move a template puts on every clip. */
+enum class Moves { NONE, ALTERNATE, PUSH_IN, PULL_OUT, PAN, DRIFT, DUTCH }
+
 class Template(
     val name: String,
     val note: String,
     val grade: GradeParams,
     /** Clips longer than this are cut to it around their middle (0 = keep lengths). */
     val maxClipMs: Long,
-    val moves: Boolean,
-    /** Transitions used in turn: type, duration, direction / variant. */
+    val moves: Moves,
+    /** Transitions used in turn: type, duration, direction / variant. Empty = straight cuts. */
     val transitions: List<Triple<TransitionType, Long, Int>>,
+    val category: String = "Film",
+    /** Playback speed for video clips (slow motion < 1). */
+    val speed: Float = 1f,
 )
 
+private typealias TT = TransitionType
+private fun tr(t: TransitionType, ms: Long, v: Int = 0) = Triple(t, ms, v)
+private fun look(lut: String, clarity: Float = 0.2f, sharpen: Float = 0.1f, grain: Float = 0.06f, vignette: Float = 0f,
+                 bars: Float = 0f, halation: Float = 0f, bloom: Float = 0f, mist: Float = 0f, contrast: Float = 0f) =
+    GradeParams(lutId = lut, clarity = clarity, sharpen = sharpen, grain = grain, vignette = vignette, bars = bars,
+        halation = halation, bloom = bloom, mist = mist, contrast = contrast)
+
+val TEMPLATE_CATEGORIES = listOf("Film", "Trailer & action", "Travel & vlog", "Music & social", "Mood & genre")
+
 val TEMPLATES = listOf(
-    Template(
-        "Trailer", "Fast 2.5 s beats, whip pans and flashes, blockbuster teal & orange, scope bars.",
-        GradeParams(lutId = "cine.tealorange", clarity = 0.3f, sharpen = 0.12f, grain = 0.05f, vignette = 0.12f, bars = 2.39f),
-        2500L, true,
-        listOf(Triple(TransitionType.FLASH, 350L, 0), Triple(TransitionType.WHIP, 400L, 0), Triple(TransitionType.LIGHT_LEAK, 700L, 1), Triple(TransitionType.WHIP, 400L, 1)),
-    ),
-    Template(
-        "Film intro", "Slow, elegant: 5 s shots, dissolves through black, print-film look, scope bars.",
-        GradeParams(lutId = "film.print", clarity = 0.2f, sharpen = 0.1f, grain = 0.08f, halation = 0.1f, bars = 2.39f),
-        5000L, true,
-        listOf(Triple(TransitionType.LUMA, 1200L, 0)),
-    ),
-    Template(
-        "Montage", "Energetic 2 s cuts with push slides, warm golden-hour colour.",
-        GradeParams(lutId = "cine.golden", clarity = 0.15f, sharpen = 0.08f, grain = 0.05f),
-        2000L, true,
-        listOf(Triple(TransitionType.PUSH, 500L, 0), Triple(TransitionType.ZOOM_PUNCH, 450L, 0), Triple(TransitionType.PUSH, 500L, 1)),
-    ),
-    Template(
-        "Noir", "Black & white, hard contrast, 1.85 frame, slow fades and pushes.",
-        GradeParams(lutId = "bw.noir", clarity = 0.35f, sharpen = 0.12f, grain = 0.12f, vignette = 0.2f, bars = 1.85f),
-        4000L, true,
-        listOf(Triple(TransitionType.LUMA, 1000L, 0)),
-    ),
-    Template(
-        "Cinematic vlog", "Keeps your lengths; soft portrait film, rack-focus transitions.",
-        GradeParams(lutId = "film.portrait", clarity = 0.1f, sharpen = 0.08f, grain = 0.06f),
-        0L, false,
-        listOf(Triple(TransitionType.DEFOCUS, 800L, 0)),
-    ),
-    Template(
-        "Music video", "Punchy 1.5 s cuts, chromatic splits and shakes, vivid slide colour.",
-        GradeParams(lutId = "film.vivid", clarity = 0.25f, sharpen = 0.15f, bars = 2.0f),
-        1500L, false,
-        listOf(Triple(TransitionType.CHROMA, 350L, 0), Triple(TransitionType.SHAKE, 450L, 0), Triple(TransitionType.FLASH, 300L, 0)),
-    ),
+    // ---------------------------------------------------------------- Film
+    Template("Film intro", "Elegant 5 s shots, dissolves through black, print-film colour, scope bars.",
+        look("film.print", halation = 0.1f, bars = 2.39f), 5000L, Moves.ALTERNATE, listOf(tr(TT.LUMA, 1200L)), "Film"),
+    Template("Epic opening", "Wide 6 s shots pushing in, amber desert world, long fades, scope bars.",
+        look("cine.desert", clarity = 0.3f, vignette = 0.12f, bars = 2.39f), 6000L, Moves.PUSH_IN, listOf(tr(TT.LUMA, 1500L)), "Film"),
+    Template("Indie drama", "Quiet 4.5 s shots, soft negative, slow drift, 1.85 frame.",
+        look("film.soft", clarity = 0.1f, grain = 0.08f, bars = 1.85f), 4500L, Moves.DRIFT, listOf(tr(TT.LUMA, 900L)), "Film"),
+    Template("Arthouse", "Long 6 s takes with straight cuts, portrait film, no camera tricks.",
+        look("film.portrait", clarity = 0.12f, grain = 0.1f, bars = 1.85f), 6000L, Moves.NONE, emptyList(), "Film"),
+    Template("Western", "Sun-bleached amber, slow pans, burned-in cuts, scope bars.",
+        look("cine.desert", clarity = 0.35f, grain = 0.12f, vignette = 0.2f, bars = 2.39f), 4000L, Moves.PAN, listOf(tr(TT.FILM_BURN, 900L), tr(TT.LUMA, 900L)), "Film"),
+    Template("Sci-fi", "Cold arctic colour, liquid-glass and flare transitions, slow push-ins.",
+        look("cine.arctic", clarity = 0.3f, sharpen = 0.15f, bars = 2.39f, halation = 0.08f), 3000L, Moves.PUSH_IN, listOf(tr(TT.GLASS, 800L, 1), tr(TT.FLARE, 800L, 1)), "Film"),
+    Template("Romance", "Pastel colour, soft rack focus and white dissolves, gentle drift.",
+        look("film.pastel", clarity = 0.05f, grain = 0.05f, mist = 0.08f), 4000L, Moves.DRIFT, listOf(tr(TT.DEFOCUS, 900L), tr(TT.LUMA, 900L, 1)), "Film"),
+    Template("Period piece", "Faded 70s print, film-burn cuts, 1.85 frame.",
+        look("cine.faded70s", clarity = 0.1f, grain = 0.15f, vignette = 0.18f, bars = 1.85f), 4000L, Moves.ALTERNATE, listOf(tr(TT.FILM_BURN, 1000L)), "Film"),
+
+    // ---------------------------------------------------------------- Trailer & action
+    Template("Trailer", "Fast 2.5 s beats, whip pans and flashes, teal & orange, scope bars.",
+        look("cine.tealorange", clarity = 0.3f, sharpen = 0.12f, grain = 0.05f, vignette = 0.12f, bars = 2.39f), 2500L, Moves.ALTERNATE,
+        listOf(tr(TT.FLASH, 350L), tr(TT.WHIP, 400L), tr(TT.LIGHT_LEAK, 700L, 1), tr(TT.WHIP, 400L, 1)), "Trailer & action"),
+    Template("Action", "1.5 s hits, shakes and whips, bleach-bypass grit.",
+        look("cine.bleach", clarity = 0.4f, sharpen = 0.18f, grain = 0.1f, bars = 2.39f), 1500L, Moves.ALTERNATE,
+        listOf(tr(TT.SHAKE, 450L), tr(TT.WHIP, 350L), tr(TT.FLASH, 300L)), "Trailer & action"),
+    Template("Thriller", "Tense 2.5 s shots, night film, flashes and cuts to black, creeping push-ins.",
+        look("film.night800", clarity = 0.3f, vignette = 0.25f, bars = 2.39f), 2500L, Moves.PUSH_IN,
+        listOf(tr(TT.LUMA, 600L), tr(TT.FLASH, 300L)), "Trailer & action"),
+    Template("Horror", "Sickly green cast, canted frames, white flashes and black dissolves.",
+        look("cine.matrix", clarity = 0.3f, grain = 0.12f, vignette = 0.35f), 3000L, Moves.DUTCH,
+        listOf(tr(TT.FLASH, 250L), tr(TT.LUMA, 1000L)), "Trailer & action"),
+    Template("Heist", "Slick 2 s shots, push slides and whips, blockbuster colour, slow pans.",
+        look("cine.tealorange", clarity = 0.3f, sharpen = 0.12f, bars = 2.39f), 2000L, Moves.PAN,
+        listOf(tr(TT.PUSH, 500L), tr(TT.WHIP, 400L, 1)), "Trailer & action"),
+    Template("Sports hype", "1.2 s cuts, zoom punches and shakes, vivid colour.",
+        look("film.vivid", clarity = 0.35f, sharpen = 0.15f), 1200L, Moves.PUSH_IN,
+        listOf(tr(TT.ZOOM_PUNCH, 400L), tr(TT.SHAKE, 400L), tr(TT.CHROMA, 300L)), "Trailer & action"),
+
+    // ---------------------------------------------------------------- Travel & vlog
+    Template("Cinematic vlog", "Keeps your lengths; soft portrait film, rack-focus transitions.",
+        look("film.portrait", clarity = 0.1f, sharpen = 0.08f), 0L, Moves.NONE, listOf(tr(TT.DEFOCUS, 800L)), "Travel & vlog"),
+    Template("Travel diary", "3 s shots, golden light, push slides and whips, slow pans.",
+        look("cine.golden", clarity = 0.15f, sharpen = 0.08f), 3000L, Moves.PAN, listOf(tr(TT.PUSH, 600L), tr(TT.WHIP, 400L)), "Travel & vlog"),
+    Template("Road trip", "Classic slide colour, whip pans, gentle drift.",
+        look("film.classic", clarity = 0.2f, grain = 0.08f), 2500L, Moves.DRIFT, listOf(tr(TT.WHIP, 400L), tr(TT.WHIP, 400L, 1)), "Travel & vlog"),
+    Template("Wanderlust", "Airy pastel colour, light leaks, slow push-ins.",
+        look("film.pastel", clarity = 0.08f, halation = 0.08f), 3500L, Moves.PUSH_IN, listOf(tr(TT.LIGHT_LEAK, 1000L), tr(TT.LIGHT_LEAK, 1000L, 1)), "Travel & vlog"),
+    Template("Adventure", "Deep teal forests, 2.5 s shots, whips, push-in / pull-out.",
+        look("cine.forest", clarity = 0.3f, sharpen = 0.1f, vignette = 0.12f), 2500L, Moves.ALTERNATE, listOf(tr(TT.WHIP, 400L), tr(TT.ZOOM_PUNCH, 450L)), "Travel & vlog"),
+    Template("City nights", "Night film with glowing practicals, flares and leaks, slow pans.",
+        look("film.night800", clarity = 0.25f, halation = 0.3f, bloom = 0.08f), 2000L, Moves.PAN, listOf(tr(TT.FLARE, 800L), tr(TT.LIGHT_LEAK, 900L)), "Travel & vlog"),
+    Template("Food & café", "Warm portrait colour, rack-focus cuts, close push-ins.",
+        look("film.portrait", clarity = 0.2f, sharpen = 0.1f), 2500L, Moves.PUSH_IN, listOf(tr(TT.DEFOCUS, 700L)), "Travel & vlog"),
+    Template("Nature documentary", "Long 5 s shots, vivid natural colour, slow pans and dissolves.",
+        look("film.clean", clarity = 0.3f, sharpen = 0.12f), 5000L, Moves.PAN, listOf(tr(TT.LUMA, 900L)), "Travel & vlog"),
+
+    // ---------------------------------------------------------------- Music & social
+    Template("Montage", "Energetic 2 s cuts, push slides, golden colour.",
+        look("cine.golden", clarity = 0.15f, sharpen = 0.08f), 2000L, Moves.ALTERNATE,
+        listOf(tr(TT.PUSH, 500L), tr(TT.ZOOM_PUNCH, 450L), tr(TT.PUSH, 500L, 1)), "Music & social"),
+    Template("Music video", "Punchy 1.5 s cuts, chromatic splits and shakes, vivid colour, 2:1 frame.",
+        look("film.vivid", clarity = 0.25f, sharpen = 0.15f, bars = 2.0f), 1500L, Moves.NONE,
+        listOf(tr(TT.CHROMA, 350L), tr(TT.SHAKE, 450L), tr(TT.FLASH, 300L)), "Music & social"),
+    Template("Hype reel", "1 s beats, zoom punches and flashes, crisp clean colour.",
+        look("film.clean", clarity = 0.35f, sharpen = 0.15f), 1000L, Moves.PUSH_IN,
+        listOf(tr(TT.ZOOM_PUNCH, 350L), tr(TT.FLASH, 250L)), "Music & social"),
+    Template("Lo-fi", "Faded colour, soft dissolves, slow drift, a little slow motion.",
+        look("cine.faded70s", clarity = 0.05f, grain = 0.12f), 3000L, Moves.DRIFT, listOf(tr(TT.LUMA, 1000L)), "Music & social", speed = 0.85f),
+    Template("Neon nights", "Night colour with glow, chromatic and glass transitions, quick cuts.",
+        look("film.night800", clarity = 0.25f, halation = 0.35f, bloom = 0.12f), 1500L, Moves.ALTERNATE,
+        listOf(tr(TT.CHROMA, 400L), tr(TT.GLASS, 700L)), "Music & social"),
+    Template("Wedding", "Soft portrait film, white dissolves and rack focus, gentle slow motion.",
+        look("film.portrait", clarity = 0.05f, mist = 0.1f, grain = 0.04f), 5000L, Moves.DRIFT,
+        listOf(tr(TT.LUMA, 1200L, 1), tr(TT.DEFOCUS, 900L)), "Music & social", speed = 0.8f),
+    Template("Fashion", "Crisp, contrasty, white flashes and push slides, 1.8 s shots.",
+        look("film.clean", clarity = 0.3f, sharpen = 0.15f, contrast = 0.1f), 1800L, Moves.PUSH_IN,
+        listOf(tr(TT.FLASH, 300L), tr(TT.PUSH, 450L)), "Music & social"),
+
+    // ---------------------------------------------------------------- Mood & genre
+    Template("Noir", "Black & white, hard contrast, 1.85 frame, slow fades and pushes.",
+        look("bw.noir", clarity = 0.35f, sharpen = 0.12f, grain = 0.12f, vignette = 0.2f, bars = 1.85f), 4000L, Moves.ALTERNATE,
+        listOf(tr(TT.LUMA, 1000L)), "Mood & genre"),
+    Template("Silver screen", "Classic black & white in a 4:3 academy frame, iris transitions.",
+        look("bw.silver", clarity = 0.2f, grain = 0.15f, vignette = 0.15f, bars = 1.33f), 4000L, Moves.NONE,
+        listOf(tr(TT.IRIS, 900L)), "Mood & genre"),
+    Template("Documentary", "Straight cuts, honest clean colour, 6 s shots, no effects.",
+        look("film.clean", clarity = 0.2f, sharpen = 0.1f, grain = 0f), 6000L, Moves.NONE, emptyList(), "Mood & genre"),
+    Template("Memories", "Faded print, white dissolves, a touch of slow motion, gentle drift.",
+        look("cine.faded70s", clarity = 0.05f, grain = 0.12f, halation = 0.1f), 4000L, Moves.DRIFT,
+        listOf(tr(TT.LUMA, 1200L, 1)), "Mood & genre", speed = 0.85f),
+    Template("Dreamy", "Pastel glow, rack focus and light leaks, slow motion, drift.",
+        look("film.pastel", clarity = 0f, mist = 0.15f, halation = 0.1f), 4000L, Moves.DRIFT,
+        listOf(tr(TT.DEFOCUS, 1000L), tr(TT.LIGHT_LEAK, 1100L)), "Mood & genre", speed = 0.75f),
+    Template("Melancholy", "Muted soft colour, slow fades to black, pull-outs.",
+        look("film.soft", clarity = 0.1f, grain = 0.08f, vignette = 0.2f), 5000L, Moves.PULL_OUT,
+        listOf(tr(TT.LUMA, 1300L)), "Mood & genre"),
+    Template("Mystery", "Moonlit blue, ink-smoke reveals, creeping push-ins.",
+        look("cine.dayfornight", clarity = 0.15f, vignette = 0.3f), 3500L, Moves.PUSH_IN,
+        listOf(tr(TT.INK, 1300L, 1)), "Mood & genre"),
 )
 
 @Composable
 fun TemplatesPanel(vm: EditorViewModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
         Text(
             "One tap edits the whole film: look, frame, pacing, transitions and camera moves. Undo puts it back.",
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
         )
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TEMPLATES.forEach { t ->
-                Column(
-                    Modifier.width(164.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg)
-                        .clickable { vm.applyTemplate(t) }.padding(12.dp),
-                ) {
-                    Text(t.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White)
-                    Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp))
+        TEMPLATE_CATEGORIES.forEach { cat ->
+            Text(cat, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TEMPLATES.filter { it.category == cat }.forEach { t ->
+                    Column(
+                        Modifier.width(168.dp).height(118.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg)
+                            .clickable { vm.applyTemplate(t) }.padding(12.dp),
+                    ) {
+                        Text(t.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
+                        Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 3, modifier = Modifier.padding(top = 4.dp))
+                        Spacer(Modifier.weight(1f))
+                        val pace = if (t.maxClipMs > 0) "%.1f s shots".format(t.maxClipMs / 1000f) else "your lengths"
+                        val slow = if (t.speed < 1f) " · slow-mo" else ""
+                        Text(pace + slow, fontSize = 10.sp, color = Dim, maxLines = 1)
+                    }
                 }
             }
         }
