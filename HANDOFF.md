@@ -14,7 +14,7 @@ Read this first. It holds the project state, the rules the owner set, and the bu
 6. The owner likes to see designs before big UI changes. The design canvas artifact slug is `8c062121-5adb-40a5-8049-4e01764fa5f2`, a Design-type artifact. Boards live under `project/*.dc.html`, and a Transitions / Keyframes / Masks / Overlay / Text row already exists at y=2560.
 7. Watch usage. Keep rounds focused, batch work, and avoid re-reading huge files without need.
 
-## Project state (now v2.6, versionCode 18 — see the round status sections below)
+## Project state (now v2.7, versionCode 19 — see the round status sections below)
 
 Repo: `Karthek07/CineForge`. Each push to `main` makes GitHub Actions build a signed APK and publish a release `build-N` with `Amarudu.apk` (it was `CineForge.apk` up to build-13/15). The keystore is committed (`app/cineforge.keystore`, pass `REMOVED`, alias `cineforge`), so updates install over the old app. **Bump `versionCode` / `versionName` in `app/build.gradle.kts` and `BuildConfigInfo.VERSION` in `MainActivity.kt` each round.**
 
@@ -126,6 +126,13 @@ Stack:
 
 ## Dolby Vision decode fix (v2.6, versionCode 18)
 - iPhone HDR (Dolby Vision 8.4) made tracking / auto-straighten / overlays fail: "Failed to initialize video/dolby-vision … NAME_NOT_FOUND". `VideoFrames.openDecoder(format, surface)` (used by `VideoFrames.decode` and the overlay `VideoSource`) tries the track's own MIME, and for `video/dolby-vision` falls back to the base layer (HEVC for profiles 4/5/7/8, AVC for 9, AV1 for 10) with profile/level keys removed. Any new MediaCodec decode path must use it.
+
+## LUTs, presets, compositions, tracker hardening (v2.7, versionCode 19) — not yet tested on the phone
+- **Per-clip LUTs:** `GradeParams.lutId` (creative, LutLibrary id; null = legacy project LUT) and `GradeParams.inputLut` (camera Log → Rec.709, applied to the raw sample FIRST, before exposure). `CineGradeShaderProgram` keeps two LUT atlases (units 1 and 4) keyed by id. Log code recovery per clip (`holder.clipTransfer`, `uInMode`): SDR pipeline = raw value; HDR pipeline: HLG → HLG OETF(c), PQ → PQ⁻¹(c), SDR-in-HDR → (c/hdrWhite)^(1/2.2); LUT output (gamma 2.2) is re-linearised for HDR.
+- **`engine/LutLibrary.kt`:** LUTs generated on device (no assets). 20 film/cinematic/B&W looks (33³, display→display, built from S-curves, split-toning, hue bends, shoulders) and 5 Log conversions (65³): Samsung Log (≈ S-Log3 curve + BT.2020 — Samsung's real curve isn't published; users can import Samsung's official .cube), Apple Log (Apple's formula, BT.2020), S-Log3/S-Gamut3.Cine, V-Log/V-Gamut, LogC3/AWG3. Gamut matrices are computed from published primaries; tone map = ACES fit (Narkowicz) × 0.6 → 18 % grey ≈ 0.41 display for all five (verified with a kotlinc test, /tmp/lut). `applyCpu` drives thumbnail previews (`ui/LutUi.kt rememberLutThumb`).
+- **Filters panel:** LUT + look strength sliders, Camera Log pills, Film LUT cards with real-LUT thumbnails, Looks. **Presets panel:** 16 built-in "Cinematic" presets (`BUILTIN_PRESETS`: LUT + grain/halation/mist/bars…), applying keeps masks, curves and the Log conversion.
+- **Tracker:** `SubjectTracker.Follower` = VitTrack + `Reacquirer` (anchor template, NCC search at 5 scales on a half-size frame after 4 low-confidence frames, re-init when match > 0.58); lost frames get score ≤ 0.15 so `refined()` bridges them. **Timeline** follows the playhead per display frame while playing (`withFrameNanos` + `player.currentPosition`).
+- **Compositions (`ui/CompositionUi.kt`, `engine/Composition.kt`):** Guides button on the preview (rule of thirds, phi grid, golden spiral (tap again to turn), centre, diagonals + reciprocals, frame lines 2.39/2.00/1.85/16:9/4:3/1:1/9:16 with shaded outside, action/title safe) — preview only, zooms with the view. **Auto-reframe** (clip toolbar "Reframe"): `SubjectFinder` = Android `FaceDetector` (largest face) else spectral-residual saliency (OpenCV DFT) with a centre prior; presets Punch-in, Thirds L/R, Eye line, Dutch 7° (cover scale computed), Slow push-in, Pull-out, Slow pan (keyframed, Smooth), Reset; coverage clamps keep the frame filled. **Templates** (main toolbar): Trailer, Film intro, Montage, Noir, Cinematic vlog, Music video — project grade look (also onto clips that have their own grade), pacing (trim around the middle), transitions on every cut, alternating push-in/pull-out; one undo step.
 
 ## Plan: next five rounds (owner-approved, in this order)
 
