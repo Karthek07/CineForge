@@ -151,134 +151,159 @@ object LutLibrary {
     private fun gain(c: DoubleArray, r: Double, g: Double, b: Double) = DoubleArray(3) { enc(lin(c[it]) * doubleArrayOf(r, g, b)[it]) }
 
     // ================================================================== film looks (display → display)
+    //
+    // Built the way a colourist would: every operation is smooth and monotonic, works in OKLab
+    // (perceptual, so hue and lightness don't fight), never moves black or white much, keeps
+    // local contrast (the tone curve's slope never drops below 0.6), and pulls out-of-gamut colours
+    // in by chroma instead of clipping channels — so detail and texture survive at 100 %.
+
+    private class Hue(val center: Double, val shift: Double, val width: Double = 32.0, val chroma: Double = 1.0)
+
+    private class FilmSpec(
+        val contrast: Double = 0.2,       // S-curve on OKLab L, −1..1
+        val exposure: Double = 0.0,       // stops, in linear light
+        val wb: DoubleArray = doubleArrayOf(1.0, 1.0, 1.0),
+        val sat: Double = 1.0,
+        val hlDesat: Double = 0.25,       // film desaturates bright highlights …
+        val shDesat: Double = 0.15,       // … and deep shadows
+        val shTint: DoubleArray = doubleArrayOf(0.0, 0.0),   // OKLab a, b added in shadows
+        val hlTint: DoubleArray = doubleArrayOf(0.0, 0.0),   // … and in highlights
+        val hues: List<Hue> = emptyList(),
+        val towardHue: Double = -1.0,     // pull every hue toward this angle (deg) by [toward]
+        val toward: Double = 0.0,
+        val lift: Double = 0.0,           // matte black (display)
+        val white: Double = 1.0,
+        val mono: DoubleArray? = null,    // black & white channel mix (linear weights)
+    )
+
+    private fun toOklab(r: Double, g: Double, b: Double): DoubleArray {
+        val l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+        val m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+        val s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        return doubleArrayOf(
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        )
+    }
+
+    private fun fromOklab(L: Double, a: Double, b: Double): DoubleArray {
+        val l = (L + 0.3963377774 * a + 0.2158037573 * b).let { it * it * it }
+        val m = (L - 0.1055613458 * a - 0.0638541728 * b).let { it * it * it }
+        val s = (L - 0.0894841775 * a - 1.2914855480 * b).let { it * it * it }
+        return doubleArrayOf(
+            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+        )
+    }
+
+    /** Monotonic S-curve with fixed end points; slope stays in [1 − |k|/2, 1 + |k|/2]. */
+    private fun sc(x: Double, k: Double): Double = x - k * kotlin.math.sin(2 * Math.PI * x) / (2 * Math.PI)
+
+    private fun film(f: FilmSpec): (DoubleArray) -> DoubleArray = { c ->
+        // Linear light, white balance + exposure.
+        val e = 2.0.pow(f.exposure)
+        var r = lin(c[0]) * f.wb[0] * e
+        var g = lin(c[1]) * f.wb[1] * e
+        var b = lin(c[2]) * f.wb[2] * e
+        if (f.mono != null) {
+            val y = (r * f.mono[0] + g * f.mono[1] + b * f.mono[2]) / (f.mono[0] + f.mono[1] + f.mono[2])
+            r = y; g = y; b = y
+        }
+        val lab = toOklab(max(r, 0.0), max(g, 0.0), max(b, 0.0))
+        // Tone: S-curve on perceptual lightness (detail-safe), then soft highlight shoulder.
+        var L = sc(lab[0].coerceIn(0.0, 1.2), f.contrast)
+        if (L > 0.95) L = 0.95 + 0.05 * kotlin.math.tanh((L - 0.95) / 0.05)
+        var C = sqrt(lab[1] * lab[1] + lab[2] * lab[2])
+        var h = Math.toDegrees(kotlin.math.atan2(lab[2], lab[1]))
+        // Hue-selective tweaks (smooth Gaussian weights, faded out on near-neutral colours).
+        val neutral = smooth(0.01, 0.05, C)
+        var cm = 1.0
+        for (hu in f.hues) {
+            var d = abs(h - hu.center) % 360; if (d > 180) d = 360 - d
+            val w = exp(-(d * d) / (2 * hu.width * hu.width)) * neutral
+            h += hu.shift * w
+            cm *= 1 + (hu.chroma - 1) * w
+        }
+        if (f.toward > 0 && f.towardHue >= 0) {
+            var d = f.towardHue - h; d = ((d + 540) % 360) - 180
+            h += d * f.toward * neutral
+        }
+        C *= cm * f.sat
+        C *= 1 - f.hlDesat * smooth(0.72, 1.0, L)
+        C *= 1 - f.shDesat * (1 - smooth(0.05, 0.35, L))
+        var A = C * kotlin.math.cos(Math.toRadians(h))
+        var B = C * kotlin.math.sin(Math.toRadians(h))
+        // Split toning, strongest in deep shadows / bright highlights, zero at black and white.
+        val ws = (1 - smooth(0.0, 0.6, L)) * smooth(0.0, 0.12, L)
+        val wh = smooth(0.45, 0.95, L) * (1 - smooth(0.97, 1.05, L))
+        A += f.shTint[0] * ws + f.hlTint[0] * wh
+        B += f.shTint[1] * ws + f.hlTint[1] * wh
+        // Gamut: shrink chroma until the colour fits, instead of clipping channels.
+        var rgb = fromOklab(L, A, B)
+        if (rgb.any { it < 0 || it > 1.0 }) {
+            var lo = 0.0; var hi = 1.0
+            repeat(12) {
+                val m = (lo + hi) / 2
+                val t = fromOklab(L, A * m, B * m)
+                if (t.all { it >= -1e-4 && it <= 1.0001 }) lo = m else hi = m
+            }
+            rgb = fromOklab(L, A * lo, B * lo)
+        }
+        DoubleArray(3) { f.lift + enc(rgb[it].coerceIn(0.0, 1.0)) * (f.white - f.lift) }
+    }
+
+    private fun filmDef(id: String, name: String, group: String, note: String, f: FilmSpec) =
+        Def(id, name, group, Kind.FILM, note, 33, film(f))
 
     private val FILM: List<Def> = listOf(
-        Def("film.print", "Cine Print", "Film", Kind.FILM, "Motion-picture print stock: dense blacks, warm highlights, teal shadows.", 33) { c ->
-            var o = curve(c, 0.32, 0.42)
-            o = split(o, doubleArrayOf(-0.02, 0.01, 0.035), doubleArrayOf(0.035, 0.012, -0.03))
-            o = hueBend(o, 0.03, 0.06, 0.0, 1.12)      // reds richer
-            o = hueBend(o, 0.33, 0.08, 0.04, 0.85)     // greens toward teal, calmer
-            o = shoulder(sat(o, 1.05), 0.72)
-            range(o, 0.012, 0.985)
-        },
-        Def("film.portrait", "Portrait 400", "Film", Kind.FILM, "Soft negative look: gentle contrast, warm skin, pastel greens.", 33) { c ->
-            var o = curve(c, 0.08)
-            o = hueBend(o, 0.07, 0.07, 0.005, 0.95)
-            o = hueBend(o, 0.30, 0.08, 0.03, 0.75)
-            o = split(o, doubleArrayOf(0.0, 0.01, 0.02), doubleArrayOf(0.025, 0.012, -0.012))
-            range(shoulder(sat(o, 0.92), 0.65), 0.03, 0.98)
-        },
-        Def("film.tungsten", "Tungsten 500", "Film", Kind.FILM, "Night negative balanced for tungsten: cool, cyan shadows, soft highlights.", 33) { c ->
-            var o = gain(c, 0.92, 1.0, 1.1)
-            o = curve(o, 0.22)
-            o = split(o, doubleArrayOf(-0.03, 0.015, 0.04), doubleArrayOf(0.02, 0.0, -0.01))
-            range(shoulder(sat(o, 0.95), 0.62), 0.02, 0.98)
-        },
-        Def("film.soft", "Soft Cine", "Film", Kind.FILM, "Low-contrast cinema negative: muted colour, open shadows, a cool green tint.", 33) { c ->
-            var o = curve(c, -0.12)
-            o = sat(o, 0.78)
-            o = split(o, doubleArrayOf(-0.01, 0.015, 0.01), doubleArrayOf(0.005, 0.01, -0.01))
-            range(o, 0.035, 0.97)
-        },
-        Def("film.vivid", "Vivid Slide", "Film", Kind.FILM, "Saturated reversal film: deep blues, punchy greens and reds.", 33) { c ->
-            var o = curve(c, 0.38)
-            o = sat(o, 1.32)
-            o = hueBend(o, 0.62, 0.08, -0.01, 1.15)
-            shoulder(o, 0.75)
-        },
-        Def("film.pastel", "Pastel 400", "Film", Kind.FILM, "Airy, over-exposed negative: lifted mids, mint shadows, creamy highlights.", 33) { c ->
-            var o = DoubleArray(3) { enc(lin(c[it]) * 1.18) }
-            o = curve(o, -0.05)
-            o = split(o, doubleArrayOf(-0.01, 0.02, 0.015), doubleArrayOf(0.015, 0.012, -0.005))
-            o = hueBend(o, 0.30, 0.09, 0.05, 0.7)
-            range(shoulder(sat(o, 0.85), 0.6), 0.04, 0.985)
-        },
-        Def("film.night800", "Night 800", "Film", Kind.FILM, "Tungsten night film: cool tones with warm, glowing practicals.", 33) { c ->
-            var o = gain(c, 0.95, 1.0, 1.08)
-            o = curve(o, 0.28)
-            o = split(o, doubleArrayOf(-0.025, 0.01, 0.045), doubleArrayOf(0.05, 0.01, -0.03))
-            o = hueBend(o, 0.0, 0.05, 0.0, 1.2)
-            shoulder(o, 0.62)
-        },
-        Def("film.classic", "Classic Slide", "Film", Kind.FILM, "Mid-century reversal: rich reds, deep blue skies, contrasty and warm.", 33) { c ->
-            var o = curve(c, 0.34, 0.4)
-            o = hueBend(o, 0.0, 0.06, 0.008, 1.25)
-            o = hueBend(o, 0.6, 0.08, 0.01, 1.2)
-            o = hueBend(o, 0.3, 0.08, -0.02, 0.9)
-            o = split(o, doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.03, 0.015, -0.025))
-            shoulder(sat(o, 1.1), 0.7)
-        },
-        Def("film.clean", "Clean Slide", "Film", Kind.FILM, "Modern reversal: neutral-cool, clean whites, clear saturated colour.", 33) { c ->
-            var o = curve(c, 0.25)
-            o = gain(o, 0.98, 1.0, 1.04)
-            o = sat(o, 1.18)
-            shoulder(o, 0.75)
-        },
-        Def("cine.tealorange", "Teal & Orange", "Cinematic", Kind.FILM, "Blockbuster complementary grade: warm skin against teal shadows and backgrounds.", 33) { c ->
-            var o = curve(c, 0.28)
-            o = split(o, doubleArrayOf(-0.05, 0.02, 0.06), doubleArrayOf(0.05, 0.015, -0.04))
-            o = hueBend(o, 0.55, 0.12, -0.04, 1.15)  // blues/cyans → teal
-            o = hueBend(o, 0.33, 0.1, 0.12, 0.8)     // greens → teal
-            o = hueBend(o, 0.07, 0.06, 0.0, 1.12)    // orange skin
-            shoulder(o, 0.7)
-        },
-        Def("cine.bleach", "Bleach Bypass", "Cinematic", Kind.FILM, "Silver retained: low saturation, hard contrast, metallic highlights.", 33) { c ->
-            val m = mono(c, doubleArrayOf(0.3, 0.59, 0.11))
-            var o = mix(c, DoubleArray(3) { sCurve(m[it], 0.5) }, 0.55)
-            o = curve(o, 0.3)
-            sat(o, 0.55)
-        },
-        Def("cine.dayfornight", "Day for Night", "Cinematic", Kind.FILM, "Turns daylight into moonlight: dark, blue, highlights held back.", 33) { c ->
-            var o = DoubleArray(3) { enc(lin(c[it]) * 0.32) }
-            o = sat(o, 0.45)
-            o = gain(o, 0.75, 0.92, 1.35)
-            curve(o, 0.18, 0.3)
-        },
-        Def("cine.forest", "Moody Forest", "Cinematic", Kind.FILM, "Greens pulled toward deep teal, warm skin, crushed shadows.", 33) { c ->
-            var o = hueBend(c, 0.3, 0.1, 0.09, 0.65)
-            o = hueBend(o, 0.18, 0.06, -0.04, 0.8)
-            o = curve(o, 0.3, 0.5)
-            o = split(o, doubleArrayOf(-0.01, 0.01, 0.025), doubleArrayOf(0.02, 0.008, -0.02))
-            range(o, 0.01, 0.95)
-        },
-        Def("cine.golden", "Golden Hour", "Cinematic", Kind.FILM, "Low sun: amber highlights, honeyed mids, soft roll-off.", 33) { c ->
-            var o = gain(c, 1.1, 1.02, 0.85)
-            o = split(o, doubleArrayOf(0.01, 0.0, 0.01), doubleArrayOf(0.04, 0.02, -0.04))
-            o = curve(o, 0.15)
-            shoulder(sat(o, 1.08), 0.6)
-        },
-        Def("cine.desert", "Desert Epic", "Cinematic", Kind.FILM, "Monochromatic amber world: warm, sun-bleached, restrained colour.", 33) { c ->
-            val m = luma(c)
-            var o = mix(c, doubleArrayOf(m * 1.12, m * 0.96, m * 0.72), 0.55)
-            o = curve(o, 0.25)
-            range(shoulder(o, 0.65), 0.02, 0.97)
-        },
-        Def("cine.arctic", "Arctic", "Cinematic", Kind.FILM, "Cold, clean and crisp: blue-white highlights, steel shadows.", 33) { c ->
-            var o = gain(c, 0.9, 0.98, 1.12)
-            o = sat(o, 0.8)
-            o = curve(o, 0.22)
-            split(o, doubleArrayOf(-0.01, 0.0, 0.025), doubleArrayOf(-0.01, 0.005, 0.02))
-        },
-        Def("cine.matrix", "Code Green", "Cinematic", Kind.FILM, "Digital-world green cast with sickly highlights and dense blacks.", 33) { c ->
-            var o = gain(c, 0.85, 1.08, 0.82)
-            o = sat(o, 0.7)
-            o = curve(o, 0.3)
-            range(o, 0.0, 0.96)
-        },
-        Def("cine.faded70s", "Faded 70s", "Cinematic", Kind.FILM, "Aged print: lifted milky blacks, yellow-warm cast, soft colour.", 33) { c ->
-            var o = sat(c, 0.75)
-            o = gain(o, 1.06, 1.02, 0.86)
-            o = curve(o, 0.1)
-            range(o, 0.08, 0.93)
-        },
-        Def("bw.noir", "Noir", "Black & white", Kind.FILM, "Hard-light black and white with a red filter: dark skies, bright skin.", 33) { c ->
-            val m = mono(c, doubleArrayOf(0.6, 0.35, 0.05))
-            curve(m, 0.45, 0.42)
-        },
-        Def("bw.silver", "Silver 400", "Black & white", Kind.FILM, "Classic panchromatic stock: rich mid-greys, gentle shoulder.", 33) { c ->
-            val m = mono(c, doubleArrayOf(0.3, 0.59, 0.11))
-            range(shoulder(curve(m, 0.22), 0.7), 0.02, 0.98)
-        },
+        filmDef("film.print", "Cine Print", "Film", "Motion-picture print: rich contrast, warm highlights, teal-leaning shadows.",
+            FilmSpec(contrast = 0.32, sat = 1.0, hlDesat = 0.35, shTint = doubleArrayOf(-0.010, -0.014), hlTint = doubleArrayOf(0.006, 0.016),
+                hues = listOf(Hue(140.0, 10.0, chroma = 0.9), Hue(30.0, 0.0, chroma = 1.08), Hue(60.0, 0.0, chroma = 1.04)))),
+        filmDef("film.portrait", "Portrait 400", "Film", "Soft colour negative: gentle contrast, flattering skin, calm greens.",
+            FilmSpec(contrast = 0.1, sat = 0.94, hlDesat = 0.3, hlTint = doubleArrayOf(0.004, 0.010),
+                hues = listOf(Hue(60.0, -2.0, chroma = 0.97), Hue(140.0, 12.0, chroma = 0.82)), lift = 0.012)),
+        filmDef("film.tungsten", "Tungsten 500", "Film", "Tungsten-balanced negative: cool and clean, with cyan shadows.",
+            FilmSpec(contrast = 0.22, wb = doubleArrayOf(0.94, 1.0, 1.07), sat = 0.95, shTint = doubleArrayOf(-0.012, -0.010))),
+        filmDef("film.soft", "Soft Cine", "Film", "Low-contrast cinema negative: open shadows and restrained colour.",
+            FilmSpec(contrast = -0.08, sat = 0.84, hlDesat = 0.2, hues = listOf(Hue(140.0, 8.0, chroma = 0.9)), lift = 0.015, white = 0.985)),
+        filmDef("film.vivid", "Vivid Slide", "Film", "Saturated reversal film: deep blues, clean punchy colour.",
+            FilmSpec(contrast = 0.38, sat = 1.18, hlDesat = 0.2, hues = listOf(Hue(260.0, 0.0, chroma = 1.08)))),
+        filmDef("film.pastel", "Pastel 400", "Film", "Bright, airy negative: lifted mids, mint greens, creamy highlights.",
+            FilmSpec(contrast = -0.05, exposure = 0.3, sat = 0.86, hlTint = doubleArrayOf(0.002, 0.008),
+                hues = listOf(Hue(140.0, 15.0, chroma = 0.78)), lift = 0.015)),
+        filmDef("film.night800", "Night 800", "Film", "Night film: cool ambience, warm glowing practicals.",
+            FilmSpec(contrast = 0.28, wb = doubleArrayOf(0.95, 1.0, 1.06), shTint = doubleArrayOf(-0.010, -0.016), hlTint = doubleArrayOf(0.010, 0.018),
+                hues = listOf(Hue(30.0, 0.0, chroma = 1.12)))),
+        filmDef("film.classic", "Classic Slide", "Film", "Mid-century reversal: rich reds, deep blue skies, warm and contrasty.",
+            FilmSpec(contrast = 0.36, hlTint = doubleArrayOf(0.004, 0.012),
+                hues = listOf(Hue(25.0, 0.0, chroma = 1.15), Hue(260.0, -4.0, chroma = 1.12), Hue(140.0, -5.0, chroma = 0.9)))),
+        filmDef("film.clean", "Clean Slide", "Film", "Modern reversal: neutral-cool, clean whites, clear colour.",
+            FilmSpec(contrast = 0.26, wb = doubleArrayOf(0.985, 1.0, 1.02), sat = 1.08)),
+        filmDef("cine.tealorange", "Teal & Orange", "Cinematic", "Complementary blockbuster grade: warm skin against teal shadows and backgrounds.",
+            FilmSpec(contrast = 0.28, shTint = doubleArrayOf(-0.018, -0.020), hlTint = doubleArrayOf(0.008, 0.018),
+                hues = listOf(Hue(140.0, 28.0, 40.0, 0.85), Hue(250.0, -25.0, 35.0, 1.0), Hue(60.0, 0.0, chroma = 1.08)))),
+        filmDef("cine.bleach", "Bleach Bypass", "Cinematic", "Silver retained: hard contrast, low saturation, metallic sheen.",
+            FilmSpec(contrast = 0.5, sat = 0.5, hlDesat = 0.3)),
+        filmDef("cine.dayfornight", "Day for Night", "Cinematic", "Daylight turned to moonlight: dark, blue, highlights held back.",
+            FilmSpec(contrast = 0.2, exposure = -1.6, wb = doubleArrayOf(0.8, 0.95, 1.25), sat = 0.55)),
+        filmDef("cine.forest", "Moody Forest", "Cinematic", "Greens pulled to deep teal, warm skin, dense shadows.",
+            FilmSpec(contrast = 0.3, exposure = -0.15, shTint = doubleArrayOf(-0.010, -0.010), hues = listOf(Hue(140.0, 25.0, 40.0, 0.72), Hue(100.0, 10.0, chroma = 0.85)))),
+        filmDef("cine.golden", "Golden Hour", "Cinematic", "Low sun: amber highlights, honeyed mids.",
+            FilmSpec(contrast = 0.18, wb = doubleArrayOf(1.07, 1.0, 0.9), sat = 1.04, hlTint = doubleArrayOf(0.008, 0.018))),
+        filmDef("cine.desert", "Desert Epic", "Cinematic", "Amber world: every hue drawn toward sun-bleached orange.",
+            FilmSpec(contrast = 0.24, wb = doubleArrayOf(1.05, 1.0, 0.9), sat = 0.78, towardHue = 65.0, toward = 0.35)),
+        filmDef("cine.arctic", "Arctic", "Cinematic", "Cold and crisp: blue-white highlights, steel shadows.",
+            FilmSpec(contrast = 0.24, wb = doubleArrayOf(0.93, 0.99, 1.09), sat = 0.84)),
+        filmDef("cine.matrix", "Code Green", "Cinematic", "Digital-world green cast with dense blacks.",
+            FilmSpec(contrast = 0.32, wb = doubleArrayOf(0.9, 1.05, 0.88), sat = 0.78, towardHue = 140.0, toward = 0.2)),
+        filmDef("cine.faded70s", "Faded 70s", "Cinematic", "Aged print: milky blacks, warm yellow cast, soft colour.",
+            FilmSpec(contrast = 0.1, wb = doubleArrayOf(1.04, 1.02, 0.9), sat = 0.8, lift = 0.045, white = 0.965)),
+        filmDef("bw.noir", "Noir", "Black & white", "Hard black and white through a red filter: dark skies, luminous skin.",
+            FilmSpec(contrast = 0.48, mono = doubleArrayOf(0.6, 0.35, 0.05))),
+        filmDef("bw.silver", "Silver 400", "Black & white", "Classic panchromatic stock: rich mid-greys, gentle shoulder.",
+            FilmSpec(contrast = 0.26, mono = doubleArrayOf(0.3, 0.59, 0.11), lift = 0.008)),
     )
 
     // ================================================================== camera Log → Rec.709

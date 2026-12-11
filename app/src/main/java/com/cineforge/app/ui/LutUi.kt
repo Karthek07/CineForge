@@ -94,20 +94,22 @@ fun LutThumbCard(lutId: String?, name: String, thumb: ImageBitmap?, selected: Bo
 class BuiltinPreset(val name: String, val lut: String?, val grade: GradeParams)
 
 val BUILTIN_PRESETS = listOf(
-    BuiltinPreset("Blockbuster", "cine.tealorange", GradeParams(lutId = "cine.tealorange", contrast = 0.1f, halation = 0.15f, grain = 0.12f, vignette = 0.18f, bars = 2.39f)),
-    BuiltinPreset("Film print", "film.print", GradeParams(lutId = "film.print", grain = 0.22f, halation = 0.25f, mist = 0.1f, vignette = 0.15f)),
-    BuiltinPreset("Portrait film", "film.portrait", GradeParams(lutId = "film.portrait", grain = 0.2f, halation = 0.12f, mist = 0.15f)),
-    BuiltinPreset("Night city", "film.night800", GradeParams(lutId = "film.night800", halation = 0.55f, bloom = 0.25f, grain = 0.25f, vignette = 0.2f)),
-    BuiltinPreset("Golden hour", "cine.golden", GradeParams(lutId = "cine.golden", bloom = 0.2f, mist = 0.2f, halation = 0.15f, grain = 0.1f)),
-    BuiltinPreset("Desert epic", "cine.desert", GradeParams(lutId = "cine.desert", contrast = 0.1f, grain = 0.18f, vignette = 0.2f, bars = 2.39f)),
-    BuiltinPreset("Moody forest", "cine.forest", GradeParams(lutId = "cine.forest", grain = 0.2f, vignette = 0.3f, mist = 0.1f)),
-    BuiltinPreset("Arctic", "cine.arctic", GradeParams(lutId = "cine.arctic", bloom = 0.1f, grain = 0.08f)),
-    BuiltinPreset("Bleach bypass", "cine.bleach", GradeParams(lutId = "cine.bleach", sharpen = 0.25f, grain = 0.3f, vignette = 0.2f)),
-    BuiltinPreset("Day for night", "cine.dayfornight", GradeParams(lutId = "cine.dayfornight", vignette = 0.35f, grain = 0.15f)),
-    BuiltinPreset("Vivid slide", "film.vivid", GradeParams(lutId = "film.vivid", grain = 0.1f)),
-    BuiltinPreset("Faded 70s", "cine.faded70s", GradeParams(lutId = "cine.faded70s", grain = 0.35f, grainSize = 2.2f, halation = 0.2f, vignette = 0.25f)),
-    BuiltinPreset("Code green", "cine.matrix", GradeParams(lutId = "cine.matrix", sharpen = 0.2f, grain = 0.12f, bars = 2.39f)),
-    BuiltinPreset("Noir", "bw.noir", GradeParams(lutId = "bw.noir", grain = 0.3f, vignette = 0.35f, bars = 1.85f)),
-    BuiltinPreset("Silver 400", "bw.silver", GradeParams(lutId = "bw.silver", grain = 0.4f, grainSize = 2f)),
-    BuiltinPreset("Soft cinema", "film.soft", GradeParams(lutId = "film.soft", mist = 0.25f, grain = 0.15f)),
+    // Restrained on purpose: a well-made LUT, clarity for texture, a touch of sharpening and only
+    // fine grain, so detail survives; diffusion / glow is left for you to add.
+    BuiltinPreset("Blockbuster", "cine.tealorange", GradeParams(lutId = "cine.tealorange", clarity = 0.3f, sharpen = 0.12f, grain = 0.05f, vignette = 0.12f, bars = 2.39f)),
+    BuiltinPreset("Film print", "film.print", GradeParams(lutId = "film.print", clarity = 0.2f, sharpen = 0.1f, grain = 0.08f, halation = 0.1f)),
+    BuiltinPreset("Portrait film", "film.portrait", GradeParams(lutId = "film.portrait", clarity = 0.1f, sharpen = 0.08f, grain = 0.06f)),
+    BuiltinPreset("Night city", "film.night800", GradeParams(lutId = "film.night800", clarity = 0.25f, sharpen = 0.1f, halation = 0.3f, grain = 0.08f)),
+    BuiltinPreset("Golden hour", "cine.golden", GradeParams(lutId = "cine.golden", clarity = 0.15f, sharpen = 0.08f, bloom = 0.08f, grain = 0.05f)),
+    BuiltinPreset("Desert epic", "cine.desert", GradeParams(lutId = "cine.desert", clarity = 0.35f, sharpen = 0.12f, grain = 0.06f, vignette = 0.12f, bars = 2.39f)),
+    BuiltinPreset("Moody forest", "cine.forest", GradeParams(lutId = "cine.forest", clarity = 0.3f, sharpen = 0.1f, grain = 0.06f, vignette = 0.18f)),
+    BuiltinPreset("Arctic", "cine.arctic", GradeParams(lutId = "cine.arctic", clarity = 0.25f, sharpen = 0.12f)),
+    BuiltinPreset("Bleach bypass", "cine.bleach", GradeParams(lutId = "cine.bleach", clarity = 0.4f, sharpen = 0.18f, grain = 0.1f)),
+    BuiltinPreset("Day for night", "cine.dayfornight", GradeParams(lutId = "cine.dayfornight", clarity = 0.15f, vignette = 0.25f)),
+    BuiltinPreset("Vivid slide", "film.vivid", GradeParams(lutId = "film.vivid", clarity = 0.2f, sharpen = 0.1f)),
+    BuiltinPreset("Faded 70s", "cine.faded70s", GradeParams(lutId = "cine.faded70s", clarity = 0.1f, grain = 0.12f, vignette = 0.15f)),
+    BuiltinPreset("Code green", "cine.matrix", GradeParams(lutId = "cine.matrix", clarity = 0.3f, sharpen = 0.15f, bars = 2.39f)),
+    BuiltinPreset("Noir", "bw.noir", GradeParams(lutId = "bw.noir", clarity = 0.35f, sharpen = 0.12f, grain = 0.12f, vignette = 0.2f, bars = 1.85f)),
+    BuiltinPreset("Silver 400", "bw.silver", GradeParams(lutId = "bw.silver", clarity = 0.2f, grain = 0.15f)),
+    BuiltinPreset("Clean & crisp", "film.clean", GradeParams(lutId = "film.clean", clarity = 0.3f, sharpen = 0.15f)),
 )

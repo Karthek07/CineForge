@@ -129,6 +129,7 @@ val ADJUST_PARAMS = listOf(
     ParamDef("Tint", -1f..1f, 0f, { it.tint }, { p, v -> p.copy(tint = v) }),
     ParamDef("Saturation", -1f..1f, 0f, { it.saturation }, { p, v -> p.copy(saturation = v) }),
     ParamDef("Vibrance", -1f..1f, 0f, { it.vibrance }, { p, v -> p.copy(vibrance = v) }),
+    ParamDef("Clarity", -1f..1f, 0f, { it.clarity }, { p, v -> p.copy(clarity = v) }),
 )
 
 val EFFECT_PARAMS = listOf(
@@ -142,6 +143,7 @@ val EFFECT_PARAMS = listOf(
 )
 
 val LENS_PARAMS = listOf(
+    ParamDef("Clarity", -1f..1f, 0f, { it.clarity }, { p, v -> p.copy(clarity = v) }),
     ParamDef("Sharpen", 0f..1f, 0f, { it.sharpen }, { p, v -> p.copy(sharpen = v) }, ::plainPct),
     ParamDef("Chromatic", 0f..1f, 0f, { it.chromatic }, { p, v -> p.copy(chromatic = v) }, ::plainPct),
 )
@@ -373,10 +375,11 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
                 }
             }
         }
-        SectionLabel("Looks", null)
-        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(LOOKS) { look ->
-                LookCard(look, thumb, selected = p.look == look.id) { vm.update(vm.params.copy(look = look.id)) }
+        // The old shader "looks" are superseded by the film LUTs; only shown to remove one.
+        if (p.look != 0) {
+            SectionLabel("Older look on this clip", null)
+            Row(Modifier.padding(horizontal = 12.dp)) {
+                Pill("Remove ${LOOKS.firstOrNull { it.id == p.look }?.name ?: "look"}", false) { vm.update(vm.params.copy(look = 0)) }
             }
         }
         Spacer(Modifier.height(12.dp))

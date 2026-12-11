@@ -291,37 +291,37 @@ class Template(
 val TEMPLATES = listOf(
     Template(
         "Trailer", "Fast 2.5 s beats, whip pans and flashes, blockbuster teal & orange, scope bars.",
-        GradeParams(lutId = "cine.tealorange", contrast = 0.12f, halation = 0.18f, grain = 0.12f, vignette = 0.2f, bars = 2.39f),
+        GradeParams(lutId = "cine.tealorange", clarity = 0.3f, sharpen = 0.12f, grain = 0.05f, vignette = 0.12f, bars = 2.39f),
         2500L, true,
         listOf(Triple(TransitionType.FLASH, 350L, 0), Triple(TransitionType.WHIP, 400L, 0), Triple(TransitionType.LIGHT_LEAK, 700L, 1), Triple(TransitionType.WHIP, 400L, 1)),
     ),
     Template(
         "Film intro", "Slow, elegant: 5 s shots, dissolves through black, print-film look, scope bars.",
-        GradeParams(lutId = "film.print", grain = 0.22f, halation = 0.25f, mist = 0.12f, vignette = 0.2f, bars = 2.39f),
+        GradeParams(lutId = "film.print", clarity = 0.2f, sharpen = 0.1f, grain = 0.08f, halation = 0.1f, bars = 2.39f),
         5000L, true,
         listOf(Triple(TransitionType.LUMA, 1200L, 0)),
     ),
     Template(
         "Montage", "Energetic 2 s cuts with push slides, warm golden-hour colour.",
-        GradeParams(lutId = "cine.golden", bloom = 0.2f, mist = 0.15f, grain = 0.1f),
+        GradeParams(lutId = "cine.golden", clarity = 0.15f, sharpen = 0.08f, grain = 0.05f),
         2000L, true,
         listOf(Triple(TransitionType.PUSH, 500L, 0), Triple(TransitionType.ZOOM_PUNCH, 450L, 0), Triple(TransitionType.PUSH, 500L, 1)),
     ),
     Template(
         "Noir", "Black & white, hard contrast, 1.85 frame, slow fades and pushes.",
-        GradeParams(lutId = "bw.noir", grain = 0.3f, vignette = 0.35f, bars = 1.85f),
+        GradeParams(lutId = "bw.noir", clarity = 0.35f, sharpen = 0.12f, grain = 0.12f, vignette = 0.2f, bars = 1.85f),
         4000L, true,
         listOf(Triple(TransitionType.LUMA, 1000L, 0)),
     ),
     Template(
         "Cinematic vlog", "Keeps your lengths; soft portrait film, rack-focus transitions.",
-        GradeParams(lutId = "film.portrait", grain = 0.15f, halation = 0.12f, mist = 0.12f),
+        GradeParams(lutId = "film.portrait", clarity = 0.1f, sharpen = 0.08f, grain = 0.06f),
         0L, false,
         listOf(Triple(TransitionType.DEFOCUS, 800L, 0)),
     ),
     Template(
         "Music video", "Punchy 1.5 s cuts, chromatic splits and shakes, vivid slide colour.",
-        GradeParams(lutId = "film.vivid", sharpen = 0.15f, grain = 0.08f, bars = 2.0f),
+        GradeParams(lutId = "film.vivid", clarity = 0.25f, sharpen = 0.15f, bars = 2.0f),
         1500L, false,
         listOf(Triple(TransitionType.CHROMA, 350L, 0), Triple(TransitionType.SHAKE, 450L, 0), Triple(TransitionType.FLASH, 300L, 0)),
     ),

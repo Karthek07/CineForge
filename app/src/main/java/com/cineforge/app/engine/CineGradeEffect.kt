@@ -162,6 +162,7 @@ internal class CineGradeShaderProgram(
             f("uFade", p.fade)
             f("uVignette", p.vignette)
             f("uSharpen", p.sharpen)
+            f("uClarity", p.clarity)
             f("uCA", p.chromatic)
             f("uBars", if (drawBars) p.bars else 0f)
             f("uSeed", ((presentationTimeUs / 1000L) % 9973L).toFloat() * 0.0137f % 97f)
@@ -499,6 +500,7 @@ uniform float uMist;
 uniform float uFade;
 uniform float uVignette;
 uniform float uSharpen;
+uniform float uClarity;
 uniform float uCA;
 uniform float uBars;
 uniform float uSeed;
@@ -805,6 +807,13 @@ vec3 fromLog(vec3 c) {
   return uHdr > 0.5 ? pow(d, vec3(2.2)) * uHdrWhite : d;
 }
 
+// Raw sample with the camera Log conversion applied (neighbour taps for sharpen / clarity / glow).
+vec3 samp(vec2 p) {
+  vec3 c = texture2D(uTexSampler, p).rgb;
+  if (uInOn > 0.5) c = fromLog(c);
+  return c;
+}
+
 vec3 lut3d(vec3 c) {
   float n = uLutSize;
   c = clamp(c, 0.0, 1.0);
@@ -865,11 +874,30 @@ void main() {
   // Sharpening (unsharp mask), global + masked
   float sharpAmt = (uSharpen + dot(W, uMSharp)) * (1.0 - bw);
   if (sharpAmt > 0.001) {
-    vec3 n4 = toDisp(texture2D(uTexSampler, uv + vec2(uTexelX, 0.0)).rgb, gain)
-            + toDisp(texture2D(uTexSampler, uv - vec2(uTexelX, 0.0)).rgb, gain)
-            + toDisp(texture2D(uTexSampler, uv + vec2(0.0, uTexelY)).rgb, gain)
-            + toDisp(texture2D(uTexSampler, uv - vec2(0.0, uTexelY)).rgb, gain);
+    vec3 n4 = toDisp(samp(uv + vec2(uTexelX, 0.0)), gain)
+            + toDisp(samp(uv - vec2(uTexelX, 0.0)), gain)
+            + toDisp(samp(uv + vec2(0.0, uTexelY)), gain)
+            + toDisp(samp(uv - vec2(0.0, uTexelY)), gain);
     d += (d - n4 * 0.25) * sharpAmt * 1.4;
+  }
+
+  // Clarity: local (mid-frequency) contrast. Local mean of luma from two rings of taps
+  // (≈0.5 % and 1.1 % of the frame height), detail = luma − mean, boosted in the midtones only
+  // and applied as a luma ratio so colour stays put. Brings texture back without halos.
+  if (abs(uClarity) > 0.001) {
+    float axc = uTexelX / uTexelY;
+    float mean = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.785398 + 0.2;
+      vec2 o1 = vec2(cos(a) * axc, sin(a)) * 0.0048;
+      vec2 o2 = vec2(cos(a + 0.3927) * axc, sin(a + 0.3927)) * 0.011;
+      mean += luma(toDisp(samp(uv + o1), gain)) * 0.55 + luma(toDisp(samp(uv + o2), gain)) * 0.45;
+    }
+    mean *= 0.125;
+    float l0 = luma(d);
+    float mid = smoothstep(0.015, 0.22, l0) * (1.0 - smoothstep(0.78, 0.99, l0));
+    float nl = max(l0 + (l0 - mean) * uClarity * 1.1 * mid * (1.0 - bw), 0.0);
+    d *= nl / max(l0, 1e-4);
   }
 
   // Highlight glow sampling for bloom, halation and mist
@@ -882,8 +910,8 @@ void main() {
       float a = float(i) * 0.785398;
       vec2 d1 = vec2(cos(a) * ax, sin(a));
       vec2 d2 = vec2(cos(a + 0.3927) * ax, sin(a + 0.3927));
-      vec3 s1 = toDisp(texture2D(uTexSampler, uv + d1 * 0.006).rgb, gain);
-      vec3 s2 = toDisp(texture2D(uTexSampler, uv + d2 * 0.016).rgb, gain);
+      vec3 s1 = toDisp(samp(uv + d1 * 0.006), gain);
+      vec3 s2 = toDisp(samp(uv + d2 * 0.016), gain);
       avg += s1 + s2;
       glow += s1 * smoothstep(0.72, 1.05, luma(s1)) * 0.6
             + s2 * smoothstep(0.72, 1.05, luma(s2)) * 0.4;

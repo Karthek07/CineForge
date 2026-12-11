@@ -1227,7 +1227,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         fun lookOnto(g: GradeParams) = g.copy(
             lutId = look.lutId, lutAmount = look.lutAmount, look = look.look, lookAmount = look.lookAmount,
             grain = look.grain, grainSize = look.grainSize, halation = look.halation, bloom = look.bloom, mist = look.mist,
-            vignette = look.vignette, fade = look.fade, bars = look.bars, contrast = look.contrast, sharpen = look.sharpen,
+            vignette = look.vignette, fade = look.fade, bars = look.bars, contrast = look.contrast, sharpen = look.sharpen, clarity = look.clarity,
         )
         var i = 0
         val clips = p.clips.map { c ->

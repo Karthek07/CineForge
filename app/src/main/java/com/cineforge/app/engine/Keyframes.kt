@@ -214,6 +214,7 @@ val GRADE_CHANNELS: Map<String, Channel<GradeParams>> = listOf<Channel<GradePara
     Channel("fade", "Fade", get = { it.fade }, set = { p, v -> p.copy(fade = v) }),
     Channel("vignette", "Vignette", get = { it.vignette }, set = { p, v -> p.copy(vignette = v) }),
     Channel("sharpen", "Sharpen", get = { it.sharpen }, set = { p, v -> p.copy(sharpen = v) }),
+    Channel("clarity", "Clarity", get = { it.clarity }, set = { p, v -> p.copy(clarity = v) }),
     Channel("chromatic", "Chromatic", get = { it.chromatic }, set = { p, v -> p.copy(chromatic = v) }),
 ).plus(hslChannels()).associateBy { it.id }
 

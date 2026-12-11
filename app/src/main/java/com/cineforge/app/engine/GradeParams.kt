@@ -39,6 +39,7 @@ data class GradeParams(
     val vignette: Float = 0f,     // 0..1
     // Lens
     val sharpen: Float = 0f,      // 0..1
+    val clarity: Float = 0f,      // -1..1 local contrast
     val chromatic: Float = 0f,    // 0..1
     val bars: Float = 0f,         // 0 = off, otherwise target aspect (2.39, 2.0, 1.85 ...)
     // HSL mixer: 8 color ranges (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta), -1..1
