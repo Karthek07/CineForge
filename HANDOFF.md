@@ -14,7 +14,7 @@ Read this first. It holds the project state, the rules the owner set, and the bu
 6. The owner likes to see designs before big UI changes. The design canvas artifact slug is `8c062121-5adb-40a5-8049-4e01764fa5f2`, a Design-type artifact. Boards live under `project/*.dc.html`, and a Transitions / Keyframes / Masks / Overlay / Text row already exists at y=2560.
 7. Watch usage. Keep rounds focused, batch work, and avoid re-reading huge files without need.
 
-## Project state (now v2.9, versionCode 21 — see the round status sections below)
+## Project state (now v3.0, versionCode 22 — see the round status sections below)
 
 Repo: `Karthek07/CineForge`. Each push to `main` makes GitHub Actions build a signed APK and publish a release `build-N` with `Amarudu.apk` (it was `CineForge.apk` up to build-13/15). The keystore is committed (`app/cineforge.keystore`, pass `REMOVED`, alias `cineforge`), so updates install over the old app. **Bump `versionCode` / `versionName` in `app/build.gradle.kts` and `BuildConfigInfo.VERSION` in `MainActivity.kt` each round.**
 
@@ -141,6 +141,9 @@ Stack:
 
 ## 36 templates (v2.9, versionCode 21)
 - `ui/CompositionUi.kt`: `Template(name, note, grade, maxClipMs, moves: Moves, transitions, category, speed)`; `Moves` = NONE, ALTERNATE, PUSH_IN, PULL_OUT, PAN (±0.07 at 1.18× fill), DRIFT (subtle 1.06→1.10 + tiny x/y), DUTCH (±5°, cover scale from frame aspect). Empty transitions = straight cuts; `speed` < 1 = slow motion on video clips (set before pacing). 36 templates in 5 categories (Film, Trailer & action, Travel & vlog, Music & social, Mood & genre), panel = one horizontal row per category.
+
+## 70 templates + 10 more LUTs (v3.0, versionCode 22)
+- New LUTs: Blue Hour, Summer 35, Autumn, Nordic, Cross Process, Synthwave, Cyberpunk, Matte, Sepia (toned B&W via split tints on mono), High Key. 34 more templates in 6 new categories (Celebration, Fitness & sport, Brand & product, Retro & stylized, Night & neon, Nature & seasons) → 70 total, 11 rows in the panel. Previews for the owner were rendered with a kotlinc harness (/tmp/lut Main5/Main6: tsv parsed from CompositionUi.kt, LUT + bars + vignette on frames from the owner's screenshots).
 
 ## Plan: next five rounds (owner-approved, in this order)
 

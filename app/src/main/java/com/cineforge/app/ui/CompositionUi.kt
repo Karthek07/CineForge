@@ -301,7 +301,8 @@ private fun look(lut: String, clarity: Float = 0.2f, sharpen: Float = 0.1f, grai
     GradeParams(lutId = lut, clarity = clarity, sharpen = sharpen, grain = grain, vignette = vignette, bars = bars,
         halation = halation, bloom = bloom, mist = mist, contrast = contrast)
 
-val TEMPLATE_CATEGORIES = listOf("Film", "Trailer & action", "Travel & vlog", "Music & social", "Mood & genre")
+val TEMPLATE_CATEGORIES = listOf("Film", "Trailer & action", "Travel & vlog", "Music & social", "Mood & genre",
+    "Celebration", "Fitness & sport", "Brand & product", "Retro & stylized", "Night & neon", "Nature & seasons")
 
 val TEMPLATES = listOf(
     // ---------------------------------------------------------------- Film
@@ -403,6 +404,86 @@ val TEMPLATES = listOf(
     Template("Mystery", "Moonlit blue, ink-smoke reveals, creeping push-ins.",
         look("cine.dayfornight", clarity = 0.15f, vignette = 0.3f), 3500L, Moves.PUSH_IN,
         listOf(tr(TT.INK, 1300L, 1)), "Mood & genre"),
+
+    // ---------------------------------------------------------------- Celebration
+    Template("Birthday", "Warm summer colour, zoom punches and warm flashes, 2 s beats.",
+        look("cine.summer", clarity = 0.2f, bloom = 0.06f), 2000L, Moves.PUSH_IN, listOf(tr(TT.ZOOM_PUNCH, 400L), tr(TT.FLASH, 350L, 1)), "Celebration"),
+    Template("Party night", "Neon teal-magenta, chromatic splits and shakes, 1.2 s cuts.",
+        look("cine.cyberpunk", clarity = 0.25f, halation = 0.25f, bloom = 0.1f), 1200L, Moves.ALTERNATE, listOf(tr(TT.CHROMA, 300L), tr(TT.SHAKE, 400L), tr(TT.FLASH, 250L)), "Celebration"),
+    Template("Graduation", "Clean bright colour, light leaks, push-in / pull-out.",
+        look("film.clean", clarity = 0.2f), 3500L, Moves.ALTERNATE, listOf(tr(TT.LIGHT_LEAK, 900L)), "Celebration"),
+    Template("Holiday cheer", "Golden glow, light leaks and diamond irises, gentle drift.",
+        look("cine.golden", clarity = 0.15f, bloom = 0.1f, halation = 0.1f), 3000L, Moves.DRIFT, listOf(tr(TT.LIGHT_LEAK, 1000L), tr(TT.IRIS, 800L, 1)), "Celebration"),
+    Template("Baby moments", "Soft pastel, white dissolves and rack focus, gentle slow motion.",
+        look("film.pastel", clarity = 0f, mist = 0.08f), 4000L, Moves.DRIFT, listOf(tr(TT.DEFOCUS, 900L), tr(TT.LUMA, 1000L, 1)), "Celebration", speed = 0.85f),
+    Template("Anniversary", "Portrait film, long white dissolves, slow motion, 5 s moments.",
+        look("film.portrait", clarity = 0.05f, mist = 0.06f, grain = 0.05f), 5000L, Moves.PUSH_IN, listOf(tr(TT.LUMA, 1300L, 1)), "Celebration", speed = 0.8f),
+
+    // ---------------------------------------------------------------- Fitness & sport
+    Template("Gym grind", "Gritty bleach bypass, 1.2 s hits, shakes and whips.",
+        look("cine.bleach", clarity = 0.45f, sharpen = 0.18f, grain = 0.08f, vignette = 0.2f), 1200L, Moves.PUSH_IN, listOf(tr(TT.SHAKE, 400L), tr(TT.WHIP, 350L)), "Fitness & sport"),
+    Template("Running", "Vivid colour, whips and push slides, 1.5 s strides, slow pans.",
+        look("film.vivid", clarity = 0.3f, sharpen = 0.12f), 1500L, Moves.PAN, listOf(tr(TT.WHIP, 350L), tr(TT.PUSH, 450L)), "Fitness & sport"),
+    Template("Skate & BMX", "Cross-processed colour, Dutch angles, zoom punches and chroma splits.",
+        look("cine.crossprocess", clarity = 0.35f, sharpen = 0.15f, grain = 0.08f), 1200L, Moves.DUTCH, listOf(tr(TT.ZOOM_PUNCH, 350L), tr(TT.CHROMA, 300L)), "Fitness & sport"),
+    Template("Surf", "Bright summer colour, push slides, slow pans across the water.",
+        look("cine.summer", clarity = 0.25f), 2500L, Moves.PAN, listOf(tr(TT.PUSH, 600L), tr(TT.LIGHT_LEAK, 900L)), "Fitness & sport"),
+    Template("Mountain", "Quiet Nordic colour, long dissolves, slow pans, 4 s views.",
+        look("cine.nordic", clarity = 0.3f, sharpen = 0.1f, bars = 2.39f), 4000L, Moves.PAN, listOf(tr(TT.LUMA, 1100L)), "Fitness & sport"),
+    Template("Match highlights", "Vivid colour, flashes and whips, push-ins, 1.5 s plays.",
+        look("film.vivid", clarity = 0.3f, sharpen = 0.15f), 1500L, Moves.PUSH_IN, listOf(tr(TT.FLASH, 250L), tr(TT.WHIP, 350L)), "Fitness & sport"),
+
+    // ---------------------------------------------------------------- Brand & product
+    Template("Product launch", "Crisp clean colour, push slides and flashes, slow push-ins, scope bars.",
+        look("film.clean", clarity = 0.35f, sharpen = 0.15f, bars = 2.39f), 2000L, Moves.PUSH_IN, listOf(tr(TT.PUSH, 450L), tr(TT.FLASH, 250L)), "Brand & product"),
+    Template("Real estate", "Bright warm interiors, long dissolves, slow pans through rooms.",
+        look("cine.summer", clarity = 0.25f, sharpen = 0.1f, grain = 0f), 5000L, Moves.PAN, listOf(tr(TT.LUMA, 900L, 1)), "Brand & product"),
+    Template("Luxury", "Rich print colour, deep vignette, slow drift and dissolves, scope bars.",
+        look("film.print", clarity = 0.25f, vignette = 0.25f, bars = 2.39f, halation = 0.08f), 4000L, Moves.DRIFT, listOf(tr(TT.LUMA, 1200L)), "Brand & product"),
+    Template("Tech reveal", "Cold clean colour, glass and flare transitions, push-ins.",
+        look("cine.arctic", clarity = 0.35f, sharpen = 0.15f), 2500L, Moves.PUSH_IN, listOf(tr(TT.GLASS, 700L), tr(TT.FLARE, 700L)), "Brand & product"),
+    Template("Restaurant", "Warm autumn colour, rack focus, close push-ins.",
+        look("cine.autumn", clarity = 0.25f, sharpen = 0.1f), 3000L, Moves.PUSH_IN, listOf(tr(TT.DEFOCUS, 800L)), "Brand & product"),
+    Template("Lookbook", "Soft matte colour, white flashes and push slides, 2 s looks.",
+        look("cine.matte", clarity = 0.2f, sharpen = 0.1f), 2000L, Moves.NONE, listOf(tr(TT.FLASH, 300L), tr(TT.PUSH, 450L)), "Brand & product"),
+
+    // ---------------------------------------------------------------- Retro & stylized
+    Template("Super 8", "Home-movie feel: faded colour, film burns, academy frame, a touch slow.",
+        look("cine.faded70s", clarity = 0f, grain = 0.3f, vignette = 0.3f, bars = 1.33f), 2500L, Moves.DRIFT, listOf(tr(TT.FILM_BURN, 900L)), "Retro & stylized", speed = 0.9f),
+    Template("Sepia memories", "Toned black and white, academy frame, slow dissolves.",
+        look("bw.sepia", clarity = 0.1f, grain = 0.15f, vignette = 0.25f, bars = 1.33f), 4000L, Moves.DRIFT, listOf(tr(TT.LUMA, 1200L)), "Retro & stylized"),
+    Template("80s synthwave", "Magenta and cyan neon, chromatic and glass cuts, slow pans.",
+        look("cine.synthwave", clarity = 0.2f, halation = 0.2f, bloom = 0.1f, bars = 2.39f), 2000L, Moves.PAN, listOf(tr(TT.CHROMA, 350L), tr(TT.GLASS, 700L)), "Retro & stylized"),
+    Template("Cross-processed", "Punchy yellow-cyan colour, flashes, push-in / pull-out.",
+        look("cine.crossprocess", clarity = 0.25f), 2000L, Moves.ALTERNATE, listOf(tr(TT.FLASH, 300L)), "Retro & stylized"),
+    Template("Silent film", "High-contrast black and white, iris in / out, academy frame, locked-off.",
+        look("bw.noir", clarity = 0.2f, grain = 0.25f, vignette = 0.35f, bars = 1.33f), 3000L, Moves.NONE, listOf(tr(TT.IRIS, 900L)), "Retro & stylized"),
+    Template("Polaroid", "Soft matte colour, white flash between shots, still frames.",
+        look("cine.matte", clarity = 0.1f, grain = 0.08f, vignette = 0.12f), 3000L, Moves.NONE, listOf(tr(TT.FLASH, 400L)), "Retro & stylized"),
+
+    // ---------------------------------------------------------------- Night & neon
+    Template("Cyberpunk", "Teal-magenta city, glass and chroma cuts, slow pans, scope bars.",
+        look("cine.cyberpunk", clarity = 0.3f, halation = 0.2f, bloom = 0.08f, bars = 2.39f), 1500L, Moves.PAN, listOf(tr(TT.GLASS, 700L), tr(TT.CHROMA, 350L)), "Night & neon"),
+    Template("Blue hour", "Twilight blue, long dissolves, gentle drift, 4 s shots.",
+        look("cine.bluehour", clarity = 0.2f), 4000L, Moves.DRIFT, listOf(tr(TT.LUMA, 1100L)), "Night & neon"),
+    Template("Midnight drive", "Night film, flares and whips, slow pans past the lights.",
+        look("film.night800", clarity = 0.25f, halation = 0.3f), 2000L, Moves.PAN, listOf(tr(TT.FLARE, 800L), tr(TT.WHIP, 400L)), "Night & neon"),
+    Template("Concert", "Neon colour with glow, flashes and shakes, 1.2 s cuts.",
+        look("cine.cyberpunk", clarity = 0.25f, halation = 0.35f, bloom = 0.12f), 1200L, Moves.ALTERNATE, listOf(tr(TT.FLASH, 250L), tr(TT.SHAKE, 400L)), "Night & neon"),
+
+    // ---------------------------------------------------------------- Nature & seasons
+    Template("Autumn", "Amber and rust foliage, slow pans, dissolves.",
+        look("cine.autumn", clarity = 0.3f, grain = 0.05f), 4000L, Moves.PAN, listOf(tr(TT.LUMA, 1000L)), "Nature & seasons"),
+    Template("Winter", "Cool quiet colour, white dissolves, gentle drift.",
+        look("cine.nordic", clarity = 0.2f), 4000L, Moves.DRIFT, listOf(tr(TT.LUMA, 1100L, 1)), "Nature & seasons"),
+    Template("Spring bloom", "Pastel colour, light leaks, push-ins toward the blossoms.",
+        look("film.pastel", clarity = 0.1f), 3000L, Moves.PUSH_IN, listOf(tr(TT.LIGHT_LEAK, 1000L)), "Nature & seasons"),
+    Template("Summer days", "Warm bright colour, whips and push slides, push-in / pull-out.",
+        look("cine.summer", clarity = 0.2f), 2500L, Moves.ALTERNATE, listOf(tr(TT.WHIP, 400L), tr(TT.PUSH, 500L)), "Nature & seasons"),
+    Template("Ocean", "Blue-hour colour, long dissolves, slow pans along the shore.",
+        look("cine.bluehour", clarity = 0.25f), 4000L, Moves.PAN, listOf(tr(TT.LUMA, 1200L)), "Nature & seasons"),
+    Template("Rainy day", "Muted Nordic colour, rack focus, slow drift, a little slow motion.",
+        look("cine.nordic", clarity = 0.15f, grain = 0.06f, vignette = 0.15f), 4000L, Moves.DRIFT, listOf(tr(TT.DEFOCUS, 1000L)), "Nature & seasons", speed = 0.85f),
 )
 
 @Composable
