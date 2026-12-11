@@ -14,7 +14,7 @@ Read this first. It holds the project state, the rules the owner set, and the bu
 6. The owner likes to see designs before big UI changes. The design canvas artifact slug is `8c062121-5adb-40a5-8049-4e01764fa5f2`, a Design-type artifact. Boards live under `project/*.dc.html`, and a Transitions / Keyframes / Masks / Overlay / Text row already exists at y=2560.
 7. Watch usage. Keep rounds focused, batch work, and avoid re-reading huge files without need.
 
-## Project state (now v2.8, versionCode 20 — see the round status sections below)
+## Project state (now v2.9, versionCode 21 — see the round status sections below)
 
 Repo: `Karthek07/CineForge`. Each push to `main` makes GitHub Actions build a signed APK and publish a release `build-N` with `Amarudu.apk` (it was `CineForge.apk` up to build-13/15). The keystore is committed (`app/cineforge.keystore`, pass `REMOVED`, alias `cineforge`), so updates install over the old app. **Bump `versionCode` / `versionName` in `app/build.gradle.kts` and `BuildConfigInfo.VERSION` in `MainActivity.kt` each round.**
 
@@ -138,6 +138,9 @@ Stack:
 - Owner said the v2.7 filters destroyed detail ("no clarity, just total colours"). Film LUTs are now one engine `film(FilmSpec)` in **OKLab**: white balance/exposure in linear, monotonic S-curve on L (`sc`, slope stays within 1 ± k/2, black/white fixed), shoulder only above L 0.95, smooth Gaussian hue tweaks faded on neutrals, chroma × sat with highlight/shadow desaturation, split toning in a/b (zero at black and white), and **gamut mapping by chroma reduction** (binary search) instead of channel clipping. Checked on a frame from the owner's footage (`/tmp/lut`, kotlinc + real crop): detail kept, whites ≈ 0.98.
 - **Clarity** (`GradeParams.clarity`, −1..1, channel `clarity`, in Adjust and Lens): mid-frequency local contrast in the shader from two rings of 8 taps (≈0.5 % / 1.1 % of frame height), midtone-weighted, applied as a luma ratio (no colour shift, no halos at that radius). Neighbour taps for sharpen/clarity/glow now go through `samp()` so they see the Log-converted picture too.
 - Built-in presets / templates retuned: LUT + clarity + light sharpening + fine grain only (no mist/bloom by default). The old shader "Looks" row is hidden from Filters (old projects keep theirs, with a Remove pill).
+
+## 36 templates (v2.9, versionCode 21)
+- `ui/CompositionUi.kt`: `Template(name, note, grade, maxClipMs, moves: Moves, transitions, category, speed)`; `Moves` = NONE, ALTERNATE, PUSH_IN, PULL_OUT, PAN (±0.07 at 1.18× fill), DRIFT (subtle 1.06→1.10 + tiny x/y), DUTCH (±5°, cover scale from frame aspect). Empty transitions = straight cuts; `speed` < 1 = slow motion on video clips (set before pacing). 36 templates in 5 categories (Film, Trailer & action, Travel & vlog, Music & social, Mood & genre), panel = one horizontal row per category.
 
 ## Plan: next five rounds (owner-approved, in this order)
 
