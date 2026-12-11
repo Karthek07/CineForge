@@ -1126,6 +1126,143 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         message = "Ken Burns added: keys at the start and end of the clip"
     }
 
+    // ---------------------------------------------------------------- cinematic compositions
+
+    /** Framing guides drawn over the preview (never exported). */
+    var guide by mutableStateOf(com.cineforge.app.ui.Guide.NONE)
+    var frameLine by mutableStateOf(0f)
+    var spiralTurn by mutableStateOf(0)
+    var safeAreas by mutableStateOf(false)
+    var reframing by mutableStateOf(false)
+        private set
+
+    /**
+     * Auto-reframe: finds the subject in the frame under the playhead (a face, else the most
+     * salient region) and sets a cinematic framing / camera move on the clip's transform.
+     */
+    fun reframe(kind: com.cineforge.app.ui.Reframe) {
+        val c = selectedClip ?: return
+        val p = project ?: return
+        if (kind == com.cineforge.app.ui.Reframe.RESET) { resetTransform(); return }
+        if (reframing) return
+        pause()
+        val srcUs = if (playheadInside(c)) playheadSourceUs(c) else c.sourceUsAt(c.lengthMs / 2)
+        reframing = true
+        viewModelScope.launch {
+            val subj = withContext(Dispatchers.Default) {
+                runCatching { com.cineforge.app.engine.SubjectFinder.find(ctx, Uri.parse(c.uri), c.isImage, srcUs) }.getOrNull()
+            }
+            reframing = false
+            val now = selectedClip?.takeIf { it.id == c.id } ?: return@launch
+            val t0 = transformOf(now)
+            val (sw, sh) = sourceSize(now)
+            val (cw, ch) = CompositionFactory.canvasSize(p.aspect, 1080)
+            // Where the subject sits in the frame with no move applied (fit, geometry kept).
+            val base = t0.geometryOnly()
+            val m0 = com.cineforge.app.engine.TransformMapping.of(base, sw, sh, cw.toFloat(), ch.toFloat())
+            val su = subj?.x ?: 0.5f
+            val sv = subj?.y ?: 0.45f
+            val o = m0.toOutput((su * sw).toDouble(), (sv * sh).toDouble())
+            val fx = (o[0] / cw).toFloat().takeIf { it.isFinite() } ?: 0.5f
+            val fy = (o[1] / ch).toFloat().takeIf { it.isFinite() } ?: 0.5f
+            val (pw, ph) = Geometry.pictureSize(base, sw, sh)
+            val fit = kotlin.math.min(cw / pw, ch / ph)
+            val wf = pw * fit / cw
+            val hf = ph * fit / ch
+            val fill = kotlin.math.max(1f / wf, 1f / hf)
+            fun place(zoom: Float, tx: Float, ty: Float, rot: Float = 0f): ClipTransform {
+                val k = fill * zoom
+                val x = tx - 0.5f - (fx - 0.5f) * k
+                val y = ty - 0.5f - (fy - 0.5f) * k
+                val lx = ((wf * k - 1f) / 2f).coerceAtLeast(0f)
+                val ly = ((hf * k - 1f) / 2f).coerceAtLeast(0f)
+                return base.copy(x = x.coerceIn(-lx, lx), y = y.coerceIn(-ly, ly), scale = k, rotation = rot, opacity = t0.opacity)
+            }
+            val a = now.sourceUsAt(0)
+            val b = now.sourceUsAt(now.lengthMs)
+            fun keyed(t1: ClipTransform, t2: ClipTransform) {
+                fun track(id: String, v0: Float, v1: Float) = KeyTrack(id, listOf(Keyframe(a, v0, Ease.SMOOTH), Keyframe(b, v1, Ease.SMOOTH)))
+                val tracks = now.keyframes.filterNot { it.id in setOf("tx.x", "tx.y", "tx.scale", "tx.rot") } +
+                    track("tx.scale", t1.scale, t2.scale) + track("tx.x", t1.x, t2.x) + track("tx.y", t1.y, t2.y)
+                lastGradeUndoAt = 0L
+                commitClip(now.copy(transform = t1, keyframes = tracks))
+            }
+            fun still(t: ClipTransform) {
+                lastGradeUndoAt = 0L
+                commitClip(now.copy(transform = t, keyframes = now.keyframes.filterNot { it.id in setOf("tx.x", "tx.y", "tx.scale", "tx.rot") }))
+            }
+            val R = com.cineforge.app.ui.Reframe
+            val third = 1f / 3f
+            when (kind) {
+                R.PUNCH -> still(place(1.25f, 0.5f, 0.45f))
+                R.THIRDS_L -> still(place(1.2f, third, 0.42f))
+                R.THIRDS_R -> still(place(1.2f, 1f - third, 0.42f))
+                R.HEADROOM -> still(place(1.15f, 0.5f, third))
+                R.DUTCH -> {
+                    val th = Math.toRadians(7.0)
+                    val asp = cw.toFloat() / ch
+                    val cover = (kotlin.math.cos(th) + kotlin.math.sin(th) * kotlin.math.max(asp, 1f / asp)).toFloat()
+                    still(place(cover * 1.02f, 0.5f, 0.45f, 7f))
+                }
+                R.PUSH_IN -> keyed(place(1.0f, fx.coerceIn(0.3f, 0.7f), fy.coerceIn(0.3f, 0.7f)), place(1.22f, 0.5f, 0.45f))
+                R.PULL_OUT -> keyed(place(1.25f, 0.5f, 0.45f), place(1.0f, fx.coerceIn(0.3f, 0.7f), fy.coerceIn(0.3f, 0.7f)))
+                R.PAN -> keyed(place(1.22f, 0.62f, 0.45f), place(1.22f, 0.38f, 0.45f))
+                R.RESET -> Unit
+            }
+            message = when {
+                subj == null -> "Reframed around the centre (no clear subject found)"
+                subj.kind == "face" -> "Reframed around the face"
+                else -> "Reframed around the subject"
+            }
+        }
+    }
+
+    /**
+     * Cinematic template: grades the whole film (keeping clips' own Log conversions), sets the
+     * frame lines, puts a transition on every cut, paces the clips and adds camera moves.
+     */
+    fun applyTemplate(t: com.cineforge.app.ui.Template) {
+        val p = project ?: return
+        if (p.clips.isEmpty()) { message = "Add clips first"; return }
+        val look = t.grade
+        fun lookOnto(g: GradeParams) = g.copy(
+            lutId = look.lutId, lutAmount = look.lutAmount, look = look.look, lookAmount = look.lookAmount,
+            grain = look.grain, grainSize = look.grainSize, halation = look.halation, bloom = look.bloom, mist = look.mist,
+            vignette = look.vignette, fade = look.fade, bars = look.bars, contrast = look.contrast, sharpen = look.sharpen,
+        )
+        var i = 0
+        val clips = p.clips.map { c ->
+            var cc = c
+            // Pacing: long clips are cut to the template's beat, around their middle.
+            if (t.maxClipMs > 0 && c.lengthMs > t.maxClipMs + 300) {
+                val keep = (t.maxClipMs * (if (c.isImage) 1f else c.speed)).toLong()
+                val mid = (c.startMs + c.endMs) / 2
+                val s0 = (mid - keep / 2).coerceAtLeast(c.startMs)
+                cc = cc.copy(startMs = s0, endMs = (s0 + keep).coerceAtMost(c.endMs))
+            }
+            cc = cc.copy(grade = cc.grade?.let(::lookOnto))
+            // Camera moves: alternate push-in / pull-out (slow, smooth).
+            if (t.moves) {
+                val fill = fillScale(cc)
+                val a = cc.sourceUsAt(0); val b = cc.sourceUsAt(cc.lengthMs)
+                val zoomIn = i % 2 == 0
+                val s0 = if (zoomIn) fill else fill * 1.15f
+                val s1 = if (zoomIn) fill * 1.15f else fill
+                val tr = KeyTrack("tx.scale", listOf(Keyframe(a, s0, Ease.SMOOTH), Keyframe(b, s1, Ease.SMOOTH)))
+                cc = cc.copy(keyframes = cc.keyframes.filterNot { it.id in setOf("tx.scale", "tx.x", "tx.y") } + tr)
+            }
+            i++
+            cc
+        }
+        val transitions = clips.drop(1).mapIndexed { k, c ->
+            val type = t.transitions[k % t.transitions.size]
+            Transition(clipId = c.id, type = type.first.id, durationMs = type.second, direction = type.third)
+        }
+        lastGradeUndoAt = 0L
+        commit(p.copy(clips = clips, grade = lookOnto(p.grade), transitions = transitions))
+        message = "${t.name} applied — undo to go back"
+    }
+
     fun resetTransform() {
         val c = selectedClip ?: return
         lastGradeUndoAt = 0L

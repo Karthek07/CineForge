@@ -72,7 +72,7 @@ import kotlin.math.min
 
 private class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
-private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE)
+private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE, Tool.REFRAME)
 private val AUDIO_TOOLS = setOf(Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION)
 private val GRADE_TOOLS = setOf(
     Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
@@ -457,6 +457,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                 translationY = -vm.viewPanY * z * r.height
             },
         ) {
+            GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
             if (tool == Tool.MASKS && vm.masks.isNotEmpty()) {
                 MaskOverlay(vm, Modifier.fillMaxSize())
             }
@@ -472,6 +473,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
         }
         // Zoom read-out (tap = back to fit) and full screen.
         Row(Modifier.align(Alignment.TopEnd).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GuidesButton(vm)
             if (vm.viewZoom > 1.01f) {
                 Text(
                     "%.1f×  ·  Fit".format(vm.viewZoom), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White,
@@ -611,6 +613,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     ToolItem("Volume", Glyph.VOLUME, enabled = !clip.isImage) { onTool(Tool.CLIP_VOLUME) },
                     ToolItem("Stabilize", Glyph.STABILIZE, enabled = !clip.isImage) { onTool(Tool.STABILIZE) },
                     ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
+                    ToolItem("Reframe", Glyph.CROP) { onTool(Tool.REFRAME) },
                     ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
                     ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
                     ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
@@ -652,6 +655,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
                         ToolItem("Audio", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
                         ToolItem("Overlay", Glyph.TRANSFORM, enabled = hasClips, onClick = onOverlay),
+                        ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
                         ToolItem("AI Sound", Glyph.AI, onClick = onAi),
                         ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
                         ToolItem("Transitions", Glyph.TRANSITION, enabled = (vm.project?.clips?.size ?: 0) > 1) { vm.selectNearestCut() },
@@ -735,6 +739,8 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.TRANSITION -> vm.selectedCut?.let { id -> PanelShell(t.label, reset, onDone) { TransitionPanel(vm, id) } }
         Tool.TRANSFORM -> vm.selectedClip?.let { c -> PanelShell("Transform · keyframes", reset, onDone) { TransformPanel(vm, c) } }
         Tool.STABILIZE -> vm.selectedClip?.let { c -> PanelShell("Stabilize · ${vm.gradeTargetLabel}", reset, onDone) { StabilizePanel(vm, c) } }
+        Tool.REFRAME -> vm.selectedClip?.let { PanelShell("Auto-reframe", reset, onDone) { ReframePanel(vm) } }
+        Tool.TEMPLATES -> PanelShell("Cinematic templates", reset, onDone) { TemplatesPanel(vm) }
         Tool.OVERLAY -> vm.selectedOverlay?.let { o -> PanelShell("Overlay · blend · animation", reset, onDone) { OverlayPanel(vm, o) } }
         Tool.KEY -> vm.selectedOverlay?.let { o -> PanelShell("Green screen", reset, onDone) { KeyPanel(vm, o) } }
         Tool.SHAPE -> vm.selectedOverlay?.let { o -> PanelShell("Shape · border · shadow", reset, onDone) { ShapePanel(vm, o) } }
