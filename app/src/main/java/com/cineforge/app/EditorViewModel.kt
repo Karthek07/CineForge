@@ -626,6 +626,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         holder.clipParams = holder.clipParams + p.overlays.mapNotNull { o -> o.clip.grade?.let { o.id to it } }
+        holder.clipTransfer = (p.clips + p.overlays.map { it.clip }).associate { it.id to it.colorTransfer }
         holder.overlays = p.overlays.sortedBy { it.layer }.map { o ->
             OverlayRuntime(o, o.follow?.let { f -> synchronized(trackCache) { trackCache[f.data] } })
         }

@@ -723,7 +723,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.CINEMA -> PanelShell(title, reset, onDone) { CinemaPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
         Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }
-        Tool.PRESETS -> PanelShell(title, reset, onDone) { PresetsPanel(vm) }
+        Tool.PRESETS -> PanelShell(title, reset, onDone) { PresetsPanel(vm, thumb) }
         Tool.CLIP_TRIM -> vm.selectedClip?.let { c -> PanelShell(t.label, reset, onDone) { ClipTrimPanel(vm, c) } }
         Tool.CLIP_SPEED -> vm.selectedClip?.let { c -> PanelShell(t.label, reset, onDone) { ClipSpeedPanel(vm, c) } }
         Tool.CLIP_VOLUME -> vm.selectedClip?.let { c -> PanelShell(t.label, reset, onDone) { ClipVolumePanel(vm, c) } }

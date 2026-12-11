@@ -25,6 +25,10 @@ data class GradeParams(
     val look: Int = 0,
     val lookAmount: Float = 1f,
     val lutAmount: Float = 1f,
+    /** Built-in / imported creative LUT id (LutLibrary); null = the project LUT, if any. */
+    val lutId: String? = null,
+    /** Camera Log → Rec.709 conversion applied to the clip's raw picture first (LutLibrary "log.*"). */
+    val inputLut: String? = null,
     // Film
     val grain: Float = 0f,        // 0..1
     val grainSize: Float = 1.6f,  // 0.6..4 px
@@ -104,6 +108,8 @@ class ParamsHolder {
     /** Preview only: clip shown uncropped (whole warped picture) while the crop editor is open. */
     @Volatile var cropEditClipId: String? = null
     @Volatile var lut: CubeLut? = null
+    /** Colour transfer tag per clip id (3 SDR, 6 PQ, 7 HLG), for decoding Log code values. */
+    @Volatile var clipTransfer: Map<String, Int> = emptyMap()
     @Volatile var lutVersion: Int = 0
     /** Linear value of SDR reference white inside Media3's HDR working space. */
     @Volatile var hdrWhite: Float = 0.265f
@@ -208,6 +214,7 @@ class ParamsHolder {
         it.clipParams = clipParams
         it.anim = anim
         it.lut = lut
+        it.clipTransfer = clipTransfer
         it.lutVersion = lutVersion
         it.hdrWhite = hdrWhite
         it.overlays = overlays

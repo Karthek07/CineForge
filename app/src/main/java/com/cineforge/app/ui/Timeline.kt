@@ -120,8 +120,19 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
         LaunchedEffect(scroll, pxPerMs) {
             snapshotFlow { scroll.value }.collect { v -> if (userScrolling) vm.seek((v / pxPerMs).toLong()) }
         }
+        // While playing, follow the playhead every display frame (120 Hz) from the player's clock
+        // instead of the 25 Hz position updates, so the timeline glides instead of stepping.
+        LaunchedEffect(vm.isPlaying, pxPerMs) {
+            if (!vm.isPlaying) return@LaunchedEffect
+            while (true) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (userScrolling || !vm.isPlaying) break
+                val target = (vm.player.currentPosition * pxPerMs).roundToInt()
+                if (abs(scroll.value - target) >= 1) scroll.scrollTo(target)
+            }
+        }
         LaunchedEffect(vm.positionMs, pxPerMs) {
-            if (!userScrolling) {
+            if (!userScrolling && !vm.isPlaying) {
                 val target = (vm.positionMs * pxPerMs).roundToInt()
                 if (abs(scroll.value - target) > 1) scroll.scrollTo(target)
             }

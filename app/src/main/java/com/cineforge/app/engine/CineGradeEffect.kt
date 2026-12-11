@@ -46,8 +46,11 @@ internal class CineGradeShaderProgram(
     private var width = 1
     private var height = 1
     private var lutTex = 0
-    private var lutVersion = -1
+    private var lutKey: String? = null
     private var lutSize = 2
+    private var inLutTex = 0
+    private var inLutKey: String? = null
+    private var inLutSize = 2
     private var curveTex = 0
     private var curveFor: CurveSet? = null
 
@@ -88,7 +91,8 @@ internal class CineGradeShaderProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             val p = holder.paramsAt(clipId, presentationTimeUs)
-            ensureLut()
+            val hasLut = ensureLut(p.lutId)
+            val hasIn = ensureInLut(p.inputLut)
             ensureCurves(p.curves)
             val masks = p.masks.filter { it.active }.take(MAX_MASKS)
             val maxBlur = masks.maxOfOrNull { (-it.sharpness).coerceAtLeast(0f) } ?: 0f
@@ -99,6 +103,12 @@ internal class CineGradeShaderProgram(
             program.setSamplerTexIdUniform("uLut", lutTex, 1)
             program.setSamplerTexIdUniform("uCurve", curveTex, 2)
             program.setSamplerTexIdUniform("uBlur", if (blurTex != 0) blurTex else curveTex, 3)
+            program.setSamplerTexIdUniform("uInLut", if (hasIn) inLutTex else lutTex, 4)
+            f("uInOn", if (hasIn) 1f else 0f)
+            f("uInLutSize", inLutSize.toFloat())
+            // How to get the camera's code values back from what the decoder handed over.
+            val tr = clipId?.let { holder.clipTransfer[it] } ?: 3
+            f("uInMode", if (!useHdr) 0f else when (tr) { 7 -> 1f; 6 -> 2f; else -> 3f })
             f("uCurveOn", if (p.curves.isIdentity) 0f else 1f)
             f("uBlurOn", if (blurTex != 0) 1f else 0f)
             f("uAspect", width.toFloat() / height)
@@ -142,7 +152,7 @@ internal class CineGradeShaderProgram(
             f("uHiHue", p.highHue); f("uHiAmt", p.highAmt)
             f("uLook", p.look.toFloat())
             f("uLookAmt", if (p.look == 0) 0f else p.lookAmount)
-            f("uLutAmt", if (holder.lut == null) 0f else p.lutAmount)
+            f("uLutAmt", if (!hasLut) 0f else p.lutAmount)
             f("uLutSize", lutSize.toFloat())
             f("uGrain", p.grain)
             f("uGrainSize", p.grainSize)
@@ -323,15 +333,9 @@ internal class CineGradeShaderProgram(
     }
 
     /** Uploads the current .cube LUT as a 16-bit float 2D atlas (width = N*N, height = N). */
-    private fun ensureLut() {
-        if (lutTex != 0 && lutVersion == holder.lutVersion) return
-        val lut = holder.lut ?: CubeLut.identity()
+    /** Uploads [lut] into [tex] (an n²×n RGBA16F atlas) on texture unit [unit]. */
+    private fun uploadLut(tex: Int, lut: CubeLut, unit: Int) {
         val n = lut.size
-        if (lutTex == 0) {
-            val ids = IntArray(1)
-            GLES20.glGenTextures(1, ids, 0)
-            lutTex = ids[0]
-        }
         val buffer = ByteBuffer.allocateDirect(n * n * n * 4 * 2)
             .order(ByteOrder.nativeOrder())
             .asShortBuffer()
@@ -348,8 +352,8 @@ internal class CineGradeShaderProgram(
             }
         }
         buffer.position(0)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTex)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
@@ -360,8 +364,32 @@ internal class CineGradeShaderProgram(
             GLES20.GL_RGBA, GLES30.GL_HALF_FLOAT, buffer,
         )
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        lutSize = n
-        lutVersion = holder.lutVersion
+    }
+
+    private fun newTex(): Int { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); return ids[0] }
+
+    /** Creative LUT: the grade's own (built-in / imported) or else the project LUT. */
+    private fun ensureLut(id: String?): Boolean {
+        val lut = LutLibrary.get(id) ?: holder.lut
+        val key = if (LutLibrary.get(id) != null) "id:$id" else "project:${holder.lutVersion}"
+        if (lutTex == 0) lutTex = newTex()
+        if (key != lutKey) {
+            uploadLut(lutTex, lut ?: CubeLut.identity(), 1)
+            lutSize = (lut ?: CubeLut.identity()).size
+            lutKey = key
+        }
+        return lut != null
+    }
+
+    private fun ensureInLut(id: String?): Boolean {
+        val lut = LutLibrary.get(id) ?: return false
+        if (inLutTex == 0) inLutTex = newTex()
+        if (id != inLutKey) {
+            uploadLut(inLutTex, lut, 4)
+            inLutSize = lut.size
+            inLutKey = id
+        }
+        return true
     }
 
     override fun release() {
@@ -371,6 +399,7 @@ internal class CineGradeShaderProgram(
             downProgram.delete()
             blurProgram.delete()
             if (lutTex != 0) GlUtil.deleteTexture(lutTex)
+            if (inLutTex != 0) GlUtil.deleteTexture(inLutTex)
             if (curveTex != 0) GlUtil.deleteTexture(curveTex)
             releasePyramid()
         } catch (e: GlUtil.GlException) {
@@ -433,6 +462,10 @@ void main() {
 precision highp float;
 uniform sampler2D uTexSampler;
 uniform sampler2D uLut;
+uniform sampler2D uInLut;
+uniform float uInOn;
+uniform float uInLutSize;
+uniform float uInMode;
 varying vec2 vTexCoords;
 
 uniform float uBypass;
@@ -741,6 +774,37 @@ vec3 applyLook(vec3 c, float id) {
   return satv(sCurve(c, 0.55), 0.7);
 }
 
+// Camera Log input: decoder value -> camera code value -> technical LUT -> display (gamma 2.2).
+vec3 hlgOetf(vec3 e) {
+  e = max(e, 0.0);
+  vec3 lo = sqrt(3.0 * e);
+  vec3 hi = 0.17883277 * log(max(12.0 * e - 0.28466892, vec3(1e-6))) + 0.55991073;
+  return mix(lo, hi, step(1.0 / 12.0, e));
+}
+vec3 pqInv(vec3 y) {
+  vec3 p = pow(max(y, 0.0), vec3(0.1593017578125));
+  return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), vec3(78.84375));
+}
+vec3 inLut(vec3 c) {
+  float n = uInLutSize;
+  c = clamp(c, 0.0, 1.0);
+  float b = c.b * (n - 1.0);
+  float b0 = floor(b);
+  float b1 = min(b0 + 1.0, n - 1.0);
+  float fb = b - b0;
+  float x = (c.r * (n - 1.0) + 0.5) / (n * n);
+  float y = (c.g * (n - 1.0) + 0.5) / n;
+  return mix(texture2D(uInLut, vec2(x + b0 / n, y)).rgb, texture2D(uInLut, vec2(x + b1 / n, y)).rgb, fb);
+}
+vec3 fromLog(vec3 c) {
+  vec3 code = c;
+  if (uInMode > 2.5) code = pow(max(c, 0.0) / uHdrWhite, vec3(1.0 / 2.2));
+  else if (uInMode > 1.5) code = pqInv(c);
+  else if (uInMode > 0.5) code = hlgOetf(c);
+  vec3 d = inLut(code);
+  return uHdr > 0.5 ? pow(d, vec3(2.2)) * uHdrWhite : d;
+}
+
 vec3 lut3d(vec3 c) {
   float n = uLutSize;
   c = clamp(c, 0.0, 1.0);
@@ -775,6 +839,7 @@ void main() {
   } else {
     c = texture2D(uTexSampler, uv).rgb;
   }
+  if (uInOn > 0.5) c = fromLog(c);
   vec3 lin = toLin(c);
   vec3 d = pow(max(lin * gain, 0.0), vec3(1.0 / 2.2));
 

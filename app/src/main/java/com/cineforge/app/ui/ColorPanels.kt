@@ -655,10 +655,10 @@ private fun CurveEditor(vm: EditorViewModel, ch: Int, curves: CurveSet, modifier
 // ================================================================ presets, copy / paste
 
 @Composable
-fun PresetsPanel(vm: EditorViewModel) {
+fun PresetsPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.ImageBitmap? = null) {
     var showSave by remember { mutableStateOf(false) }
     val clip = vm.gradeClip
-    Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { ActionTile(Glyph.COPY, "Copy grade") { vm.copyGrade() } }
             item { ActionTile(Glyph.PASTE, "Paste", enabled = vm.gradeClipboard != null) { vm.pasteGrade() } }
@@ -667,6 +667,18 @@ fun PresetsPanel(vm: EditorViewModel) {
             if (clip != null) {
                 item { ActionTile(Glyph.DUPLICATE, "Grade → all") { vm.applyGradeToAll() } }
                 item { ActionTile(Glyph.UNDO, "Use project", enabled = clip.grade != null) { vm.clearClipGrade() } }
+            }
+        }
+        Text(
+            "Cinematic", fontSize = 12.sp, color = Muted, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 8.dp),
+        )
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(BUILTIN_PRESETS) { pr ->
+                LutThumbCard(pr.lut, pr.name, thumb, selected = vm.params.lutId == pr.lut && pr.lut != null) {
+                    // Keep the clip's masks, curves and Log conversion; replace the look.
+                    vm.update(pr.grade.copy(masks = vm.params.masks, curves = vm.params.curves, inputLut = vm.params.inputLut))
+                }
             }
         }
         Text(

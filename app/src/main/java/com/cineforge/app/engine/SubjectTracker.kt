@@ -4,8 +4,11 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.serialization.Serializable
 import org.opencv.android.OpenCVLoader
+import org.opencv.core.Core
 import org.opencv.core.Mat
 import org.opencv.core.Rect
+import org.opencv.core.Size
+import org.opencv.imgproc.Imgproc
 import org.opencv.video.Tracker
 import org.opencv.video.TrackerMIL
 import org.opencv.video.TrackerVit
@@ -148,6 +151,85 @@ class BoxTrack(
  */
 object SubjectTracker {
 
+    /**
+     * Brings a lost tracker back. Keeps the subject's look at the anchor (grey, normalised) and,
+     * after a few low-confidence frames, searches the whole frame for it at several sizes around
+     * the last confident box (normalised cross-correlation on a half-size frame). A strong match
+     * re-initialises the tracker there; otherwise the frames stay marked as lost and are bridged.
+     */
+    private class Reacquirer(anchor: Mat, r: Rect) {
+        private val template: Mat = Mat().also { g ->
+            val grey = Mat()
+            Imgproc.cvtColor(anchor.submat(r), grey, Imgproc.COLOR_BGR2GRAY)
+            grey.copyTo(g)
+            grey.release()
+        }
+        var lastGood: Rect = r.clone()
+        var lowRun = 0
+
+        fun observe(score: Float, r: Rect) {
+            if (score >= 0.35f) { lowRun = 0; lastGood = r.clone() } else lowRun++
+        }
+
+        /** Returns a new box when the subject is found again with confidence. */
+        fun search(frame: Mat): Rect? {
+            val grey = Mat()
+            Imgproc.cvtColor(frame, grey, Imgproc.COLOR_BGR2GRAY)
+            val small = Mat()
+            Imgproc.resize(grey, small, Size(grey.cols() / 2.0, grey.rows() / 2.0), 0.0, 0.0, Imgproc.INTER_AREA)
+            grey.release()
+            var best: Rect? = null
+            var bestVal = 0.58
+            for (k in doubleArrayOf(0.75, 0.9, 1.0, 1.12, 1.3)) {
+                val tw = (lastGood.width * k / 2).roundToInt()
+                val th = (lastGood.height * k / 2).roundToInt()
+                if (tw < 8 || th < 8 || tw >= small.cols() || th >= small.rows()) continue
+                val t = Mat()
+                Imgproc.resize(template, t, Size(tw.toDouble(), th.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+                val res = Mat()
+                Imgproc.matchTemplate(small, t, res, Imgproc.TM_CCOEFF_NORMED)
+                val mm = Core.minMaxLoc(res)
+                if (mm.maxVal > bestVal) {
+                    bestVal = mm.maxVal
+                    best = Rect((mm.maxLoc.x * 2).roundToInt(), (mm.maxLoc.y * 2).roundToInt(), tw * 2, th * 2)
+                }
+                t.release(); res.release()
+            }
+            small.release()
+            return best
+        }
+
+        fun release() = template.release()
+    }
+
+    /** Wraps a tracker with loss detection + re-acquisition. */
+    private class Follower(private val context: Context, frame: Mat, r: Rect) {
+        var tracker: Tracker = newTracker(context).first.also { it.init(frame, r) }
+        private val re = Reacquirer(frame, r)
+
+        fun update(f: Mat): Pair<Rect, Float> {
+            val r = Rect()
+            val ok = tracker.update(f, r)
+            var score = scoreOf(tracker, ok)
+            re.observe(score, r)
+            if (re.lowRun >= 4) {
+                re.search(f)?.let { found ->
+                    val t = newTracker(context).first
+                    t.init(f, found)
+                    tracker = t
+                    re.lowRun = 0
+                    re.lastGood = found
+                    return found to 0.5f
+                }
+                if (re.lowRun > 6) re.lowRun = 2 // search again every few frames, not every frame
+            }
+            if (score < 0.35f) score = min(score, 0.15f)
+            return r to score
+        }
+
+        fun release() = re.release()
+    }
+
     private const val TRACK_SIZE = 640
     private const val MODEL_ASSET = "models/vittrack.onnx"
     private const val CHUNK_US = 1_500_000L
@@ -224,24 +306,21 @@ object SubjectTracker {
         var anchorFrame: Mat? = null
         var anchorPts = anchorUs
         try {
-            var fwd: Tracker? = null
+            var fwd: Follower? = null
             VideoFrames.decode(context, uri, anchorUs, endUs, TRACK_SIZE, color = true, isCancelled = isCancelled) { pts, f ->
                 try {
                     if (pts < anchorUs - 40_000) return@decode
                     val r: Rect
                     val score: Float
                     if (fwd == null) {
-                        val (t, _) = newTracker(context)
                         r = initRect(f)
-                        t.init(f, r)
-                        fwd = t
+                        fwd = Follower(context, f, r)
                         score = 1f
                         anchorFrame = f.clone()
                         anchorPts = pts
                     } else {
-                        r = Rect()
-                        val ok = fwd!!.update(f, r)
-                        score = scoreOf(fwd!!, ok)
+                        val (rr, sc) = fwd!!.update(f)
+                        r = rr; score = sc
                     }
                     record(pts, r, f.cols(), f.rows(), score)
                     fwdDone = pts - anchorUs
@@ -250,12 +329,12 @@ object SubjectTracker {
                     f.release()
                 }
             }
+            fwd?.release()
 
             // Backward: decode chunks before the anchor and track them in reverse.
             val a = anchorFrame
             if (a != null && anchorPts > startUs + 1_000) {
-                val (back, _) = newTracker(context)
-                back.init(a, initRect(a))
+                val back = Follower(context, a, initRect(a))
                 var chunkEnd = anchorPts
                 while (chunkEnd > startUs + 1_000) {
                     if (isCancelled()) throw VideoFrames.Cancelled()
@@ -267,9 +346,8 @@ object SubjectTracker {
                         }
                         frames.sortByDescending { it.first }
                         for ((pts, f) in frames) {
-                            val r = Rect()
-                            val ok = back.update(f, r)
-                            record(pts, r, f.cols(), f.rows(), scoreOf(back, ok))
+                            val (r, sc) = back.update(f)
+                            record(pts, r, f.cols(), f.rows(), sc)
                             backDone = anchorPts - pts
                             progress()
                         }
@@ -278,6 +356,7 @@ object SubjectTracker {
                     }
                     chunkEnd = chunkStart
                 }
+                back.release()
             }
         } finally {
             anchorFrame?.release()

@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cineforge.app.EditorViewModel
+import com.cineforge.app.engine.LutLibrary
 import com.cineforge.app.engine.GRADE_CHANNELS
 import com.cineforge.app.engine.StabSettings
 import com.cineforge.app.engine.GradeParams
@@ -336,27 +337,55 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
     val lutPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.loadLut(uri)
     }
+    val lutActive = p.lutId != null || vm.lutName != null
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
-        when {
-            p.look != 0 -> ValueSlider("Strength", plainPct(p.lookAmount), p.lookAmount, 0f..1f, trailing = { KeyControls(vm, "lookAmount") }) {
-                vm.update(vm.params.copy(lookAmount = it))
-            }
-            vm.lutName != null -> ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }) {
+        if (lutActive) {
+            ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }) {
                 vm.update(vm.params.copy(lutAmount = it))
             }
-            else -> Text(
-                "Pick a cinematic look", fontSize = 13.sp, color = Muted,
-                modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 16.dp),
-            )
         }
+        if (p.look != 0) {
+            ValueSlider("Look strength", plainPct(p.lookAmount), p.lookAmount, 0f..1f, trailing = { KeyControls(vm, "lookAmount") }) {
+                vm.update(vm.params.copy(lookAmount = it))
+            }
+        }
+        // Camera Log → Rec.709 (technical input conversion, applied first)
+        SectionLabel("Camera Log", "Shot in Log? Convert it to normal colour first.")
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { Pill("None", p.inputLut == null) { vm.update(vm.params.copy(inputLut = null)) } }
+            items(LutLibrary.LOG_LUTS) { d -> Pill(d.name, p.inputLut == d.id) { vm.update(vm.params.copy(inputLut = d.id)) } }
+        }
+        LutLibrary.def(p.inputLut)?.let { d ->
+            Text(d.note, fontSize = 11.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp))
+        }
+        // Film LUTs
+        SectionLabel("Film LUTs", null)
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 LutCard(vm.lutName) { if (vm.lutName == null) lutPicker.launch(arrayOf("*/*")) else vm.removeLut() }
             }
+            item { LutThumbCard(null, "None", thumb, selected = p.lutId == null && vm.lutName == null) { vm.update(vm.params.copy(lutId = null)) } }
+            items(LutLibrary.FILM_LUTS) { d ->
+                LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
+                    vm.update(vm.params.copy(lutId = d.id, lutAmount = if (p.lutId == null) 1f else p.lutAmount))
+                }
+            }
+        }
+        SectionLabel("Looks", null)
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(LOOKS) { look ->
                 LookCard(look, thumb, selected = p.look == look.id) { vm.update(vm.params.copy(look = look.id)) }
             }
         }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun SectionLabel(title: String, sub: String?) {
+    Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+        Text(title, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold)
+        if (sub != null) Text("  $sub", fontSize = 11.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
