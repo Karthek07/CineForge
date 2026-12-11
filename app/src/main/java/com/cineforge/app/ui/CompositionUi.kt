@@ -95,7 +95,7 @@ fun GuidesOverlay(vm: EditorViewModel, frameAspect: Float, modifier: Modifier) {
         }
         if (vm.safeAreas) {
             val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
-            for ((k, a) in listOf(0.93f to 0x99FFFFFF, 0.90f to 0x66FFFFFF)) {
+            for ((k, a) in listOf(0.93f to 0x99FFFFFFL, 0.90f to 0x66FFFFFFL)) {
                 val w = r.width * k; val h = r.height * k
                 drawRect(Color(a), Offset(r.center.x - w / 2, r.center.y - h / 2), Size(w, h), style = Stroke(sw, pathEffect = dash))
             }

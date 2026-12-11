@@ -1191,23 +1191,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 lastGradeUndoAt = 0L
                 commitClip(now.copy(transform = t, keyframes = now.keyframes.filterNot { it.id in setOf("tx.x", "tx.y", "tx.scale", "tx.rot") }))
             }
-            val R = com.cineforge.app.ui.Reframe
             val third = 1f / 3f
             when (kind) {
-                R.PUNCH -> still(place(1.25f, 0.5f, 0.45f))
-                R.THIRDS_L -> still(place(1.2f, third, 0.42f))
-                R.THIRDS_R -> still(place(1.2f, 1f - third, 0.42f))
-                R.HEADROOM -> still(place(1.15f, 0.5f, third))
-                R.DUTCH -> {
+                com.cineforge.app.ui.Reframe.PUNCH -> still(place(1.25f, 0.5f, 0.45f))
+                com.cineforge.app.ui.Reframe.THIRDS_L -> still(place(1.2f, third, 0.42f))
+                com.cineforge.app.ui.Reframe.THIRDS_R -> still(place(1.2f, 1f - third, 0.42f))
+                com.cineforge.app.ui.Reframe.HEADROOM -> still(place(1.15f, 0.5f, third))
+                com.cineforge.app.ui.Reframe.DUTCH -> {
                     val th = Math.toRadians(7.0)
                     val asp = cw.toFloat() / ch
                     val cover = (kotlin.math.cos(th) + kotlin.math.sin(th) * kotlin.math.max(asp, 1f / asp)).toFloat()
                     still(place(cover * 1.02f, 0.5f, 0.45f, 7f))
                 }
-                R.PUSH_IN -> keyed(place(1.0f, fx.coerceIn(0.3f, 0.7f), fy.coerceIn(0.3f, 0.7f)), place(1.22f, 0.5f, 0.45f))
-                R.PULL_OUT -> keyed(place(1.25f, 0.5f, 0.45f), place(1.0f, fx.coerceIn(0.3f, 0.7f), fy.coerceIn(0.3f, 0.7f)))
-                R.PAN -> keyed(place(1.22f, 0.62f, 0.45f), place(1.22f, 0.38f, 0.45f))
-                R.RESET -> Unit
+                com.cineforge.app.ui.Reframe.PUSH_IN -> keyed(place(1.0f, fx.coerceIn(0.3f, 0.7f), fy.coerceIn(0.3f, 0.7f)), place(1.22f, 0.5f, 0.45f))
+                com.cineforge.app.ui.Reframe.PULL_OUT -> keyed(place(1.25f, 0.5f, 0.45f), place(1.0f, fx.coerceIn(0.3f, 0.7f), fy.coerceIn(0.3f, 0.7f)))
+                com.cineforge.app.ui.Reframe.PAN -> keyed(place(1.22f, 0.62f, 0.45f), place(1.22f, 0.38f, 0.45f))
+                com.cineforge.app.ui.Reframe.RESET -> Unit
             }
             message = when {
                 subj == null -> "Reframed around the centre (no clear subject found)"
