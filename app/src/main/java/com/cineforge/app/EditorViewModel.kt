@@ -1296,6 +1296,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val clips = p.clips.map { c ->
             if (target != null && c.id != target.id) return@map c
             var cc = c
+            // Slow motion is an effect, not a cut: the clip keeps its in/out points.
+            if (t.speed != 1f && !c.isImage) cc = cc.copy(speed = t.speed)
             // One clip: it gets the look as its own grade; whole video: the project grade carries it.
             cc = if (target != null) cc.copy(grade = lookOnto(cc.grade ?: p.grade)) else cc.copy(grade = cc.grade?.let(::lookOnto))
             // Camera moves (slow, smooth; scales stay above "fill" so the frame is always covered).
@@ -1305,15 +1307,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val dir = if (i % 2 == 0) 1f else -1f
             val moveTracks: List<KeyTrack>? = when (t.moves) {
                 com.cineforge.app.ui.Moves.NONE -> null
-                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, fill * 1.06f) else k2("tx.scale", fill * 1.06f, fill))
-                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, fill * 1.07f))
-                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", fill * 1.07f, fill))
-                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", fill * 1.08f, fill * 1.08f), k2("tx.x", 0.03f * dir, -0.03f * dir))
-                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", fill * 1.03f, fill * 1.05f), k2("tx.x", -0.01f * dir, 0.01f * dir), k2("tx.y", 0.005f, -0.005f))
+                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, fill * 1.1f) else k2("tx.scale", fill * 1.1f, fill))
+                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, fill * 1.11f))
+                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", fill * 1.11f, fill))
+                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", fill * 1.12f, fill * 1.12f), k2("tx.x", 0.045f * dir, -0.045f * dir))
+                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", fill * 1.05f, fill * 1.09f), k2("tx.x", -0.018f * dir, 0.018f * dir), k2("tx.y", 0.008f, -0.008f))
                 com.cineforge.app.ui.Moves.DUTCH -> {
-                    val th = Math.toRadians(3.0)
+                    val th = Math.toRadians(4.0)
                     val cover = (kotlin.math.cos(th) + kotlin.math.sin(th) * kotlin.math.max(frameAspect, 1f / frameAspect)).toFloat() * 1.02f
-                    listOf(k2("tx.scale", fill * cover, fill * cover * 1.03f), k2("tx.rot", 3f * dir, 3f * dir))
+                    listOf(k2("tx.scale", fill * cover, fill * cover * 1.03f), k2("tx.rot", 4f * dir, 4f * dir))
                 }
             }
             if (moveTracks != null) {
@@ -1323,14 +1325,24 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             i++
             cc
         }
-        val transitions = if (target != null) p.transitions
-            else if (t.transitions.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k, c ->
+        val transitions = if (target != null) {
+            // One clip: the template's transitions go into and out of it.
+            val idx = clips.indexOfFirst { it.id == target.id }
+            val ids = listOfNotNull(clips.getOrNull(idx)?.id?.takeIf { idx > 0 }, clips.getOrNull(idx + 1)?.id)
+            if (t.transitions.isEmpty()) p.transitions
+            else p.transitions.filterNot { it.clipId in ids } + ids.mapIndexed { k, id ->
+                val type = t.transitions[k % t.transitions.size]
+                Transition(clipId = id, type = type.first.id, durationMs = type.second, direction = type.third)
+            }
+        } else if (t.transitions.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k, c ->
                 val type = t.transitions[k % t.transitions.size]
                 Transition(clipId = c.id, type = type.first.id, durationMs = type.second, direction = type.third)
             }
         lastGradeUndoAt = 0L
         commit(p.copy(clips = clips, grade = if (target != null) p.grade else lookOnto(p.grade), transitions = transitions))
-        message = if (target != null) "${t.name} applied to this clip — undo to go back" else "${t.name} applied to the whole video — undo to go back"
+        val fx = t.effects().ifEmpty { "colour" }
+        message = (if (target != null) "${t.name} on this clip" else "${t.name} on the whole video") + "\n$fx\nPlay the clip to see the moves" +
+            (if (target != null && t.transitions.isNotEmpty() && p.clips.size < 2) ". Transitions show when there's a clip before or after it" else "") + ". Undo to go back."
     }
 
     fun resetTransform() {

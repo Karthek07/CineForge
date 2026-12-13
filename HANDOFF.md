@@ -232,3 +232,7 @@ Owner report: crashes/freezes/errors; templates & filters "disturb the original 
 - Owner: templates "randomly apply somewhere between the video" — cause: pacing trimmed every long clip to its middle (maxClipMs). Templates now NEVER trim or re-time footage (maxClipMs/speed ignored). Scope pills: "This clip" (default: selected main-track clip, else clip under playhead) / "Whole video" (project grade + transitions).
 - Owner finds the old templates outdated; wants colourful, sunny, shiny. 12 new film LUTs `vivid.*` (Sunkissed, Tropical, Golden Glow, Vivid Pop, Mediterranean, Sunset Fire, Bright & Airy, Citrus, Candy, Peach Glow, Ocean Blue, Sunshine HDR) with skin protection; 12 templates in new first category "Sunny & vivid" (no grain, clarity ≤0.1, bloom/halation for shine).
 - Colour pill default is now "Template colours" (owner wants colour). Template cards show the look on the project's own frame (rememberLutThumb).
+
+## v3.5 (versionCode 27): template effects visible again
+- Owner: "I don't see any effects" with single-clip templates. Now "This clip" also sets the template's transitions into and out of the clip; speed (slow-mo) restored (no trimming, in/out kept); moves stronger (alternate/push/pull 1.10–1.11×, pan 1.12× ±4.5 %, drift 1.05→1.09, dutch 4°); sunny bloom = 0.08 + 1.6×, halation ×1.5, vignette 0.1. Beach Escape / Sunset Chaser / Peach Dream at 0.75× speed.
+- Template.effects() lists moves/transitions/slow-mo/glow on each card and in the confirmation message.

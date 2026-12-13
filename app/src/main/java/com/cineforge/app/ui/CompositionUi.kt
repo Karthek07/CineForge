@@ -280,6 +280,25 @@ fun ReframePanel(vm: EditorViewModel) {
 /** Camera move a template puts on every clip. */
 enum class Moves { NONE, ALTERNATE, PUSH_IN, PULL_OUT, PAN, DRIFT, DUTCH }
 
+/** What a template adds besides colour, in words (card + confirmation). */
+fun Template.effects(): String = buildList {
+    when (moves) {
+        Moves.NONE -> {}
+        Moves.ALTERNATE -> add("zoom in/out")
+        Moves.PUSH_IN -> add("push-in")
+        Moves.PULL_OUT -> add("pull-out")
+        Moves.PAN -> add("pan")
+        Moves.DRIFT -> add("drift")
+        Moves.DUTCH -> add("dutch tilt")
+    }
+    transitions.map { it.first.name.lowercase().replace('_', ' ') }.distinct().forEach { add(it) }
+    if (speed < 1f) add("slow-mo")
+    if (grade.bloom > 0.05f) add("glow")
+    if (grade.halation > 0.03f) add("halation")
+    if (grade.mist > 0.03f) add("mist")
+    if (grade.grain > 0.03f) add("grain")
+}.joinToString(" · ")
+
 class Template(
     val name: String,
     val note: String,
@@ -306,14 +325,14 @@ val TEMPLATE_CATEGORIES = listOf("Sunny & vivid", "Film", "Trailer & action", "T
 
 /** Bright looks: no grain, light clarity, a touch of glow for shine. */
 private fun sunny(lut: String, bloom: Float = 0.06f, halation: Float = 0f, mist: Float = 0f, clarity: Float = 0.08f) =
-    look(lut, clarity = clarity, sharpen = 0.04f, grain = 0f, bloom = bloom, halation = halation, mist = mist)
+    look(lut, clarity = clarity, sharpen = 0.04f, grain = 0f, bloom = 0.08f + bloom * 1.6f, halation = halation * 1.5f, mist = mist, vignette = 0.1f)
 
 val TEMPLATES = listOf(
     // ---------------------------------------------------------------- Sunny & vivid
     Template("Summer Day", "Warm sunshine, lush colour, glowing skin, gentle drift.",
         sunny("vivid.sunkissed", bloom = 0.08f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 600L)), "Sunny & vivid"),
     Template("Beach Escape", "Turquoise water, green palms, warm sand. Slow push-ins.",
-        sunny("vivid.tropical"), 0L, Moves.PUSH_IN, listOf(tr(TT.LIGHT_LEAK, 800L)), "Sunny & vivid"),
+        sunny("vivid.tropical"), 0L, Moves.PUSH_IN, listOf(tr(TT.LIGHT_LEAK, 800L)), "Sunny & vivid", speed = 0.75f),
     Template("Golden Hour Glow", "Amber sun, soft highlight glow, warm and rich.",
         sunny("vivid.golden", bloom = 0.1f, halation = 0.06f), 0L, Moves.DRIFT, listOf(tr(TT.FLARE, 800L)), "Sunny & vivid"),
     Template("Colour Pop", "Punchy, clean, full-strength colour with crisp whites.",
@@ -321,7 +340,7 @@ val TEMPLATES = listOf(
     Template("Riviera", "Deep azure sky and sea, sun-white walls, slow pans.",
         sunny("vivid.azure"), 0L, Moves.PAN, listOf(tr(TT.PUSH, 600L)), "Sunny & vivid"),
     Template("Sunset Chaser", "Blazing orange-pink sky, warm glow, violet shadows.",
-        sunny("vivid.sunset", bloom = 0.12f, halation = 0.08f), 0L, Moves.PULL_OUT, listOf(tr(TT.LIGHT_LEAK, 900L)), "Sunny & vivid"),
+        sunny("vivid.sunset", bloom = 0.12f, halation = 0.08f), 0L, Moves.PULL_OUT, listOf(tr(TT.LIGHT_LEAK, 900L)), "Sunny & vivid", speed = 0.75f),
     Template("Bright Morning", "Light, fresh and airy with soft pastel colour.",
         sunny("vivid.airy", bloom = 0.04f, mist = 0.08f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 700L)), "Sunny & vivid"),
     Template("Fresh Citrus", "Lemon-lime greens and bright summer yellows.",
@@ -329,7 +348,7 @@ val TEMPLATES = listOf(
     Template("Candy Pop", "Playful pink and aqua, glossy and bright.",
         sunny("vivid.candy", bloom = 0.08f), 0L, Moves.ALTERNATE, listOf(tr(TT.ZOOM_PUNCH, 350L)), "Sunny & vivid"),
     Template("Peach Dream", "Soft peach light, creamy skin, dreamy glow.",
-        sunny("vivid.peach", bloom = 0.06f, mist = 0.12f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 900L)), "Sunny & vivid"),
+        sunny("vivid.peach", bloom = 0.06f, mist = 0.12f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 900L)), "Sunny & vivid", speed = 0.75f),
     Template("Ocean Drive", "Clear teal water, bright blue sky, warm skin, smooth pans.",
         sunny("vivid.ocean"), 0L, Moves.PAN, listOf(tr(TT.WHIP, 400L)), "Sunny & vivid"),
     Template("Sunshine Shine", "Sun-drenched and glossy with sparkling highlights.",
@@ -553,9 +572,11 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        Column(Modifier.height(78.dp).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Column(Modifier.height(92.dp).padding(horizontal = 10.dp, vertical = 8.dp)) {
                             Text(t.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
                             Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 2, modifier = Modifier.padding(top = 3.dp))
+                            Spacer(Modifier.weight(1f))
+                            Text(t.effects(), fontSize = 10.sp, color = Dim, maxLines = 1)
                         }
                     }
                 }
