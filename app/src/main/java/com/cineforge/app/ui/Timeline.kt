@@ -167,6 +167,17 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
                                 }
                             }
                             // Square transition markers on every cut (CapCut-style)
+                            // Opening and ending transition markers at both ends of the movie.
+                            CutMarker(
+                                hasTransition = p.intro != null,
+                                selected = vm.selection == Selection.Cut(com.cineforge.app.model.Transition.INTRO),
+                                modifier = Modifier.align(Alignment.CenterStart).offset(x = (-12).dp),
+                            ) { vm.selectCut(com.cineforge.app.model.Transition.INTRO) }
+                            CutMarker(
+                                hasTransition = p.outro != null,
+                                selected = vm.selection == Selection.Cut(com.cineforge.app.model.Transition.OUTRO),
+                                modifier = Modifier.align(Alignment.CenterStart).offset(x = msToDp(total) - 12.dp),
+                            ) { vm.selectCut(com.cineforge.app.model.Transition.OUTRO) }
                             var acc = 0L
                             p.clips.forEachIndexed { i, c ->
                                 if (i > 0) {

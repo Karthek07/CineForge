@@ -339,6 +339,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     return
                 }
                 positionMs = resume
+                // Second failure: the clips are probably in a format the live preview can't keep up
+                // with (other camera apps, 120 fps …). Make smooth-playback copies automatically.
+                val p = project
+                if (p != null && p.clips.any { !it.isImage && com.cineforge.app.engine.Proxies.ready(ctx, it) == null }) {
+                    makeProxiesForAll()
+                    message = "The preview couldn't play these clips live, so smooth-playback copies are being made. Your export still uses the originals."
+                    return
+                }
                 var c: Throwable? = error.cause; var root: Throwable = error
                 while (c != null) { root = c; c = c.cause }
                 message = "Preview problem: ${error.errorCodeName}\n${root.javaClass.simpleName}: ${root.message ?: ""}\nTap OK, then press play to retry."
@@ -442,6 +450,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         p.clips.forEach { loadThumbs(it) }
         p.overlays.forEach { loadThumbs(it.clip) }
         p.audio.forEach { loadWave(it) }
+        queueProxies((p.clips + p.overlays.map { it.clip }).filter { com.cineforge.app.engine.Proxies.recommended(it) })
     }
 
     fun closeProject() {
@@ -513,7 +522,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val sel = selection
         if (sel is Selection.Clip && newProject.findClip(sel.id) == null) selection = Selection.None
         if (sel is Selection.Audio && newProject.audio.none { it.id == sel.id }) selection = Selection.None
-        if (sel is Selection.Cut && newProject.clips.drop(1).none { it.id == sel.clipId }) selection = Selection.None
+        if (sel is Selection.Cut && sel.clipId != Transition.INTRO && sel.clipId != Transition.OUTRO &&
+            newProject.clips.drop(1).none { it.id == sel.clipId }) selection = Selection.None
         scheduleSave()
         if (rebuild) rebuild()
     }
@@ -565,7 +575,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         syncHolder(p)
         holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
-        val comp = CompositionFactory.build(p, holder, 1080, CompositionFactory.hdrMode(p, keepHdr = true), preview = true)
+        val comp = CompositionFactory.build(p, holder, 1080, CompositionFactory.hdrMode(p, keepHdr = true), preview = true) { c ->
+            com.cineforge.app.engine.Proxies.ready(ctx, c)?.let { android.net.Uri.fromFile(it).toString() }
+        }
         if (comp == null) {
             player.stop()
             compositionSet = false
@@ -1323,7 +1335,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         appliedTemplate = AppliedTemplate(t, keepColours, target?.id, p, tweak)
         val fx = with(com.cineforge.app.ui.TemplateFx) { t.effects() }.ifEmpty { "colour" }
         message = (if (target != null) "${t.name} on this clip" else "${t.name} on the whole video") + "\n$fx\n" +
-            (if (target != null && t.transitions.isNotEmpty() && p.clips.size < 2) "Transitions show when there's a clip before or after it.\n" else "") +
             "Fine-tune it under Adjust in the Templates panel."
     }
 
@@ -1396,7 +1407,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             else if (types.isEmpty()) p.transitions
             else p.transitions.filterNot { it.clipId in ids } + ids.mapIndexed { k0, id -> trans(k0, id) }
         } else if (types.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k0, c -> trans(k0, c.id) }
-        return p.copy(clips = clips, grade = if (targetId != null) p.grade else lookOnto(p.grade), transitions = transitions)
+        // Opening / ending: a template on the first or last clip (or the whole video) also fades the
+        // film in and out with its own transition.
+        val idx = if (targetId == null) -1 else clips.indexOfFirst { it.id == targetId }
+        fun edge(id: String, k0: Int) = if (k.transitionType == "none") null else types.getOrNull(k0 % kotlin.math.max(types.size, 1))?.let {
+            Transition(clipId = id, type = it.first, durationMs = kotlin.math.max(it.second, 800L), direction = it.third)
+        }
+        val intro = if (targetId == null || idx == 0) edge(Transition.INTRO, 0) ?: (if (k.transitionType == "none") null else p.intro) else p.intro
+        val outro = if (targetId == null || idx == clips.lastIndex) edge(Transition.OUTRO, 1) ?: (if (k.transitionType == "none") null else p.outro) else p.outro
+        return p.copy(clips = clips, grade = if (targetId != null) p.grade else lookOnto(p.grade), transitions = transitions, intro = intro, outro = outro)
     }
 
     fun resetTransform() {
@@ -2016,6 +2035,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             commit(p.copy(clips = p.clips + clips))
             clips.forEach { loadThumbs(it) }
             if (p.clips.isEmpty()) saveProjectThumb(clips.first())
+            clips.forEach { c -> if (!c.isImage) viewModelScope.launch(Dispatchers.IO) { CrashLog.log("import", "${c.name} ${c.width}x${c.height} ${c.fps}fps tr=${c.colorTransfer}: ${com.cineforge.app.engine.Proxies.describe(ctx, Uri.parse(c.uri))}") } }
+            queueProxies(clips.filter { com.cineforge.app.engine.Proxies.recommended(it) })
         }
     }
 
@@ -2081,6 +2102,55 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- selection & edits
+
+    // ---------------------------------------------------------------- editing proxies
+
+    /** "Preparing smooth playback …" line shown over the preview while proxies are made. */
+    var proxyStatus by mutableStateOf<String?>(null)
+        private set
+    private val proxyQueue = ArrayDeque<VideoClip>()
+    private var proxyJob: Job? = null
+
+    /** Makes light editing copies of these clips, one at a time, then rebuilds the preview. */
+    fun queueProxies(clips: List<VideoClip>) {
+        val todo = clips.filter { !it.isImage && com.cineforge.app.engine.Proxies.ready(ctx, it) == null && proxyQueue.none { q -> q.uri == it.uri } }
+            .distinctBy { it.uri }
+        if (todo.isEmpty()) return
+        proxyQueue.addAll(todo)
+        if (proxyJob?.isActive == true) return
+        proxyJob = viewModelScope.launch {
+            var failed = 0
+            while (proxyQueue.isNotEmpty()) {
+                val c = proxyQueue.removeFirst()
+                val left = proxyQueue.size
+                proxyStatus = "Preparing smooth playback · ${c.name}"
+                val ok = runCatching {
+                    com.cineforge.app.engine.Proxies.make(ctx, c) { pct ->
+                        proxyStatus = "Preparing smooth playback · ${c.name} · $pct%" + (if (left > 0) " (+$left)" else "")
+                    }
+                }.getOrElse { CrashLog.error("proxy", it); false }
+                if (!ok) failed++
+                if (ok && !player.isPlaying) rebuild()
+            }
+            proxyStatus = null
+            if (failed > 0) message = "$failed clip${if (failed > 1) "s" else ""} couldn't get a smooth-playback copy; they play from the original. Share the report so this can be fixed."
+            else if (!player.isPlaying) rebuild()
+        }
+    }
+
+    /** Makes editing copies of every video clip (the button in the clip toolbar, and after preview errors). */
+    fun makeProxiesForAll() {
+        val p = project ?: return
+        queueProxies(p.clips + p.overlays.map { it.clip })
+    }
+
+    /** Selects the main-track clip under the playhead (for tools opened from the main toolbar). */
+    fun selectClipAtPlayhead(): Boolean {
+        val p = project ?: return false
+        val c = p.clips.firstOrNull { playheadInside(it) } ?: p.clips.lastOrNull() ?: return false
+        selection = Selection.Clip(c.id)
+        return true
+    }
 
     fun select(s: Selection) {
         selection = if (selection == s) Selection.None else s
@@ -2423,7 +2493,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- transitions
 
     val selectedCut: String?
-        get() = (selection as? Selection.Cut)?.clipId?.takeIf { id -> project?.clips?.drop(1)?.any { it.id == id } == true }
+        get() = (selection as? Selection.Cut)?.clipId?.takeIf { id ->
+            id == Transition.INTRO || id == Transition.OUTRO || project?.clips?.drop(1)?.any { it.id == id } == true
+        }
 
     fun selectCut(clipId: String) {
         selection = Selection.Cut(clipId)
@@ -2432,25 +2504,31 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Selects the cut nearest the playhead (for the main toolbar's Transitions button). */
     fun selectNearestCut(): Boolean {
         val p = project ?: return false
-        if (p.clips.size < 2) {
-            message = "Add a second clip to use transitions."
-            return false
-        }
-        var best = 1
-        var bestDist = Long.MAX_VALUE
+        if (p.clips.isEmpty()) return false
+        // Start, end and every cut are candidates: pick the nearest to the playhead.
+        var bestId = Transition.INTRO
+        var bestDist = positionMs
+        val endDist = abs(p.totalMs() - positionMs)
+        if (endDist < bestDist) { bestDist = endDist; bestId = Transition.OUTRO }
         for (i in 1 until p.clips.size) {
             val d = abs(p.clipStartMs(i) - positionMs)
-            if (d < bestDist) { bestDist = d; best = i }
+            if (d < bestDist) { bestDist = d; bestId = p.clips[i].id }
         }
-        selection = Selection.Cut(p.clips[best].id)
+        selection = Selection.Cut(bestId)
         return true
     }
 
     /** Sets (or with null, removes) the transition on the cut before [clipId]. */
     fun setTransition(clipId: String, t: Transition?, preview: Boolean = false) {
         val p = project ?: return
-        val others = p.transitions.filterNot { it.clipId == clipId }
-        commit(p.copy(transitions = if (t == null) others else others + t.copy(clipId = clipId)))
+        when (clipId) {
+            Transition.INTRO -> commit(p.copy(intro = t?.copy(clipId = clipId)))
+            Transition.OUTRO -> commit(p.copy(outro = t?.copy(clipId = clipId)))
+            else -> {
+                val others = p.transitions.filterNot { it.clipId == clipId }
+                commit(p.copy(transitions = if (t == null) others else others + t.copy(clipId = clipId)))
+            }
+        }
         if (preview && t != null) previewCut(clipId, t.durationMs)
     }
 
@@ -2483,11 +2561,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Plays the cut from just before to just after the transition. */
     fun previewCut(clipId: String, durationMs: Long) {
         val p = project ?: return
-        val i = p.clips.indexOfFirst { it.id == clipId }
-        if (i <= 0 || !compositionSet) return
-        val cut = p.clipStartMs(i)
-        val from = (cut - durationMs / 2 - 700).coerceAtLeast(0L)
-        val to = cut + durationMs / 2 + 700
+        if (!compositionSet) return
+        val total = p.totalMs()
+        val (from, to) = when (clipId) {
+            Transition.INTRO -> 0L to durationMs + 800
+            Transition.OUTRO -> (total - durationMs - 800).coerceAtLeast(0L) to total
+            else -> {
+                val i = p.clips.indexOfFirst { it.id == clipId }
+                if (i <= 0) return
+                val cut = p.clipStartMs(i)
+                (cut - durationMs / 2 - 700).coerceAtLeast(0L) to cut + durationMs / 2 + 700
+            }
+        }
         previewJob?.cancel()
         previewJob = viewModelScope.launch {
             delay(120) // let the rebuilt composition settle

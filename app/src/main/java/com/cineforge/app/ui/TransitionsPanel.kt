@@ -63,7 +63,11 @@ fun TransitionPanel(vm: EditorViewModel, clipId: String) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
         Text(
-            "Cut ${cutIndex} → ${cutIndex + 1}" + (type?.let { " · ${it.label}" } ?: " · no transition"),
+            when (clipId) {
+                com.cineforge.app.model.Transition.INTRO -> "Opening (into the first clip)"
+                com.cineforge.app.model.Transition.OUTRO -> "Ending (out of the last clip)"
+                else -> "Cut ${cutIndex} → ${cutIndex + 1}"
+            } + (type?.let { " · ${it.label}" } ?: " · no transition"),
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp),
         )
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

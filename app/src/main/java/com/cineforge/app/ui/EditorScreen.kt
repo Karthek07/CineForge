@@ -471,6 +471,13 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                 CropOverlay(vm, Modifier.fillMaxSize())
             }
         }
+        vm.proxyStatus?.let { st ->
+            Text(
+                st, fontSize = 11.sp, color = White, maxLines = 1,
+                modifier = Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xB3000000)).padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
         // Zoom read-out (tap = back to fit) and full screen.
         Row(Modifier.align(Alignment.TopEnd).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GuidesButton(vm)
@@ -658,9 +665,19 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
                         ToolItem("AI Sound", Glyph.AI, onClick = onAi),
                         ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
-                        ToolItem("Transitions", Glyph.TRANSITION, enabled = (vm.project?.clips?.size ?: 0) > 1) { vm.selectNearestCut() },
+                        // Clip tools straight from here: they act on the clip under the playhead.
+                        ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CLIP_SPEED) },
+                        ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CLIP_TRIM) },
+                        ToolItem("Volume", Glyph.VOLUME, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CLIP_VOLUME) },
+                        ToolItem("Transitions", Glyph.TRANSITION, enabled = hasClips) { vm.selectNearestCut() },
+                        ToolItem("Stabilize", Glyph.STABILIZE, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.STABILIZE) },
+                        ToolItem("Crop", Glyph.CROP, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CROP) },
+                        ToolItem("Reframe", Glyph.CROP, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.REFRAME) },
+                        ToolItem("Transform", Glyph.TRANSFORM, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.TRANSFORM) },
+                        ToolItem("Keyframes", Glyph.KEYFRAME, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.KEYFRAMES) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
                         ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                        ToolItem("Smooth play", Glyph.SPEED, enabled = hasClips) { vm.makeProxiesForAll() },
                         ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
                         ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
                         ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },

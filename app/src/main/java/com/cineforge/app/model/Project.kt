@@ -93,7 +93,9 @@ data class Transition(
     val direction: Int = 0,
     val intensity: Float = 1f,
     val easing: Int = 1,
-)
+) {
+    companion object { const val INTRO = "@intro"; const val OUTRO = "@outro" }
+}
 
 /** Green / blue screen key. Colour is 0xRRGGBB of the screen. */
 @Serializable
@@ -192,6 +194,10 @@ data class Project(
     val lutName: String? = null,
     val transitions: List<Transition> = emptyList(),
     val overlays: List<OverlayClip> = emptyList(),
+    /** Opening transition into the first clip (from black / flash / blur …). */
+    val intro: Transition? = null,
+    /** Closing transition out of the last clip. */
+    val outro: Transition? = null,
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 
@@ -216,7 +222,11 @@ data class Project(
         copy(overlays = overlays.map { if (it.id == id) f(it) else it })
 
     /** The transition on the cut before clip [clipId], if any. */
-    fun transitionBefore(clipId: String): Transition? = transitions.firstOrNull { it.clipId == clipId }
+    fun transitionBefore(clipId: String): Transition? = when (clipId) {
+        Transition.INTRO -> intro
+        Transition.OUTRO -> outro
+        else -> transitions.firstOrNull { it.clipId == clipId }
+    }
 
     /** Drops transitions whose cut no longer exists (clip deleted or moved to the front). */
     fun prunedTransitions(): List<Transition> {

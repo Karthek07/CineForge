@@ -931,11 +931,13 @@ void main() {
       vec2 d2 = vec2(cos(a + 0.3927) * ax, sin(a + 0.3927));
       float b1; float b2;
       // HDR highlights are many times SDR white: compressed first, or everything bright blooms.
-      vec3 s1 = hdrIn(toDisp(samp(uv + d1 * 0.006), gain), b1);
-      vec3 s2 = hdrIn(toDisp(samp(uv + d2 * 0.016), gain), b2);
+      vec3 s1 = hdrIn(toDisp(samp(uv + d1 * 0.009), gain), b1);
+      vec3 s2 = hdrIn(toDisp(samp(uv + d2 * 0.024), gain), b2);
       avg += s1 + s2;
-      glow += s1 * smoothstep(0.72, 1.05, luma(s1)) * 0.6
-            + s2 * smoothstep(0.72, 1.05, luma(s2)) * 0.4;
+      // Light sources and bright skies/skin glow; mid-greys don't.
+      float l1 = luma(s1); float l2 = luma(s2);
+      glow += s1 * smoothstep(0.22, 0.9, l1) * l1 * 0.55
+            + s2 * smoothstep(0.22, 0.9, l2) * l2 * 0.45;
     }
     avg /= 16.0;
     glow /= 8.0;
@@ -987,8 +989,12 @@ void main() {
   }
 
   // Bloom, film halation (red-orange edge glow) and Pro-Mist diffusion
-  d += glow * uBloom * 1.4;
-  d += vec3(1.0, 0.32, 0.12) * luma(glow) * uHalation * 2.0;
+  // Bloom: screen-blended so it lifts toward white without clipping hard.
+  vec3 bl = glow * uBloom * 2.6;
+  d = d + bl * (1.0 - clamp(d, 0.0, 1.0) * 0.6);
+  // Halation: warm red-orange glow that bleeds most where bright meets dark (film's edge glow).
+  float edge = max(luma(glow) - luma(d) * 0.25, 0.0);
+  d += vec3(1.0, 0.36, 0.14) * edge * uHalation * 4.0;
   d += uMist * (glow * 0.9 + max(avg - d, 0.0) * 0.18);
   d = mix(d, d * 0.94 + 0.03, uMist * 0.5); // softer contrast, lifted blacks
 

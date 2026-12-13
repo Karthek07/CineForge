@@ -104,18 +104,22 @@ object TransitionPlanner {
             val len = clipLengthUs(c)
             val inT = if (i > 0) byClip[c.id] else null
             val outT = p.clips.getOrNull(i + 1)?.let { byClip[it.id] }
+            // Opening / closing transitions use the whole duration on one clip.
+            fun edgeUs(t: Transition) = min(t.durationMs.coerceIn(TRANSITION_MIN_MS, TRANSITION_MAX_MS) * 1000L, (len * 0.45).toLong())
+                .coerceAtLeast(20_000L)
             fun half(t: Transition, side: Int, cutIndex: Int): TransitionHalf? {
                 val type = TransitionType.of(t.type) ?: return null
                 return TransitionHalf(
-                    shader = type.shader, side = side, halfUs = halfUs(p, cutIndex, t),
+                    shader = type.shader, side = side,
+                    halfUs = if (cutIndex < 0) edgeUs(t) else halfUs(p, cutIndex, t),
                     direction = t.direction, intensity = t.intensity.coerceIn(0f, 1.5f),
                     easing = t.easing, seed = seedOf(t.clipId),
                 )
             }
             val ct = ClipTransitions(
                 clipStartUs = start, clipLengthUs = len,
-                incoming = inT?.let { half(it, +1, i) },
-                outgoing = outT?.let { half(it, -1, i + 1) },
+                incoming = inT?.let { half(it, +1, i) } ?: if (i == 0) p.intro?.let { half(it, +1, -1) } else null,
+                outgoing = outT?.let { half(it, -1, i + 1) } ?: if (i == p.clips.lastIndex) p.outro?.let { half(it, -1, -1) } else null,
             )
             start += len
             ct

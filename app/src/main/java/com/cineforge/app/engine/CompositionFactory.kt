@@ -44,12 +44,12 @@ object CompositionFactory {
         else Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
     }
 
-    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false): Composition? {
+    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, proxyOf: (VideoClip) -> String? = { null }): Composition? {
         if (project.clips.isEmpty()) return null
         val (w, h) = canvasSize(project.aspect, shortSide)
         val plan = TransitionPlanner.plan(project)
         val hasOverlays = project.overlays.isNotEmpty()
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], holder, w, h, hasOverlays, preview) }
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
@@ -70,7 +70,7 @@ object CompositionFactory {
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean): EditedMediaItem {
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
@@ -96,7 +96,8 @@ object CompositionFactory {
             .setStartPositionMs(c.startMs)
             .setEndPositionMs(c.endMs)
             .build()
-        val mi = MediaItem.Builder().setUri(c.uri).setClippingConfiguration(clip).build()
+        // Preview plays the light editing proxy when there is one; export always reads the original.
+        val mi = MediaItem.Builder().setUri(proxy ?: c.uri).setClippingConfiguration(clip).build()
         val audio = mutableListOf<AudioProcessor>()
         if (c.volume < 0.999f) {
             audio.add(GainProcessor(DefaultGainProvider.Builder(c.volume.coerceIn(0f, 1f)).build()))
