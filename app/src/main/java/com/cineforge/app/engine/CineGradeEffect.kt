@@ -967,7 +967,7 @@ void main() {
   d = mix(vec3(l), d, max(satF, 0.0));
 
   if (uHslOn > 0.5) d = hslMix(d);
-  if (uCurveOn > 0.5) d = curves(d);
+  if (uCurveOn > 0.5) { float bc; d = curves(hdrIn(max(d, 0.0), bc)) * bc; }
 
   // Local adjustments (secondaries), before the look so the look sits on top
   if (uMaskN > 0.5) {
