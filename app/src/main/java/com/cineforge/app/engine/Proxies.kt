@@ -101,6 +101,7 @@ object Proxies {
                 val t = Transformer.Builder(ctx)
                     .setVideoMimeType(MimeTypes.VIDEO_H265)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .setAudioMixerFactory(SafeAudioMixer.Factory())
                     .setEncoderFactory(enc)
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) {

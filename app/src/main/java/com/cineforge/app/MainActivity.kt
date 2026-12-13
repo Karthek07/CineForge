@@ -24,7 +24,7 @@ import com.cineforge.app.ui.White
 
 object BuildConfigInfo {
     const val APP_NAME = "Amarudu"
-    const val VERSION = "3.9"
+    const val VERSION = "4.0"
 }
 
 class MainActivity : ComponentActivity() {

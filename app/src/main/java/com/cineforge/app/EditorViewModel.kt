@@ -151,6 +151,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val holder = ParamsHolder()
     val player: CompositionPlayer = CompositionPlayer.Builder(app)
         .experimentalSetEnableReplayableCache(true)
+        .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
         .build()
 
     // ---------------------------------------------------------------- state
@@ -2948,6 +2949,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val t = Transformer.Builder(ctx)
             .setVideoMimeType(MimeTypes.VIDEO_H265)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
             .setEncoderFactory(encoderFactory)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
