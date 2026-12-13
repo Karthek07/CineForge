@@ -22,21 +22,42 @@ object LutLibrary {
 
     class Def(val id: String, val name: String, val group: String, val kind: Kind, val note: String, val size: Int, val fn: (DoubleArray) -> DoubleArray)
 
-    private val cache = HashMap<String, CubeLut>()
-    private val custom = HashMap<String, CubeLut>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, CubeLut>()
+    private val custom = java.util.concurrent.ConcurrentHashMap<String, CubeLut>()
+    private val baking = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "lut-bake").apply { isDaemon = true } }
 
-    @Synchronized
+    /** Called (on the bake thread) when a LUT finishes baking in the background, to redraw. */
+    @Volatile var onReady: (() -> Unit)? = null
+
+    /** Blocking: bakes if needed (only this id waits; other ids and the render thread don't). */
     fun get(id: String?): CubeLut? {
         if (id == null) return null
         custom[id]?.let { return it }
         cache[id]?.let { return it }
         val d = ALL.firstOrNull { it.id == id } ?: return null
-        val lut = bake(d.size, d.fn)
-        cache[id] = lut
-        return lut
+        return cache.computeIfAbsent(id) { bake(d.size, d.fn) }
     }
 
-    @Synchronized
+    /**
+     * Non-blocking, for the live preview's render thread: the LUT if it is ready, otherwise null
+     * and it is baked in the background (then [onReady] redraws). Never stalls a frame.
+     */
+    fun getReady(id: String?): CubeLut? {
+        if (id == null) return null
+        custom[id]?.let { return it }
+        cache[id]?.let { return it }
+        if (ALL.none { it.id == id }) return null
+        if (baking.add(id)) worker.execute {
+            try { get(id) } finally { baking.remove(id) }
+            onReady?.invoke()
+        }
+        return null
+    }
+
+    /** Bakes these in the background ahead of time (project open / selection). */
+    fun prewarm(ids: Collection<String?>) { ids.filterNotNull().forEach { getReady(it) } }
+
     fun putCustom(id: String, lut: CubeLut) { custom[id] = lut }
 
     fun def(id: String?): Def? = ALL.firstOrNull { it.id == id }
@@ -219,18 +240,26 @@ object LutLibrary {
         var h = Math.toDegrees(kotlin.math.atan2(lab[2], lab[1]))
         // Hue-selective tweaks (smooth Gaussian weights, faded out on near-neutral colours).
         val neutral = smooth(0.01, 0.05, C)
+        // Skin protection: faces keep their natural hue and saturation (OKLab skin ≈ 40–75°).
+        val skin = run {
+            var d = abs(h - 58.0) % 360; if (d > 180) d = 360 - d
+            exp(-(d * d) / (2 * 17.0 * 17.0)) * smooth(0.02, 0.05, C) * (1 - smooth(0.16, 0.24, C)) *
+                smooth(0.25, 0.45, L) * (1 - smooth(0.9, 0.98, L))
+        }
+        val keep = 1 - 0.8 * skin
+        val h0 = h
         var cm = 1.0
         for (hu in f.hues) {
-            var d = abs(h - hu.center) % 360; if (d > 180) d = 360 - d
+            var d = abs(h0 - hu.center) % 360; if (d > 180) d = 360 - d
             val w = exp(-(d * d) / (2 * hu.width * hu.width)) * neutral
-            h += hu.shift * w
-            cm *= 1 + (hu.chroma - 1) * w
+            h += hu.shift * w * keep
+            cm *= 1 + (hu.chroma - 1) * w * keep
         }
         if (f.toward > 0 && f.towardHue >= 0) {
             var d = f.towardHue - h; d = ((d + 540) % 360) - 180
-            h += d * f.toward * neutral
+            h += d * f.toward * neutral * keep
         }
-        C *= cm * f.sat
+        C *= cm * (1 + (f.sat - 1) * keep)
         C *= 1 - f.hlDesat * smooth(0.72, 1.0, L)
         C *= 1 - f.shDesat * (1 - smooth(0.05, 0.35, L))
         var A = C * kotlin.math.cos(Math.toRadians(h))
@@ -238,8 +267,9 @@ object LutLibrary {
         // Split toning, strongest in deep shadows / bright highlights, zero at black and white.
         val ws = (1 - smooth(0.0, 0.6, L)) * smooth(0.0, 0.12, L)
         val wh = smooth(0.45, 0.95, L) * (1 - smooth(0.97, 1.05, L))
-        A += f.shTint[0] * ws + f.hlTint[0] * wh
-        B += f.shTint[1] * ws + f.hlTint[1] * wh
+        val tk = 1 - 0.6 * skin
+        A += (f.shTint[0] * ws + f.hlTint[0] * wh) * tk
+        B += (f.shTint[1] * ws + f.hlTint[1] * wh) * tk
         // Gamut: shrink chroma until the colour fits, instead of clipping channels.
         var rgb = fromOklab(L, A, B)
         if (rgb.any { it < 0 || it > 1.0 }) {

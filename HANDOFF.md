@@ -208,3 +208,11 @@ Text & titles, auto captions (on-device Whisper), AI background removal (on-devi
 3. Commit (end commit messages with the session attribution lines) and push to `main`.
 4. Watch the Actions run and fix errors until it's green.
 5. Send the owner the release link (or the APK via SendUserFile) with a short "what's new / how to use". The release asset is `Amarudu.apk`.
+
+## Stability + colour-fidelity round (v3.1, versionCode 23)
+Owner report: crashes/freezes/errors; templates & filters "disturb the original video"; quality loss.
+- **CrashLog.kt**: uncaught-exception handler → filesDir/diag/crash.txt; main-thread watchdog (4 s) → freeze.txt with main stack; 300-line ring log. On next launch a dialog offers "Share report" (ACTION_SEND). Player and export errors are logged. Ask the owner to share reports.
+- **Freeze fix**: LutLibrary no longer uses a global @Synchronized lock (GL thread was blocked behind thumbnail bakes, and 65³ Log LUTs baked on the GL thread). ConcurrentHashMap + computeIfAbsent; `getReady()` for the live preview (never blocks; bakes on "lut-bake" thread, `onReady` → redraw); export snapshot (`holder.realtime=false`) uses blocking `get()`. Project LUTs are prewarmed on composition build.
+- **Quality**: ClipTransform and CineGrade use 16-bit float intermediates in SDR too, up to ~9 MP (4K); 8K SDR stays 8-bit for memory.
+- **Templates**: "Keep my colours" (default) vs "Use template colours" pills; keep = only bars change, no grade. Camera moves gentler (push 1.07×, pan 1.08×, drift 1.03–1.05×, tilt 3°) → less upscaling softness.
+- **Filters**: picking a film LUT starts at 70 %; presets at 70 % with clarity ≤0.15, sharpen ≤0.06, grain ≤0.04. Film LUTs have skin protection (OKLab hue ≈58° ±17°: 80 % less hue/sat change, 60 % less tint).

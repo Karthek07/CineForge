@@ -371,7 +371,7 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             item { LutThumbCard(null, "None", thumb, selected = p.lutId == null && vm.lutName == null) { vm.update(vm.params.copy(lutId = null)) } }
             items(LutLibrary.FILM_LUTS) { d ->
                 LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
-                    vm.update(vm.params.copy(lutId = d.id, lutAmount = if (p.lutId == null) 1f else p.lutAmount))
+                    vm.update(vm.params.copy(lutId = d.id, lutAmount = if (p.lutId == null) 0.7f else p.lutAmount))
                 }
             }
         }

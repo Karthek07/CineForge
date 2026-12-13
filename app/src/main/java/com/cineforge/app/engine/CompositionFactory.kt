@@ -77,7 +77,7 @@ object CompositionFactory {
         val video = buildList<Effect> {
             add(ClipTransformEffect(holder, c.id, w, h))
             if (!tr.isEmpty) add(CineTransitionEffect(tr, holder))
-            add(CineGradeEffect(holder, c.id, drawBars = !overlays))
+            add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h))
             // Overlay tracks over this clip (blend modes, keys, grades), then the cinema bars.
             if (overlays) add(OverlayCompositeEffect(holder, c.id, w, h))
             // Preview only: the viewer's pinch zoom (never in the export).

@@ -40,7 +40,9 @@ class ClipTransformEffect(
     private val alphaOut: Boolean = false,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        ClipTransformProgram(useHdr, holder, clipId, outWidth, outHeight, alphaOut)
+        // 16-bit float between our passes up to 4K (no 8-bit banding / rounding between steps);
+        // 8K stays 8-bit in SDR to keep memory safe.
+        ClipTransformProgram(useHdr || outWidth.toLong() * outHeight <= 9_000_000L, holder, clipId, outWidth, outHeight, alphaOut)
 }
 
 /**

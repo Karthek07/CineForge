@@ -27,9 +27,11 @@ class CineGradeEffect(
     private val clipId: String? = null,
     /** false when the overlay compositor draws the bars (above the overlays). */
     private val drawBars: Boolean = true,
+    /** Output pixels, to choose 16-bit float output up to 4K (see ClipTransformEffect). */
+    private val outPixels: Long = 0L,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CineGradeShaderProgram(useHdr, holder, clipId, drawBars)
+        CineGradeShaderProgram(useHdr, holder, clipId, drawBars, highPrecision = useHdr || outPixels in 1..9_000_000L)
 }
 
 /** Also used directly by the overlay compositor to grade an overlay into its own framebuffer. */
@@ -38,7 +40,8 @@ internal class CineGradeShaderProgram(
     private val holder: ParamsHolder,
     private val clipId: String?,
     private val drawBars: Boolean = true,
-) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+    highPrecision: Boolean = useHdr,
+) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ highPrecision, /* texturePoolCapacity= */ 1) {
 
     private val program: GlProgram
     private val downProgram: GlProgram
@@ -370,9 +373,13 @@ internal class CineGradeShaderProgram(
     private fun newTex(): Int { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); return ids[0] }
 
     /** Creative LUT: the grade's own (built-in / imported) or else the project LUT. */
+    /** Live preview never waits for a LUT to bake; the export bakes it on the spot. */
+    private fun lutFor(id: String?): CubeLut? = if (holder.realtime) LutLibrary.getReady(id) else LutLibrary.get(id)
+
     private fun ensureLut(id: String?): Boolean {
-        val lut = LutLibrary.get(id) ?: holder.lut
-        val key = if (LutLibrary.get(id) != null) "id:$id" else "project:${holder.lutVersion}"
+        val own = lutFor(id)
+        val lut = own ?: if (id == null) holder.lut else null
+        val key = if (own != null) "id:$id" else if (id == null) "project:${holder.lutVersion}" else "none"
         if (lutTex == 0) lutTex = newTex()
         if (key != lutKey) {
             uploadLut(lutTex, lut ?: CubeLut.identity(), 1)
@@ -383,7 +390,7 @@ internal class CineGradeShaderProgram(
     }
 
     private fun ensureInLut(id: String?): Boolean {
-        val lut = LutLibrary.get(id) ?: return false
+        val lut = lutFor(id) ?: return false
         if (inLutTex == 0) inLutTex = newTex()
         if (id != inLutKey) {
             uploadLut(inLutTex, lut, 4)

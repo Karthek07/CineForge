@@ -62,6 +62,7 @@ import com.cineforge.app.engine.StabSettings
 import com.cineforge.app.engine.StabSmoother
 import com.cineforge.app.engine.StabTrack
 import com.cineforge.app.engine.Geometry
+import com.cineforge.app.engine.LutLibrary
 import com.cineforge.app.engine.OverlayRuntime
 import com.cineforge.app.engine.AutoStraighten
 import com.cineforge.app.engine.CROP_BOX_TRACKS
@@ -320,6 +321,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                CrashLog.log("player", error)
                 message = "Preview problem: ${error.errorCodeName}\n${error.message ?: ""}"
             }
         })
@@ -627,6 +629,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         holder.clipParams = holder.clipParams + p.overlays.mapNotNull { o -> o.clip.grade?.let { o.id to it } }
         holder.clipTransfer = (p.clips + p.overlays.map { it.clip }).associate { it.id to it.colorTransfer }
+        // Bake the project's LUTs in the background so the preview never waits on them.
+        LutLibrary.onReady = { viewModelScope.launch(Dispatchers.Main) { redraw() } }
+        LutLibrary.prewarm((listOf(p.grade) + (p.clips + p.overlays.map { it.clip }).mapNotNull { it.grade }).flatMap { listOf(it.lutId, it.inputLut) })
         holder.overlays = p.overlays.sortedBy { it.layer }.map { o ->
             OverlayRuntime(o, o.follow?.let { f -> synchronized(trackCache) { trackCache[f.data] } })
         }
@@ -1220,11 +1225,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * Cinematic template: grades the whole film (keeping clips' own Log conversions), sets the
      * frame lines, puts a transition on every cut, paces the clips and adds camera moves.
      */
-    fun applyTemplate(t: com.cineforge.app.ui.Template) {
+    fun applyTemplate(t: com.cineforge.app.ui.Template, keepColours: Boolean = true) {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add clips first"; return }
         val look = t.grade
-        fun lookOnto(g: GradeParams) = g.copy(
+        // "Keep my colours": only the framing (bars) changes, the picture is left exactly as shot.
+        fun lookOnto(g: GradeParams) = if (keepColours) g.copy(bars = look.bars) else g.copy(
             lutId = look.lutId, lutAmount = look.lutAmount, look = look.look, lookAmount = look.lookAmount,
             grain = look.grain, grainSize = look.grainSize, halation = look.halation, bloom = look.bloom, mist = look.mist,
             vignette = look.vignette, fade = look.fade, bars = look.bars, contrast = look.contrast, sharpen = look.sharpen, clarity = look.clarity,
@@ -1250,15 +1256,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val dir = if (i % 2 == 0) 1f else -1f
             val moveTracks: List<KeyTrack>? = when (t.moves) {
                 com.cineforge.app.ui.Moves.NONE -> null
-                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, fill * 1.15f) else k2("tx.scale", fill * 1.15f, fill))
-                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, fill * 1.16f))
-                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", fill * 1.16f, fill))
-                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", fill * 1.18f, fill * 1.18f), k2("tx.x", 0.07f * dir, -0.07f * dir))
-                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", fill * 1.06f, fill * 1.1f), k2("tx.x", -0.015f * dir, 0.015f * dir), k2("tx.y", 0.008f, -0.008f))
+                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, fill * 1.06f) else k2("tx.scale", fill * 1.06f, fill))
+                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, fill * 1.07f))
+                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", fill * 1.07f, fill))
+                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", fill * 1.08f, fill * 1.08f), k2("tx.x", 0.03f * dir, -0.03f * dir))
+                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", fill * 1.03f, fill * 1.05f), k2("tx.x", -0.01f * dir, 0.01f * dir), k2("tx.y", 0.005f, -0.005f))
                 com.cineforge.app.ui.Moves.DUTCH -> {
-                    val th = Math.toRadians(5.0)
+                    val th = Math.toRadians(3.0)
                     val cover = (kotlin.math.cos(th) + kotlin.math.sin(th) * kotlin.math.max(frameAspect, 1f / frameAspect)).toFloat() * 1.02f
-                    listOf(k2("tx.scale", fill * cover, fill * cover * 1.05f), k2("tx.rot", 5f * dir, 5f * dir))
+                    listOf(k2("tx.scale", fill * cover, fill * cover * 1.03f), k2("tx.rot", 3f * dir, 3f * dir))
                 }
             }
             if (moveTracks != null) {
@@ -2724,6 +2730,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     exporting = false
                     out.delete()
                     ExportService.stop(ctx, false)
+                    CrashLog.log("export", exportException)
                     message = "Export failed: ${exportException.errorCodeName}\n${exportException.message ?: ""}"
                 }
             })

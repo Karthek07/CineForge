@@ -22,7 +22,7 @@ import com.cineforge.app.ui.White
 
 object BuildConfigInfo {
     const val APP_NAME = "Amarudu"
-    const val VERSION = "3.0"
+    const val VERSION = "3.1"
 }
 
 class MainActivity : ComponentActivity() {
@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(applicationContext)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             CineTheme { App(vm) }
@@ -46,6 +47,29 @@ class MainActivity : ComponentActivity() {
 private fun App(vm: EditorViewModel) {
     Surface(Modifier.fillMaxSize(), color = Bg) {
         if (vm.project == null) HomeScreen(vm) else EditorScreen(vm)
+    }
+    // After a crash or freeze: offer the report (it stays on the phone unless shared).
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var report by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(CrashLog.pendingReport()) }
+    report?.let { r ->
+        AlertDialog(
+            onDismissRequest = { CrashLog.clearReports(); report = null },
+            containerColor = PanelBg,
+            title = { Text(if (r.contains("FREEZE")) "Amarudu froze last time" else "Amarudu closed unexpectedly", color = White) },
+            text = { Text("A report was saved on your phone. Share it with Claude so the exact cause can be fixed.", color = Muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu report")
+                        putExtra(android.content.Intent.EXTRA_TEXT, r)
+                    }
+                    ctx.startActivity(android.content.Intent.createChooser(send, "Share report"))
+                    CrashLog.clearReports(); report = null
+                }) { Text("Share report", color = White) }
+            },
+            dismissButton = { TextButton(onClick = { CrashLog.clearReports(); report = null }) { Text("Dismiss", color = Muted) } },
+        )
     }
     vm.message?.let { msg ->
         AlertDialog(

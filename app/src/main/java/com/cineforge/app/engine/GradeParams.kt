@@ -104,6 +104,8 @@ class ParamsHolder {
     @Volatile var overlays: List<OverlayRuntime> = emptyList()
     /** Preview only: overlay shown as its key matte (white = kept). */
     @Volatile var matteOverlayId: String? = null
+    /** True for the live preview holder; the export snapshot is false (blocking work allowed). */
+    @Volatile var realtime: Boolean = true
     /** Preview only: viewer zoom (z, panX, panY in frame fractions). Never copied to the export. */
     @Volatile var viewZoom: FloatArray = floatArrayOf(1f, 0f, 0f)
     /** Preview only: clip shown uncropped (whole warped picture) while the crop editor is open. */
@@ -216,6 +218,7 @@ class ParamsHolder {
         it.anim = anim
         it.lut = lut
         it.clipTransfer = clipTransfer
+        it.realtime = false
         it.lutVersion = lutVersion
         it.hdrWhite = hdrWhite
         it.overlays = overlays
