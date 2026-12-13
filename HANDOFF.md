@@ -235,4 +235,5 @@ Owner report: crashes/freezes/errors; templates & filters "disturb the original 
 
 ## v3.5 (versionCode 27): template effects visible again
 - Owner: "I don't see any effects" with single-clip templates. Now "This clip" also sets the template's transitions into and out of the clip; speed (slow-mo) restored (no trimming, in/out kept); moves stronger (alternate/push/pull 1.10–1.11×, pan 1.12× ±4.5 %, drift 1.05→1.09, dutch 4°); sunny bloom = 0.08 + 1.6×, halation ×1.5, vignette 0.1. Beach Escape / Sunset Chaser / Peach Dream at 0.75× speed.
-- Template.effects() lists moves/transitions/slow-mo/glow on each card and in the confirmation message.
+- Template effects (TemplateFx.effects()) list moves/transitions/slow-mo/glow on each card and in the confirmation message.
+- **Adjust after applying** (owner request): VM keeps `appliedTemplate` (template, target, base project, TemplateTweak). Templates panel shows an "Adjust · name" card: Colour, Camera move (0–200 %), Speed, Glow, Halation, Mist, Vignette, Grain, Transition type (template's / none / 10 types), Transition length, bars. `tuneTemplate` rebuilds from the base project with `commit(undoable=false)` → one undo still returns to before the template. Any other undoable commit or undo clears tuning.

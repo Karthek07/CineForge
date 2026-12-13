@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -280,6 +281,7 @@ fun ReframePanel(vm: EditorViewModel) {
 /** Camera move a template puts on every clip. */
 enum class Moves { NONE, ALTERNATE, PUSH_IN, PULL_OUT, PAN, DRIFT, DUTCH }
 
+object TemplateFx {
 /** What a template adds besides colour, in words (card + confirmation). */
 fun Template.effects(): String = buildList {
     when (moves) {
@@ -298,6 +300,7 @@ fun Template.effects(): String = buildList {
     if (grade.mist > 0.03f) add("mist")
     if (grade.grain > 0.03f) add("grain")
 }.joinToString(" · ")
+}
 
 class Template(
     val name: String,
@@ -544,6 +547,7 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
             "Tap a template to apply it to ${if (whole) "the whole video" else "the selected clip (or the one under the playhead)"}. Your footage is never cut or moved. Undo puts it back.",
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
         )
+        vm.appliedTemplate?.let { TemplateAdjust(vm, it) }
         Row(Modifier.padding(start = 12.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("This clip", !whole) { whole = false }
             Pill("Whole video", whole) { whole = true }
@@ -576,11 +580,59 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
                             Text(t.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
                             Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 2, modifier = Modifier.padding(top = 3.dp))
                             Spacer(Modifier.weight(1f))
-                            Text(t.effects(), fontSize = 10.sp, color = Dim, maxLines = 1)
+                            Text(with(TemplateFx) { t.effects() }, fontSize = 10.sp, color = Dim, maxLines = 1)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+
+/** Fine-tune the template just applied: every effect it added, live on the preview. */
+@Composable
+private fun TemplateAdjust(vm: EditorViewModel, a: EditorViewModel.AppliedTemplate) {
+    var k by remember(a.template.name, a.targetId) { mutableStateOf(a.tweak) }
+    fun push(n: EditorViewModel.TemplateTweak) { k = n; vm.tuneTemplate(n) }
+    Column(
+        Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp)).background(ChipBg).padding(vertical = 10.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Adjust · ${a.template.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White)
+                Text(if (a.targetId != null) "This clip" else "Whole video", fontSize = 11.sp, color = Muted)
+            }
+            Text("Done", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { vm.closeTemplateTuning() }.padding(horizontal = 12.dp, vertical = 6.dp))
+        }
+        // Sliders move freely; the video is rebuilt when the finger lifts.
+        var draft by remember(a.template.name, a.targetId) { mutableStateOf(k) }
+        ValueSlider("Colour", "${(draft.colour * 100).toInt()}%", draft.colour, 0f..1f, onFinished = { push(draft) }) { draft = draft.copy(colour = it) }
+        ValueSlider("Camera move", if (draft.motion < 0.01f) "Off" else "${(draft.motion * 100).toInt()}%", draft.motion, 0f..2f, onFinished = { push(draft) }) { draft = draft.copy(motion = it) }
+        ValueSlider("Speed", "%.2fx".format(draft.speed), draft.speed, 0.25f..2f, onFinished = { push(draft) }) { draft = draft.copy(speed = it) }
+        ValueSlider("Glow", "${(draft.glow / 0.6f * 100).toInt()}", draft.glow, 0f..0.6f, onFinished = { push(draft) }) { draft = draft.copy(glow = it) }
+        ValueSlider("Halation", "${(draft.halation / 0.5f * 100).toInt()}", draft.halation, 0f..0.5f, onFinished = { push(draft) }) { draft = draft.copy(halation = it) }
+        ValueSlider("Mist", "${(draft.mist / 0.5f * 100).toInt()}", draft.mist, 0f..0.5f, onFinished = { push(draft) }) { draft = draft.copy(mist = it) }
+        ValueSlider("Vignette", "${(draft.vignette / 0.6f * 100).toInt()}", draft.vignette, 0f..0.6f, onFinished = { push(draft) }) { draft = draft.copy(vignette = it) }
+        ValueSlider("Grain", "${(draft.grain / 0.3f * 100).toInt()}", draft.grain, 0f..0.3f, onFinished = { push(draft) }) { draft = draft.copy(grain = it) }
+        Text("Transition", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 4.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Template's", draft.transitionType == null) { draft = draft.copy(transitionType = null); push(draft) }
+            Pill("None", draft.transitionType == "none") { draft = draft.copy(transitionType = "none"); push(draft) }
+            listOf(TransitionType.LUMA, TransitionType.LIGHT_LEAK, TransitionType.FLARE, TransitionType.FLASH, TransitionType.WHIP,
+                TransitionType.ZOOM_PUNCH, TransitionType.PUSH, TransitionType.FILM_BURN, TransitionType.DEFOCUS, TransitionType.GLASS).forEach { tt ->
+                Pill(tt.label, draft.transitionType == tt.id) { draft = draft.copy(transitionType = tt.id); push(draft) }
+            }
+        }
+        val tl = if (draft.transitionMs > 0) draft.transitionMs / 1000f else 0.7f
+        ValueSlider("Transition length", "%.1f s".format(tl), tl, 0.2f..2f, onFinished = { push(draft) }) {
+            draft = draft.copy(transitionMs = (it * 1000).toLong())
+        }
+        Row(Modifier.padding(start = 14.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Keep my frame", !draft.bars) { draft = draft.copy(bars = false); push(draft) }
+            Pill("Cinema bars", draft.bars) { draft = draft.copy(bars = true); push(draft) }
         }
     }
 }

@@ -239,6 +239,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val undoStack = ArrayDeque<Project>()
     private val redoStack = ArrayDeque<Project>()
     private var lastGradeUndoAt = 0L
+    var appliedTemplate by mutableStateOf<AppliedTemplate?>(null)
+        private set
 
     // export
     var exportShortSide by mutableIntStateOf(2160)
@@ -500,6 +502,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun commit(newProject: Project, rebuild: Boolean = true, undoable: Boolean = true) {
         val old = project ?: return
         if (undoable) {
+            // Any other edit ends template tuning, so tuning can never overwrite later work.
+            appliedTemplate = null
             undoStack.addLast(old)
             if (undoStack.size > 60) undoStack.removeFirst()
             redoStack.clear()
@@ -520,6 +524,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun undo() {
+        appliedTemplate = null
         val cur = project ?: return
         val prev = undoStack.removeLastOrNull() ?: return
         redoStack.addLast(cur)
@@ -1275,74 +1280,118 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         return p.clips.firstOrNull { playheadInside(it) } ?: p.clips.lastOrNull()
     }
 
+    /** The template just applied, kept so its effects can be fine-tuned afterwards. */
+    class AppliedTemplate(
+        val template: com.cineforge.app.ui.Template,
+        val keepColours: Boolean,
+        val targetId: String?,
+        val base: Project,
+        val tweak: TemplateTweak,
+    )
+
+    /** Everything the user can retune after applying a template. */
+    data class TemplateTweak(
+        val colour: Float,       // look strength 0..1
+        val glow: Float,
+        val halation: Float,
+        val mist: Float,
+        val vignette: Float,
+        val grain: Float,
+        val motion: Float,       // camera-move amount, 1 = template default, 0 = none
+        val speed: Float,
+        val transitionType: String?,  // null = template's own
+        val transitionMs: Long,       // 0 = template's own
+        val bars: Boolean,
+    )
+
     /**
      * Applies a template to one clip (the selected / playhead clip) or the whole video.
-     * Never trims or re-times footage, so the video stays exactly where it is.
+     * Never trims footage, so the video stays exactly where it is.
      */
     fun applyTemplate(t: com.cineforge.app.ui.Template, keepColours: Boolean = false, cinemaBars: Boolean = false, wholeVideo: Boolean = false) {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add clips first"; return }
         val target = if (wholeVideo) null else (templateTarget() ?: return)
+        val g = t.grade
+        val tweak = TemplateTweak(
+            colour = if (keepColours) 0f else g.lutAmount, glow = g.bloom, halation = g.halation, mist = g.mist,
+            vignette = g.vignette, grain = g.grain, motion = 1f, speed = t.speed,
+            transitionType = null, transitionMs = 0L, bars = cinemaBars,
+        )
+        lastGradeUndoAt = 0L
+        commit(buildTemplate(p, t, keepColours, target?.id, tweak))
+        appliedTemplate = AppliedTemplate(t, keepColours, target?.id, p, tweak)
+        val fx = with(com.cineforge.app.ui.TemplateFx) { t.effects() }.ifEmpty { "colour" }
+        message = (if (target != null) "${t.name} on this clip" else "${t.name} on the whole video") + "\n$fx\n" +
+            (if (target != null && t.transitions.isNotEmpty() && p.clips.size < 2) "Transitions show when there's a clip before or after it.\n" else "") +
+            "Fine-tune it under Adjust in the Templates panel."
+    }
+
+    /** Re-applies the last template with new settings (one undo still goes back to before it). */
+    fun tuneTemplate(tweak: TemplateTweak) {
+        val a = appliedTemplate ?: return
+        val cur = project ?: return
+        // Only while nothing else was edited since (otherwise we'd wipe those edits).
+        if (cur.clips.map { it.id } != a.base.clips.map { it.id }) { appliedTemplate = null; return }
+        appliedTemplate = AppliedTemplate(a.template, a.keepColours, a.targetId, a.base, tweak)
+        commit(buildTemplate(a.base, a.template, a.keepColours, a.targetId, tweak), undoable = false)
+    }
+
+    fun closeTemplateTuning() { appliedTemplate = null }
+
+    private fun buildTemplate(p: Project, t: com.cineforge.app.ui.Template, keepColours: Boolean, targetId: String?, k: TemplateTweak): Project {
         val look = t.grade
-        // "Keep my colours": only the framing (bars) changes, the picture is left exactly as shot.
-        fun lookOnto(g: GradeParams) = (if (keepColours) g else g.copy(
-            lutId = look.lutId, lutAmount = look.lutAmount, look = look.look, lookAmount = look.lookAmount,
-            grain = look.grain, grainSize = look.grainSize, halation = look.halation, bloom = look.bloom, mist = look.mist,
-            vignette = look.vignette, fade = look.fade, bars = look.bars, contrast = look.contrast, sharpen = look.sharpen, clarity = look.clarity,
-        )).copy(bars = if (cinemaBars) look.bars else 0f)
+        fun lookOnto(g: GradeParams) = (if (keepColours && k.colour <= 0f) g else g.copy(
+            lutId = look.lutId, lutAmount = k.colour, look = look.look, lookAmount = look.lookAmount * k.colour,
+            grainSize = look.grainSize, fade = look.fade, contrast = look.contrast, sharpen = look.sharpen, clarity = look.clarity,
+        )).copy(bloom = k.glow, halation = k.halation, mist = k.mist, vignette = k.vignette, grain = k.grain,
+            bars = if (k.bars) (if (look.bars > 0f) look.bars else 2.39f) else 0f)
         var i = 0
         val (cwT, chT) = CompositionFactory.canvasSize(p.aspect, 1080)
         val frameAspect = cwT.toFloat() / chT
+        val m = k.motion
         val clips = p.clips.map { c ->
-            if (target != null && c.id != target.id) return@map c
+            if (targetId != null && c.id != targetId) return@map c
             var cc = c
             // Slow motion is an effect, not a cut: the clip keeps its in/out points.
-            if (t.speed != 1f && !c.isImage) cc = cc.copy(speed = t.speed)
-            // One clip: it gets the look as its own grade; whole video: the project grade carries it.
-            cc = if (target != null) cc.copy(grade = lookOnto(cc.grade ?: p.grade)) else cc.copy(grade = cc.grade?.let(::lookOnto))
-            // Camera moves (slow, smooth; scales stay above "fill" so the frame is always covered).
+            if (!c.isImage && k.speed != c.speed) cc = cc.copy(speed = k.speed)
+            cc = if (targetId != null) cc.copy(grade = lookOnto(cc.grade ?: p.grade)) else cc.copy(grade = cc.grade?.let(::lookOnto))
             val fill = fillScale(cc)
             val a = cc.sourceUsAt(0); val b = cc.sourceUsAt(cc.lengthMs)
             fun k2(id: String, v0: Float, v1: Float) = KeyTrack(id, listOf(Keyframe(a, v0, Ease.SMOOTH), Keyframe(b, v1, Ease.SMOOTH)))
+            fun z(f: Float) = fill * (1f + f * m)
             val dir = if (i % 2 == 0) 1f else -1f
-            val moveTracks: List<KeyTrack>? = when (t.moves) {
+            val moveTracks: List<KeyTrack>? = if (m <= 0.001f) null else when (t.moves) {
                 com.cineforge.app.ui.Moves.NONE -> null
-                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, fill * 1.1f) else k2("tx.scale", fill * 1.1f, fill))
-                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, fill * 1.11f))
-                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", fill * 1.11f, fill))
-                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", fill * 1.12f, fill * 1.12f), k2("tx.x", 0.045f * dir, -0.045f * dir))
-                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", fill * 1.05f, fill * 1.09f), k2("tx.x", -0.018f * dir, 0.018f * dir), k2("tx.y", 0.008f, -0.008f))
+                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, z(0.1f)) else k2("tx.scale", z(0.1f), fill))
+                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, z(0.11f)))
+                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", z(0.11f), fill))
+                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", z(0.12f), z(0.12f)), k2("tx.x", 0.045f * m * dir, -0.045f * m * dir))
+                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", z(0.05f), z(0.09f)), k2("tx.x", -0.018f * m * dir, 0.018f * m * dir), k2("tx.y", 0.008f * m, -0.008f * m))
                 com.cineforge.app.ui.Moves.DUTCH -> {
-                    val th = Math.toRadians(4.0)
+                    val deg = 4.0 * m
+                    val th = Math.toRadians(deg)
                     val cover = (kotlin.math.cos(th) + kotlin.math.sin(th) * kotlin.math.max(frameAspect, 1f / frameAspect)).toFloat() * 1.02f
-                    listOf(k2("tx.scale", fill * cover, fill * cover * 1.03f), k2("tx.rot", 4f * dir, 4f * dir))
+                    listOf(k2("tx.scale", fill * cover, fill * cover * (1f + 0.03f * m)), k2("tx.rot", deg.toFloat() * dir, deg.toFloat() * dir))
                 }
             }
-            if (moveTracks != null) {
-                val ids = setOf("tx.scale", "tx.x", "tx.y", "tx.rot")
-                cc = cc.copy(keyframes = cc.keyframes.filterNot { it.id in ids } + moveTracks)
-            }
+            val ids = setOf("tx.scale", "tx.x", "tx.y", "tx.rot")
+            cc = cc.copy(keyframes = cc.keyframes.filterNot { it.id in ids } + (moveTracks ?: emptyList()))
             i++
             cc
         }
-        val transitions = if (target != null) {
-            // One clip: the template's transitions go into and out of it.
-            val idx = clips.indexOfFirst { it.id == target.id }
+        val types = if (k.transitionType == "none") emptyList()
+            else if (k.transitionType != null) listOf(Triple(k.transitionType, if (k.transitionMs > 0) k.transitionMs else 700L, 0))
+            else t.transitions.map { Triple(it.first.id, if (k.transitionMs > 0) k.transitionMs else it.second, it.third) }
+        fun trans(k0: Int, id: String) = types[k0 % types.size].let { Transition(clipId = id, type = it.first, durationMs = it.second, direction = it.third) }
+        val transitions = if (targetId != null) {
+            val idx = clips.indexOfFirst { it.id == targetId }
             val ids = listOfNotNull(clips.getOrNull(idx)?.id?.takeIf { idx > 0 }, clips.getOrNull(idx + 1)?.id)
-            if (t.transitions.isEmpty()) p.transitions
-            else p.transitions.filterNot { it.clipId in ids } + ids.mapIndexed { k, id ->
-                val type = t.transitions[k % t.transitions.size]
-                Transition(clipId = id, type = type.first.id, durationMs = type.second, direction = type.third)
-            }
-        } else if (t.transitions.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k, c ->
-                val type = t.transitions[k % t.transitions.size]
-                Transition(clipId = c.id, type = type.first.id, durationMs = type.second, direction = type.third)
-            }
-        lastGradeUndoAt = 0L
-        commit(p.copy(clips = clips, grade = if (target != null) p.grade else lookOnto(p.grade), transitions = transitions))
-        val fx = t.effects().ifEmpty { "colour" }
-        message = (if (target != null) "${t.name} on this clip" else "${t.name} on the whole video") + "\n$fx\nPlay the clip to see the moves" +
-            (if (target != null && t.transitions.isNotEmpty() && p.clips.size < 2) ". Transitions show when there's a clip before or after it" else "") + ". Undo to go back."
+            if (k.transitionType == "none") p.transitions.filterNot { it.clipId in ids }
+            else if (types.isEmpty()) p.transitions
+            else p.transitions.filterNot { it.clipId in ids } + ids.mapIndexed { k0, id -> trans(k0, id) }
+        } else if (types.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k0, c -> trans(k0, c.id) }
+        return p.copy(clips = clips, grade = if (targetId != null) p.grade else lookOnto(p.grade), transitions = transitions)
     }
 
     fun resetTransform() {
