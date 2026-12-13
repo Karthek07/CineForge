@@ -1268,9 +1268,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * Cinematic template: grades the whole film (keeping clips' own Log conversions), sets the
      * frame lines, puts a transition on every cut, paces the clips and adds camera moves.
      */
-    fun applyTemplate(t: com.cineforge.app.ui.Template, keepColours: Boolean = true, cinemaBars: Boolean = false) {
+    /** The main-track clip a template goes on: the selected one, else the one under the playhead. */
+    fun templateTarget(): VideoClip? {
+        val p = project ?: return null
+        selectedClip?.let { c -> if (p.clips.any { it.id == c.id }) return c }
+        return p.clips.firstOrNull { playheadInside(it) } ?: p.clips.lastOrNull()
+    }
+
+    /**
+     * Applies a template to one clip (the selected / playhead clip) or the whole video.
+     * Never trims or re-times footage, so the video stays exactly where it is.
+     */
+    fun applyTemplate(t: com.cineforge.app.ui.Template, keepColours: Boolean = false, cinemaBars: Boolean = false, wholeVideo: Boolean = false) {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add clips first"; return }
+        val target = if (wholeVideo) null else (templateTarget() ?: return)
         val look = t.grade
         // "Keep my colours": only the framing (bars) changes, the picture is left exactly as shot.
         fun lookOnto(g: GradeParams) = (if (keepColours) g else g.copy(
@@ -1282,16 +1294,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val (cwT, chT) = CompositionFactory.canvasSize(p.aspect, 1080)
         val frameAspect = cwT.toFloat() / chT
         val clips = p.clips.map { c ->
+            if (target != null && c.id != target.id) return@map c
             var cc = c
-            if (t.speed != 1f && !c.isImage) cc = cc.copy(speed = t.speed)
-            // Pacing: long clips are cut to the template's beat, around their middle.
-            if (t.maxClipMs > 0 && cc.lengthMs > t.maxClipMs + 300) {
-                val keep = (t.maxClipMs * (if (cc.isImage) 1f else cc.speed)).toLong()
-                val mid = (cc.startMs + cc.endMs) / 2
-                val s0 = (mid - keep / 2).coerceAtLeast(cc.startMs)
-                cc = cc.copy(startMs = s0, endMs = (s0 + keep).coerceAtMost(cc.endMs))
-            }
-            cc = cc.copy(grade = cc.grade?.let(::lookOnto))
+            // One clip: it gets the look as its own grade; whole video: the project grade carries it.
+            cc = if (target != null) cc.copy(grade = lookOnto(cc.grade ?: p.grade)) else cc.copy(grade = cc.grade?.let(::lookOnto))
             // Camera moves (slow, smooth; scales stay above "fill" so the frame is always covered).
             val fill = fillScale(cc)
             val a = cc.sourceUsAt(0); val b = cc.sourceUsAt(cc.lengthMs)
@@ -1317,13 +1323,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             i++
             cc
         }
-        val transitions = if (t.transitions.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k, c ->
-            val type = t.transitions[k % t.transitions.size]
-            Transition(clipId = c.id, type = type.first.id, durationMs = type.second, direction = type.third)
-        }
+        val transitions = if (target != null) p.transitions
+            else if (t.transitions.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k, c ->
+                val type = t.transitions[k % t.transitions.size]
+                Transition(clipId = c.id, type = type.first.id, durationMs = type.second, direction = type.third)
+            }
         lastGradeUndoAt = 0L
-        commit(p.copy(clips = clips, grade = lookOnto(p.grade), transitions = transitions))
-        message = "${t.name} applied — undo to go back"
+        commit(p.copy(clips = clips, grade = if (target != null) p.grade else lookOnto(p.grade), transitions = transitions))
+        message = if (target != null) "${t.name} applied to this clip — undo to go back" else "${t.name} applied to the whole video — undo to go back"
     }
 
     fun resetTransform() {

@@ -227,3 +227,8 @@ Owner report: crashes/freezes/errors; templates & filters "disturb the original 
 - Error dialog has "Share report" (error/stall/crash/freeze reports via ACTION_SEND).
 - Perf: Timeline no longer reads vm.positionMs in composition (snapshotFlow) — it was recomposing the whole timeline 25×/s during playback. ClipTransform `uFast` (preview): max 4 taps when downscaling 4K/8K (export keeps 16).
 - Templates: bars only with the new "Cinema bars" pill (default "Keep my frame"), so 16:9 etc. stay as they are.
+
+## v3.4 (versionCode 26): templates apply in place + Sunny & vivid
+- Owner: templates "randomly apply somewhere between the video" — cause: pacing trimmed every long clip to its middle (maxClipMs). Templates now NEVER trim or re-time footage (maxClipMs/speed ignored). Scope pills: "This clip" (default: selected main-track clip, else clip under playhead) / "Whole video" (project grade + transitions).
+- Owner finds the old templates outdated; wants colourful, sunny, shiny. 12 new film LUTs `vivid.*` (Sunkissed, Tropical, Golden Glow, Vivid Pop, Mediterranean, Sunset Fire, Bright & Airy, Citrus, Candy, Peach Glow, Ocean Blue, Sunshine HDR) with skin protection; 12 templates in new first category "Sunny & vivid" (no grain, clarity ≤0.1, bloom/halation for shine).
+- Colour pill default is now "Template colours" (owner wants colour). Template cards show the look on the project's own frame (rememberLutThumb).

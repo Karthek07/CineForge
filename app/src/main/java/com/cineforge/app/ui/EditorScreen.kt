@@ -740,7 +740,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.TRANSFORM -> vm.selectedClip?.let { c -> PanelShell("Transform · keyframes", reset, onDone) { TransformPanel(vm, c) } }
         Tool.STABILIZE -> vm.selectedClip?.let { c -> PanelShell("Stabilize · ${vm.gradeTargetLabel}", reset, onDone) { StabilizePanel(vm, c) } }
         Tool.REFRAME -> vm.selectedClip?.let { PanelShell("Auto-reframe", reset, onDone) { ReframePanel(vm) } }
-        Tool.TEMPLATES -> PanelShell("Cinematic templates", reset, onDone) { TemplatesPanel(vm) }
+        Tool.TEMPLATES -> PanelShell("Templates", reset, onDone) { TemplatesPanel(vm, thumb) }
         Tool.OVERLAY -> vm.selectedOverlay?.let { o -> PanelShell("Overlay · blend · animation", reset, onDone) { OverlayPanel(vm, o) } }
         Tool.KEY -> vm.selectedOverlay?.let { o -> PanelShell("Green screen", reset, onDone) { KeyPanel(vm, o) } }
         Tool.SHAPE -> vm.selectedOverlay?.let { o -> PanelShell("Shape · border · shadow", reset, onDone) { ShapePanel(vm, o) } }

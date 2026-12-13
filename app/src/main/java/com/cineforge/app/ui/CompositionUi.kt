@@ -301,10 +301,39 @@ private fun look(lut: String, clarity: Float = 0.2f, sharpen: Float = 0.1f, grai
     GradeParams(lutId = lut, clarity = clarity, sharpen = sharpen, grain = grain, vignette = vignette, bars = bars,
         halation = halation, bloom = bloom, mist = mist, contrast = contrast)
 
-val TEMPLATE_CATEGORIES = listOf("Film", "Trailer & action", "Travel & vlog", "Music & social", "Mood & genre",
+val TEMPLATE_CATEGORIES = listOf("Sunny & vivid", "Film", "Trailer & action", "Travel & vlog", "Music & social", "Mood & genre",
     "Celebration", "Fitness & sport", "Brand & product", "Retro & stylized", "Night & neon", "Nature & seasons")
 
+/** Bright looks: no grain, light clarity, a touch of glow for shine. */
+private fun sunny(lut: String, bloom: Float = 0.06f, halation: Float = 0f, mist: Float = 0f, clarity: Float = 0.08f) =
+    look(lut, clarity = clarity, sharpen = 0.04f, grain = 0f, bloom = bloom, halation = halation, mist = mist)
+
 val TEMPLATES = listOf(
+    // ---------------------------------------------------------------- Sunny & vivid
+    Template("Summer Day", "Warm sunshine, lush colour, glowing skin, gentle drift.",
+        sunny("vivid.sunkissed", bloom = 0.08f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 600L)), "Sunny & vivid"),
+    Template("Beach Escape", "Turquoise water, green palms, warm sand. Slow push-ins.",
+        sunny("vivid.tropical"), 0L, Moves.PUSH_IN, listOf(tr(TT.LIGHT_LEAK, 800L)), "Sunny & vivid"),
+    Template("Golden Hour Glow", "Amber sun, soft highlight glow, warm and rich.",
+        sunny("vivid.golden", bloom = 0.1f, halation = 0.06f), 0L, Moves.DRIFT, listOf(tr(TT.FLARE, 800L)), "Sunny & vivid"),
+    Template("Colour Pop", "Punchy, clean, full-strength colour with crisp whites.",
+        sunny("vivid.pop", bloom = 0.03f, clarity = 0.1f), 0L, Moves.ALTERNATE, emptyList(), "Sunny & vivid"),
+    Template("Riviera", "Deep azure sky and sea, sun-white walls, slow pans.",
+        sunny("vivid.azure"), 0L, Moves.PAN, listOf(tr(TT.PUSH, 600L)), "Sunny & vivid"),
+    Template("Sunset Chaser", "Blazing orange-pink sky, warm glow, violet shadows.",
+        sunny("vivid.sunset", bloom = 0.12f, halation = 0.08f), 0L, Moves.PULL_OUT, listOf(tr(TT.LIGHT_LEAK, 900L)), "Sunny & vivid"),
+    Template("Bright Morning", "Light, fresh and airy with soft pastel colour.",
+        sunny("vivid.airy", bloom = 0.04f, mist = 0.08f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 700L)), "Sunny & vivid"),
+    Template("Fresh Citrus", "Lemon-lime greens and bright summer yellows.",
+        sunny("vivid.citrus"), 0L, Moves.ALTERNATE, listOf(tr(TT.WHIP, 350L)), "Sunny & vivid"),
+    Template("Candy Pop", "Playful pink and aqua, glossy and bright.",
+        sunny("vivid.candy", bloom = 0.08f), 0L, Moves.ALTERNATE, listOf(tr(TT.ZOOM_PUNCH, 350L)), "Sunny & vivid"),
+    Template("Peach Dream", "Soft peach light, creamy skin, dreamy glow.",
+        sunny("vivid.peach", bloom = 0.06f, mist = 0.12f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 900L)), "Sunny & vivid"),
+    Template("Ocean Drive", "Clear teal water, bright blue sky, warm skin, smooth pans.",
+        sunny("vivid.ocean"), 0L, Moves.PAN, listOf(tr(TT.WHIP, 400L)), "Sunny & vivid"),
+    Template("Sunshine Shine", "Sun-drenched and glossy with sparkling highlights.",
+        sunny("vivid.shine", bloom = 0.14f, halation = 0.04f), 0L, Moves.PUSH_IN, listOf(tr(TT.FLASH, 300L)), "Sunny & vivid"),
     // ---------------------------------------------------------------- Film
     Template("Film intro", "Elegant 5 s shots, dissolves through black, print-film colour, scope bars.",
         look("film.print", halation = 0.1f, bars = 2.39f), 5000L, Moves.ALTERNATE, listOf(tr(TT.LUMA, 1200L)), "Film"),
@@ -487,17 +516,22 @@ val TEMPLATES = listOf(
 )
 
 @Composable
-fun TemplatesPanel(vm: EditorViewModel) {
-    var keep by remember { mutableStateOf(true) }
+fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.ImageBitmap? = null) {
+    var keep by remember { mutableStateOf(false) }
     var bars by remember { mutableStateOf(false) }
+    var whole by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
         Text(
-            "One tap edits the whole film: frame, pacing, transitions and camera moves. Undo puts it back.",
+            "Tap a template to apply it to ${if (whole) "the whole video" else "the selected clip (or the one under the playhead)"}. Your footage is never cut or moved. Undo puts it back.",
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
         )
         Row(Modifier.padding(start = 12.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("This clip", !whole) { whole = false }
+            Pill("Whole video", whole) { whole = true }
+        }
+        Row(Modifier.padding(start = 12.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Template colours", !keep) { keep = false }
             Pill("Keep my colours", keep) { keep = true }
-            Pill("Use template colours", !keep) { keep = false }
         }
         Row(Modifier.padding(start = 12.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Keep my frame (${vm.project?.aspect ?: "16:9"})", !bars) { bars = false }
@@ -508,15 +542,21 @@ fun TemplatesPanel(vm: EditorViewModel) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TEMPLATES.filter { it.category == cat }.forEach { t ->
                     Column(
-                        Modifier.width(168.dp).height(118.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg)
-                            .clickable { vm.applyTemplate(t, keep, bars) }.padding(12.dp),
+                        Modifier.width(168.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg)
+                            .clickable { vm.applyTemplate(t, keep, bars, whole) },
                     ) {
-                        Text(t.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
-                        Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 3, modifier = Modifier.padding(top = 4.dp))
-                        Spacer(Modifier.weight(1f))
-                        val pace = if (t.maxClipMs > 0) "%.1f s shots".format(t.maxClipMs / 1000f) else "your lengths"
-                        val slow = if (t.speed < 1f) " · slow-mo" else ""
-                        Text(pace + slow, fontSize = 10.sp, color = Dim, maxLines = 1)
+                        // The look on your own frame (the original when "Keep my colours" is on).
+                        val img = rememberLutThumb(thumb, if (keep) null else t.grade.lutId)
+                        Box(Modifier.width(168.dp).height(84.dp).background(Color(0xFF1A1A1A))) {
+                            if (img != null) androidx.compose.foundation.Image(
+                                img, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Column(Modifier.height(78.dp).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                            Text(t.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
+                            Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 2, modifier = Modifier.padding(top = 3.dp))
+                        }
                     }
                 }
             }
