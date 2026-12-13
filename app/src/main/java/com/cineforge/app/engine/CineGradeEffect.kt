@@ -31,7 +31,7 @@ class CineGradeEffect(
     private val outPixels: Long = 0L,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CineGradeShaderProgram(useHdr, holder, clipId, drawBars, highPrecision = useHdr || outPixels in 1..9_000_000L)
+        CineGradeShaderProgram(useHdr, holder, clipId, drawBars, highPrecision = useHdr)
 }
 
 /** Also used directly by the overlay compositor to grade an overlay into its own framebuffer. */

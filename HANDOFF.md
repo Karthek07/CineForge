@@ -213,6 +213,10 @@ Text & titles, auto captions (on-device Whisper), AI background removal (on-devi
 Owner report: crashes/freezes/errors; templates & filters "disturb the original video"; quality loss.
 - **CrashLog.kt**: uncaught-exception handler → filesDir/diag/crash.txt; main-thread watchdog (4 s) → freeze.txt with main stack; 300-line ring log. On next launch a dialog offers "Share report" (ACTION_SEND). Player and export errors are logged. Ask the owner to share reports.
 - **Freeze fix**: LutLibrary no longer uses a global @Synchronized lock (GL thread was blocked behind thumbnail bakes, and 65³ Log LUTs baked on the GL thread). ConcurrentHashMap + computeIfAbsent; `getReady()` for the live preview (never blocks; bakes on "lut-bake" thread, `onReady` → redraw); export snapshot (`holder.realtime=false`) uses blocking `get()`. Project LUTs are prewarmed on composition build.
-- **Quality**: ClipTransform and CineGrade use 16-bit float intermediates in SDR too, up to ~9 MP (4K); 8K SDR stays 8-bit for memory.
+- ~~16-bit intermediates in SDR~~ REVERTED in v3.2: Media3 uses a GLES2 context for SDR, RGBA16F textures fail → ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED on every frame. Never enable high precision when useHdr=false.
 - **Templates**: "Keep my colours" (default) vs "Use template colours" pills; keep = only bars change, no grade. Camera moves gentler (push 1.07×, pan 1.08×, drift 1.03–1.05×, tilt 3°) → less upscaling softness.
 - **Filters**: picking a film LUT starts at 70 %; presets at 70 % with clarity ≤0.15, sharpen ≤0.06, grain ≤0.04. Film LUTs have skin protection (OKLab hue ≈58° ±17°: 80 % less hue/sat change, 60 % less tint).
+
+## v3.2 (versionCode 24) hotfix
+- Reverted SDR float textures (see above) — fixed "Preview problem: VIDEO_FRAME_PROCESSING_FAILED".
+- onPlayerError: auto-recovers once per 15 s (stop + rebuild at same position); otherwise the message shows the root cause class + message.

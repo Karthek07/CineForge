@@ -301,6 +301,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var redrawJob: Job? = null
     private var redrawPending = false
     private var compositionSet = false
+    private var lastAutoRecover = 0L
 
     // stabilization state (declared early: syncHolder reads it)
     /** Analysis progress (0..1) of clips being analysed, by clip id. */
@@ -322,7 +323,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
             override fun onPlayerError(error: PlaybackException) {
                 CrashLog.log("player", error)
-                message = "Preview problem: ${error.errorCodeName}\n${error.message ?: ""}"
+                // Recover by itself once (rebuild the preview at the same spot) before bothering the user.
+                val now = System.currentTimeMillis()
+                if (now - lastAutoRecover > 15_000) {
+                    lastAutoRecover = now
+                    viewModelScope.launch { delay(150); player.stop(); compositionSet = false; rebuild(positionMs) }
+                    return
+                }
+                var c: Throwable? = error.cause; var root: Throwable = error
+                while (c != null) { root = c; c = c.cause }
+                message = "Preview problem: ${error.errorCodeName}\n${root.javaClass.simpleName}: ${root.message ?: ""}\nTap OK, then press play to retry."
             }
         })
         viewModelScope.launch {
