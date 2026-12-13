@@ -213,6 +213,8 @@ val GRADE_CHANNELS: Map<String, Channel<GradeParams>> = listOf<Channel<GradePara
     Channel("mist", "Pro-Mist", get = { it.mist }, set = { p, v -> p.copy(mist = v) }),
     Channel("fade", "Fade", get = { it.fade }, set = { p, v -> p.copy(fade = v) }),
     Channel("vignette", "Vignette", get = { it.vignette }, set = { p, v -> p.copy(vignette = v) }),
+    // Letterbox aspect (animated by opening / ending shots: a huge value = closed to black).
+    Channel("bars", "Bars", get = { it.bars }, set = { p, v -> p.copy(bars = v) }),
     Channel("sharpen", "Sharpen", get = { it.sharpen }, set = { p, v -> p.copy(sharpen = v) }),
     Channel("clarity", "Clarity", get = { it.clarity }, set = { p, v -> p.copy(clarity = v) }),
     Channel("chromatic", "Chromatic", get = { it.chromatic }, set = { p, v -> p.copy(chromatic = v) }),

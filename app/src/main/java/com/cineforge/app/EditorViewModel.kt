@@ -1328,7 +1328,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val tweak = TemplateTweak(
             colour = if (keepColours) 0f else g.lutAmount, glow = g.bloom, halation = g.halation, mist = g.mist,
             vignette = g.vignette, grain = g.grain, motion = 1f, speed = t.speed,
-            transitionType = null, transitionMs = 0L, bars = cinemaBars,
+            // No transitions unless the user picks one in Adjust.
+            transitionType = "none", transitionMs = 0L, bars = cinemaBars,
         )
         lastGradeUndoAt = 0L
         commit(buildTemplate(p, t, keepColours, target?.id, tweak))
@@ -1349,6 +1350,50 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeTemplateTuning() { appliedTemplate = null }
+
+    /**
+     * Opening / interval shots animate the start of the clip under the playhead (or selected),
+     * ending shots its end. Keys outside the shot's window are kept; inside it they're replaced,
+     * and the shot lands exactly on the clip's own value so nothing jumps.
+     */
+    fun applyShot(s: com.cineforge.app.ui.Shot) {
+        val p = project ?: return
+        val c = templateTarget() ?: run { message = "Add clips first"; return }
+        val len = c.lengthMs
+        val win = kotlin.math.min((s.seconds * 1000).toLong(), (len * 0.9).toLong()).coerceAtLeast(300L)
+        val ending = s.kind == com.cineforge.app.ui.ShotKind.ENDING
+        val l0 = if (ending) len - win else 0L
+        val us0 = c.sourceUsAt(l0); val us1 = c.sourceUsAt(l0 + win)
+        val (cw, ch) = CompositionFactory.canvasSize(p.aspect, 1080)
+        val frameAspect = cw.toFloat() / ch
+        val fill = fillScale(c)
+        val grade = c.grade ?: p.grade
+        var tracks = c.keyframes
+        for ((id, keys) in s.keys.groupBy { it.id }) {
+            val tx = isTransformTrack(id)
+            val chan = if (tx) null else gradeChannel(id)
+            val existing = tracks.firstOrNull { it.id == id && it.keys.isNotEmpty() }
+            fun baseAt(us: Long): Float = existing?.valueAt(us, (if (tx) TRANSFORM_CHANNELS[id]?.interp else chan?.interp) ?: com.cineforge.app.engine.Interp.LINEAR)
+                ?: if (tx) (TRANSFORM_CHANNELS[id]?.get?.invoke(c.transform) ?: 0f) else (chan?.get?.invoke(grade) ?: 0f)
+            val kept = existing?.keys?.filter { it.tUs < us0 || it.tUs > us1 } ?: emptyList()
+            val added = keys.map { k ->
+                val us = us0 + ((us1 - us0) * k.at).toLong()
+                Keyframe(us, k.value(baseAt(us), fill, frameAspect), Ease.SMOOTH)
+            }
+            // Hold the clip's own value right outside the window, so the rest of the clip is unchanged.
+            val anchors = buildList {
+                if (keys.none { it.at <= 0f } && us0 > c.sourceUsAt(0)) add(Keyframe(us0, baseAt(us0), Ease.SMOOTH))
+                if (keys.none { it.at >= 1f } && us1 < c.sourceUsAt(len)) add(Keyframe(us1, baseAt(us1), Ease.SMOOTH))
+            }
+            val all = (kept + added + anchors).sortedBy { it.tUs }.distinctBy { it.tUs }
+            tracks = tracks.filterNot { it.id == id } + KeyTrack(id, all)
+        }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = tracks))
+        selection = Selection.Clip(c.id)
+        seek((p.startMsOf(c.id) ?: 0L) + l0)
+        message = "${s.name} on ${if (ending) "the end" else "the start"} of this clip — press play. Undo to remove."
+    }
 
     private fun buildTemplate(p: Project, t: com.cineforge.app.ui.Template, keepColours: Boolean, targetId: String?, k: TemplateTweak): Project {
         val look = t.grade
@@ -1403,18 +1448,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val transitions = if (targetId != null) {
             val idx = clips.indexOfFirst { it.id == targetId }
             val ids = listOfNotNull(clips.getOrNull(idx)?.id?.takeIf { idx > 0 }, clips.getOrNull(idx + 1)?.id)
-            if (k.transitionType == "none") p.transitions.filterNot { it.clipId in ids }
+            if (k.transitionType == "none") p.transitions
             else if (types.isEmpty()) p.transitions
             else p.transitions.filterNot { it.clipId in ids } + ids.mapIndexed { k0, id -> trans(k0, id) }
-        } else if (types.isEmpty()) emptyList() else clips.drop(1).mapIndexed { k0, c -> trans(k0, c.id) }
-        // Opening / ending: a template on the first or last clip (or the whole video) also fades the
-        // film in and out with its own transition.
-        val idx = if (targetId == null) -1 else clips.indexOfFirst { it.id == targetId }
-        fun edge(id: String, k0: Int) = if (k.transitionType == "none") null else types.getOrNull(k0 % kotlin.math.max(types.size, 1))?.let {
-            Transition(clipId = id, type = it.first, durationMs = kotlin.math.max(it.second, 800L), direction = it.third)
-        }
-        val intro = if (targetId == null || idx == 0) edge(Transition.INTRO, 0) ?: (if (k.transitionType == "none") null else p.intro) else p.intro
-        val outro = if (targetId == null || idx == clips.lastIndex) edge(Transition.OUTRO, 1) ?: (if (k.transitionType == "none") null else p.outro) else p.outro
+        } else if (types.isEmpty()) p.transitions else clips.drop(1).mapIndexed { k0, c -> trans(k0, c.id) }
+        // Templates never touch the opening / ending transitions (those are the user's own choice).
+        val intro = p.intro
+        val outro = p.outro
         return p.copy(clips = clips, grade = if (targetId != null) p.grade else lookOnto(p.grade), transitions = transitions, intro = intro, outro = outro)
     }
 

@@ -293,7 +293,6 @@ fun Template.effects(): String = buildList {
         Moves.DRIFT -> add("drift")
         Moves.DUTCH -> add("dutch tilt")
     }
-    transitions.map { it.first.name.lowercase().replace('_', ' ') }.distinct().forEach { add(it) }
     if (speed < 1f) add("slow-mo")
     if (grade.bloom > 0.05f) add("glow")
     if (grade.halation > 0.03f) add("halation")
@@ -548,6 +547,8 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
         )
         vm.appliedTemplate?.let { TemplateAdjust(vm, it) }
+        ShotsSection(vm)
+        Text("Looks", fontSize = 15.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 18.dp))
         Row(Modifier.padding(start = 12.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("This clip", !whole) { whole = false }
             Pill("Whole video", whole) { whole = true }
@@ -619,8 +620,8 @@ private fun TemplateAdjust(vm: EditorViewModel, a: EditorViewModel.AppliedTempla
         ValueSlider("Grain", "${(draft.grain / 0.3f * 100).toInt()}", draft.grain, 0f..0.3f, onFinished = { push(draft) }) { draft = draft.copy(grain = it) }
         Text("Transition", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 4.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Template's", draft.transitionType == null) { draft = draft.copy(transitionType = null); push(draft) }
             Pill("None", draft.transitionType == "none") { draft = draft.copy(transitionType = "none"); push(draft) }
+            if (a.template.transitions.isNotEmpty()) Pill("Template's", draft.transitionType == null) { draft = draft.copy(transitionType = null); push(draft) }
             listOf(TransitionType.LUMA, TransitionType.LIGHT_LEAK, TransitionType.FLARE, TransitionType.FLASH, TransitionType.WHIP,
                 TransitionType.ZOOM_PUNCH, TransitionType.PUSH, TransitionType.FILM_BURN, TransitionType.DEFOCUS, TransitionType.GLASS).forEach { tt ->
                 Pill(tt.label, draft.transitionType == tt.id) { draft = draft.copy(transitionType = tt.id); push(draft) }
@@ -633,6 +634,104 @@ private fun TemplateAdjust(vm: EditorViewModel, a: EditorViewModel.AppliedTempla
         Row(Modifier.padding(start = 14.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Keep my frame", !draft.bars) { draft = draft.copy(bars = false); push(draft) }
             Pill("Cinema bars", draft.bars) { draft = draft.copy(bars = true); push(draft) }
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------- Opening / interval / ending shots
+
+enum class ShotKind(val label: String, val where: String) {
+    OPENING("Opening shots", "start of the clip"),
+    INTERVAL("Interval shots", "start of the clip — use between scenes"),
+    ENDING("Ending shots", "end of the clip"),
+}
+
+/**
+ * One key of a shot: at [at] (0..1 of the shot's window) the channel [id] gets [value] computed from
+ * the clip's own value there ([base]) and its frame-filling scale ([fill], for tx.scale).
+ */
+class ShotKey(val id: String, val at: Float, val value: (base: Float, fill: Float, frameAspect: Float) -> Float)
+
+class Shot(val name: String, val note: String, val kind: ShotKind, val seconds: Float, val keys: List<ShotKey>)
+
+private fun k(id: String, at: Float, v: (Float, Float, Float) -> Float) = ShotKey(id, at, v)
+private val BLACK = { b: Float, _: Float, _: Float -> b - 9f }       // exposure: fully black
+private val SAME = { b: Float, _: Float, _: Float -> b }
+private val SLIT = { _: Float, _: Float, _: Float -> 60f }            // bars: closed to a slit
+private val OPEN = { _: Float, _: Float, a: Float -> a }               // bars: gone (frame aspect)
+private val SCOPE = { _: Float, _: Float, _: Float -> 2.39f }
+private fun zoom(f: Float) = { _: Float, fill: Float, _: Float -> fill * f }
+private fun plus(d: Float) = { b: Float, _: Float, _: Float -> b + d }
+
+val SHOTS = listOf(
+    // ---------------------------------------------------------------- openings
+    Shot("Fade up", "Rises out of black while the camera eases in.", ShotKind.OPENING, 4f, listOf(
+        k("exposure", 0f, BLACK), k("exposure", 0.55f, SAME),
+        k("tx.scale", 0f, zoom(1.0f)), k("tx.scale", 1f, zoom(1.06f)))),
+    Shot("Letterbox reveal", "Black bars open from a thin slit to scope 2.39 as the scene appears.", ShotKind.OPENING, 4f, listOf(
+        k("bars", 0f, SLIT), k("bars", 0.7f, SCOPE), k("exposure", 0f, plus(-3f)), k("exposure", 0.5f, SAME))),
+    Shot("Curtain open", "Bars part to full frame, slow push-in.", ShotKind.OPENING, 3.5f, listOf(
+        k("bars", 0f, SLIT), k("bars", 0.8f, OPEN), k("tx.scale", 0f, zoom(1.0f)), k("tx.scale", 1f, zoom(1.05f)))),
+    Shot("Establishing drift", "Wide, slow pull back and glide across the scene, fading in.", ShotKind.OPENING, 5f, listOf(
+        k("exposure", 0f, BLACK), k("exposure", 0.3f, SAME),
+        k("tx.scale", 0f, zoom(1.16f)), k("tx.scale", 1f, zoom(1.03f)), k("tx.x", 0f, plus(0.04f)), k("tx.x", 1f, SAME))),
+    Shot("Crane down", "Camera descends into the scene out of black.", ShotKind.OPENING, 4.5f, listOf(
+        k("exposure", 0f, BLACK), k("exposure", 0.35f, SAME),
+        k("tx.y", 0f, plus(0.06f)), k("tx.y", 1f, SAME), k("tx.scale", 0f, zoom(1.12f)), k("tx.scale", 1f, zoom(1.03f)))),
+    Shot("Sunrise", "From a warm glow of light into the scene.", ShotKind.OPENING, 3.5f, listOf(
+        k("exposure", 0f, plus(2.2f)), k("exposure", 0.6f, SAME), k("bloom", 0f, plus(0.5f)), k("bloom", 0.8f, SAME),
+        k("temperature", 0f, plus(0.5f)), k("temperature", 1f, SAME))),
+    Shot("Colour bloom", "Starts in black & white and blooms into colour.", ShotKind.OPENING, 3.5f, listOf(
+        k("exposure", 0f, BLACK), k("exposure", 0.25f, SAME), k("saturation", 0f, { _, _, _ -> -1f }), k("saturation", 0.9f, SAME))),
+    Shot("Dream open", "Out of soft white haze into focus.", ShotKind.OPENING, 3f, listOf(
+        k("exposure", 0f, plus(3f)), k("exposure", 0.6f, SAME), k("mist", 0f, plus(0.6f)), k("mist", 0.9f, SAME))),
+    // ---------------------------------------------------------------- intervals
+    Shot("Dip from black", "A breath between scenes: in from black.", ShotKind.INTERVAL, 1.4f, listOf(
+        k("exposure", 0f, BLACK), k("exposure", 1f, SAME))),
+    Shot("Flash cut", "A bright white flash into the next scene.", ShotKind.INTERVAL, 0.6f, listOf(
+        k("exposure", 0f, plus(3f)), k("exposure", 1f, SAME), k("bloom", 0f, plus(0.5f)), k("bloom", 1f, SAME))),
+    Shot("Scope beat", "Bars squeeze in and settle — a chapter feel.", ShotKind.INTERVAL, 1.8f, listOf(
+        k("bars", 0f, { _, _, _ -> 4f }), k("bars", 1f, SCOPE), k("exposure", 0f, plus(-2f)), k("exposure", 0.6f, SAME))),
+    Shot("Punch in", "A quick push into the new scene.", ShotKind.INTERVAL, 1.2f, listOf(
+        k("tx.scale", 0f, zoom(1.15f)), k("tx.scale", 1f, zoom(1.0f)))),
+    Shot("Memory", "In from black & white haze, like a flashback.", ShotKind.INTERVAL, 2f, listOf(
+        k("saturation", 0f, { _, _, _ -> -1f }), k("saturation", 1f, SAME), k("mist", 0f, plus(0.4f)), k("mist", 1f, SAME))),
+    // ---------------------------------------------------------------- endings
+    Shot("Fade out", "Slow pull back and fade to black.", ShotKind.ENDING, 4f, listOf(
+        k("exposure", 0.45f, SAME), k("exposure", 1f, BLACK),
+        k("tx.scale", 0f, zoom(1.06f)), k("tx.scale", 1f, zoom(1.0f)))),
+    Shot("Letterbox close", "Bars close in to black — the classic movie ending.", ShotKind.ENDING, 4f, listOf(
+        k("bars", 0f, SCOPE), k("bars", 0.85f, SLIT), k("exposure", 0.6f, SAME), k("exposure", 1f, plus(-4f)))),
+    Shot("Crane up", "The camera rises away as the scene fades.", ShotKind.ENDING, 5f, listOf(
+        k("tx.y", 0f, SAME), k("tx.y", 1f, plus(-0.06f)), k("tx.scale", 0f, zoom(1.03f)), k("tx.scale", 1f, zoom(1.14f)),
+        k("exposure", 0.5f, SAME), k("exposure", 1f, BLACK))),
+    Shot("Drain to memory", "Colour drains to black & white, then fades out.", ShotKind.ENDING, 5f, listOf(
+        k("saturation", 0f, SAME), k("saturation", 0.6f, { _, _, _ -> -1f }), k("exposure", 0.6f, SAME), k("exposure", 1f, BLACK))),
+    Shot("Into the light", "Fades up into soft white light.", ShotKind.ENDING, 3.5f, listOf(
+        k("exposure", 0.2f, SAME), k("exposure", 1f, plus(3.5f)), k("mist", 0.2f, SAME), k("mist", 1f, plus(0.6f)),
+        k("bloom", 0.2f, SAME), k("bloom", 1f, plus(0.5f)))),
+    Shot("Sunset fade", "Warms to golden glow, then sinks into black.", ShotKind.ENDING, 5f, listOf(
+        k("temperature", 0f, SAME), k("temperature", 0.6f, plus(0.5f)), k("bloom", 0f, SAME), k("bloom", 0.6f, plus(0.3f)),
+        k("exposure", 0.55f, SAME), k("exposure", 1f, BLACK))),
+)
+
+@Composable
+fun ShotsSection(vm: EditorViewModel) {
+    ShotKind.entries.forEach { kind ->
+        Text(kind.label, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SHOTS.filter { it.kind == kind }.forEach { s ->
+                Column(
+                    Modifier.width(150.dp).height(104.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg)
+                        .clickable { vm.applyShot(s) }.padding(12.dp),
+                ) {
+                    Text(s.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
+                    Text(s.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 3, modifier = Modifier.padding(top = 3.dp))
+                    Spacer(Modifier.weight(1f))
+                    Text("%.1f s".format(s.seconds), fontSize = 10.sp, color = Dim)
+                }
+            }
         }
     }
 }
