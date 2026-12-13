@@ -302,6 +302,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var redrawPending = false
     private var compositionSet = false
     private var lastAutoRecover = 0L
+    private var lastGoodPos = 0L
+    private var seekTarget = -1L
+    private var seekAt = 0L
 
     // stabilization state (declared early: syncHolder reads it)
     /** Analysis progress (0..1) of clips being analysed, by clip id. */
@@ -324,20 +327,44 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             override fun onPlayerError(error: PlaybackException) {
                 CrashLog.log("player", error)
                 // Recover by itself once (rebuild the preview at the same spot) before bothering the user.
+                CrashLog.error("player", error)
                 val now = System.currentTimeMillis()
+                val resume = lastGoodPos
                 if (now - lastAutoRecover > 15_000) {
                     lastAutoRecover = now
-                    viewModelScope.launch { delay(150); player.stop(); compositionSet = false; rebuild(positionMs) }
+                    val wasPlaying = player.playWhenReady
+                    viewModelScope.launch { delay(150); player.stop(); compositionSet = false; rebuild(resume); if (wasPlaying) player.play() }
                     return
                 }
+                positionMs = resume
                 var c: Throwable? = error.cause; var root: Throwable = error
                 while (c != null) { root = c; c = c.cause }
                 message = "Preview problem: ${error.errorCodeName}\n${root.javaClass.simpleName}: ${root.message ?: ""}\nTap OK, then press play to retry."
             }
         })
         viewModelScope.launch {
+            var lastPos = -1L; var stillSince = 0L; var lastStallFix = 0L
             while (isActive) {
-                if (project != null && compositionSet) positionMs = player.currentPosition
+                if (project != null && compositionSet) {
+                    val cur = player.currentPosition
+                    val now = System.currentTimeMillis()
+                    val st = player.playbackState
+                    // After a seek the player can report its old position for a while (scrubbing
+                    // mode especially); keep showing where the user put the playhead.
+                    val seeking = seekTarget >= 0 && now - seekAt < 1500 && abs(cur - seekTarget) > 120
+                    if (!seeking) { seekTarget = -1; if (st != Player.STATE_IDLE) positionMs = cur }
+                    // Playback stall watchdog: playing but the clock hasn't moved for 2 s.
+                    if (player.playWhenReady && st != Player.STATE_ENDED && st != Player.STATE_IDLE) {
+                        if (cur != lastPos) { lastPos = cur; stillSince = now }
+                        else if (now - stillSince > 2000) {
+                            CrashLog.stall("playback stalled at ${cur} ms (state $st)")
+                            stillSince = now
+                            if (now - lastStallFix > 8000) { lastStallFix = now; player.seekTo(cur) }
+                            else { player.stop(); compositionSet = false; rebuild(cur); player.play() }
+                        }
+                    } else { lastPos = cur; stillSince = now }
+                    if (st != Player.STATE_IDLE && !seeking) lastGoodPos = positionMs
+                }
                 if (isRecording) recordMs = System.currentTimeMillis() - recordStartedAt
                 delay(40)
             }
@@ -557,7 +584,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (player.isPlaying) {
             player.pause()
         } else {
-            if (positionMs >= durationMs - 80) player.seekTo(0)
+            if (positionMs >= durationMs - 80) seek(0)
+            else if (abs(player.currentPosition - positionMs) > 100 || player.playbackState == Player.STATE_IDLE) seek(positionMs)
             player.play()
         }
     }
@@ -569,12 +597,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun seek(ms: Long) {
         if (!compositionSet) return
         val t = ms.coerceIn(0L, max(0L, durationMs - 1))
+        seekTarget = t; seekAt = System.currentTimeMillis()
+        positionMs = t; lastGoodPos = t
+        if (player.playbackState == Player.STATE_IDLE) { rebuild(t); return }
         player.seekTo(t)
-        positionMs = t
     }
 
     fun setScrubbing(on: Boolean) {
-        if (compositionSet) runCatching { player.setScrubbingModeEnabled(on) }
+        if (!compositionSet) return
+        runCatching { player.setScrubbingModeEnabled(on) }
+        // Finger up: land exactly where the playhead was left (scrub mode may skip seeks).
+        if (!on) seek(positionMs)
     }
 
     private fun redraw() {
@@ -1235,16 +1268,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * Cinematic template: grades the whole film (keeping clips' own Log conversions), sets the
      * frame lines, puts a transition on every cut, paces the clips and adds camera moves.
      */
-    fun applyTemplate(t: com.cineforge.app.ui.Template, keepColours: Boolean = true) {
+    fun applyTemplate(t: com.cineforge.app.ui.Template, keepColours: Boolean = true, cinemaBars: Boolean = false) {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add clips first"; return }
         val look = t.grade
         // "Keep my colours": only the framing (bars) changes, the picture is left exactly as shot.
-        fun lookOnto(g: GradeParams) = if (keepColours) g.copy(bars = look.bars) else g.copy(
+        fun lookOnto(g: GradeParams) = (if (keepColours) g else g.copy(
             lutId = look.lutId, lutAmount = look.lutAmount, look = look.look, lookAmount = look.lookAmount,
             grain = look.grain, grainSize = look.grainSize, halation = look.halation, bloom = look.bloom, mist = look.mist,
             vignette = look.vignette, fade = look.fade, bars = look.bars, contrast = look.contrast, sharpen = look.sharpen, clarity = look.clarity,
-        )
+        )).copy(bars = if (cinemaBars) look.bars else 0f)
         var i = 0
         val (cwT, chT) = CompositionFactory.canvasSize(p.aspect, 1080)
         val frameAspect = cwT.toFloat() / chT

@@ -220,3 +220,10 @@ Owner report: crashes/freezes/errors; templates & filters "disturb the original 
 ## v3.2 (versionCode 24) hotfix
 - Reverted SDR float textures (see above) — fixed "Preview problem: VIDEO_FRAME_PROCESSING_FAILED".
 - onPlayerError: auto-recovers once per 15 s (stop + rebuild at same position); otherwise the message shows the root cause class + message.
+
+## v3.3 (versionCode 25): playback, seeking, performance, template frame
+- Seeking bug: the 40 ms position loop overwrote positionMs with the player's stale position after a seek (scrubbing mode), so the playhead jumped back to the start. Now `seekTarget`/`seekAt` keep the user's position until the player catches up (≤1.5 s); scrub end does a final exact seek; play re-seeks if the player and the UI disagree; seek on an IDLE player rebuilds.
+- Stall watchdog: playing but the clock still for 2 s → CrashLog.stall (stacks of GL/codec/player threads → stall.txt), then seekTo(cur); a second stall within 8 s → full rebuild + play. Player errors → error.txt and auto-recover at lastGoodPos (resumes playing).
+- Error dialog has "Share report" (error/stall/crash/freeze reports via ACTION_SEND).
+- Perf: Timeline no longer reads vm.positionMs in composition (snapshotFlow) — it was recomposing the whole timeline 25×/s during playback. ClipTransform `uFast` (preview): max 4 taps when downscaling 4K/8K (export keeps 16).
+- Templates: bars only with the new "Cinema bars" pill (default "Keep my frame"), so 16:9 etc. stay as they are.

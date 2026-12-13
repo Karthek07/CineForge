@@ -131,10 +131,13 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
                 if (abs(scroll.value - target) >= 1) scroll.scrollTo(target)
             }
         }
-        LaunchedEffect(vm.positionMs, pxPerMs) {
-            if (!userScrolling && !vm.isPlaying) {
-                val target = (vm.positionMs * pxPerMs).roundToInt()
-                if (abs(scroll.value - target) > 1) scroll.scrollTo(target)
+        // Observed outside composition: the playhead moving must not rebuild the whole timeline.
+        LaunchedEffect(pxPerMs) {
+            snapshotFlow { vm.positionMs }.collect { pos ->
+                if (!userScrolling && !vm.isPlaying) {
+                    val target = (pos * pxPerMs).roundToInt()
+                    if (abs(scroll.value - target) > 1) scroll.scrollTo(target)
+                }
             }
         }
 

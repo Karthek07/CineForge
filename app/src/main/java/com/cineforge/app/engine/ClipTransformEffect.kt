@@ -197,6 +197,7 @@ internal class ClipTransformProgram(
             set("uCrop", m.crop[0], m.crop[1], m.crop[2], m.crop[3])
             set("uPicFoot", m.picFoot)
             set("uAlpha", if (alphaOut) 1f else 0f)
+            set("uFast", if (holder.realtime) 1f else 0f)
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
@@ -245,6 +246,7 @@ uniform vec2 uPT;
 uniform vec4 uCrop;
 uniform float uPicFoot;
 uniform float uAlpha;
+uniform float uFast; // live preview: 4 taps max when shrinking 4K/8K (export keeps 16)
 varying vec2 vTexCoords;
 
 // source pixel (y down) -> texture coordinate (y up)
@@ -302,7 +304,7 @@ void main() {
   vec4 col;
   if (foot <= 1.0001) {
     col = bicubic(toUv(s));
-  } else if (foot <= 2.0) {
+  } else if (foot <= 2.0 || uFast > 0.5) {
     col = vec4(0.0);
     for (int j = 0; j < 2; j++) {
       for (int i = 0; i < 2; i++) {

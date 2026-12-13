@@ -83,16 +83,34 @@ object CrashLog {
         }, "amarudu-watchdog").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 
+    /** A preview/export error: saved so it can be shared even though the app didn't crash. */
+    fun error(tag: String, e: Throwable) {
+        log(tag, e)
+        if (installed) runCatching { write("error.txt", "ERROR [$tag]\n\n" + stack(e).take(8000)) }
+    }
+
+    /** Playback stopped moving: every thread's stack shows what it is stuck on. */
+    fun stall(msg: String) {
+        log("stall", msg)
+        if (!installed) return
+        runCatching {
+            val all = Thread.getAllStackTraces().entries
+                .filter { (t, st) -> st.isNotEmpty() && (t.name.contains("GL", true) || t.name.contains("Effect", true) || t.name.contains("Codec", true) || t.name.contains("ExoPlayer", true) || t.name.contains("Video", true) || t.name.contains("main", true) || t.name.contains("lut", true) || t.name.contains("Composition", true) || t.name.contains("Playback", true)) }
+                .joinToString("\n\n") { (t, st) -> "\"${t.name}\" ${t.state}\n" + st.take(25).joinToString("\n") { "    at $it" } }
+            write("stall.txt", "STALL: $msg\n\n$all")
+        }
+    }
+
     /** The newest unread report (crash first), or null. */
     fun pendingReport(): String? {
         if (!installed) return null
-        val f = listOf("crash.txt", "freeze.txt").map { File(dir, it) }.filter { it.exists() }.maxByOrNull { it.lastModified() } ?: return null
+        val f = listOf("crash.txt", "freeze.txt", "error.txt", "stall.txt").map { File(dir, it) }.filter { it.exists() }.maxByOrNull { it.lastModified() } ?: return null
         return runCatching { f.readText() }.getOrNull()
     }
 
     fun clearReports() {
         if (!installed) return
-        File(dir, "crash.txt").delete(); File(dir, "freeze.txt").delete()
+        listOf("crash.txt", "freeze.txt", "error.txt", "stall.txt").forEach { File(dir, it).delete() }
     }
 
     /** A report the user can share now (current state + recent events), even without a crash. */

@@ -530,6 +530,7 @@ private class OverlayCompositeProgram(
         place.f("uCrop", m.crop[0], m.crop[1], m.crop[2], m.crop[3])
         place.f("uPicFoot", m.picFoot)
         place.f("uAlpha", 1f)
+        place.f("uFast", if (holder.realtime) 1f else 0f)
         draw(place)
 
         // ---- 3. the overlay's own grade (on straight colour)

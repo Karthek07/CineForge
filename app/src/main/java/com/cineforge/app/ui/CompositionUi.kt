@@ -489,6 +489,7 @@ val TEMPLATES = listOf(
 @Composable
 fun TemplatesPanel(vm: EditorViewModel) {
     var keep by remember { mutableStateOf(true) }
+    var bars by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
         Text(
             "One tap edits the whole film: frame, pacing, transitions and camera moves. Undo puts it back.",
@@ -498,13 +499,17 @@ fun TemplatesPanel(vm: EditorViewModel) {
             Pill("Keep my colours", keep) { keep = true }
             Pill("Use template colours", !keep) { keep = false }
         }
+        Row(Modifier.padding(start = 12.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Keep my frame (${vm.project?.aspect ?: "16:9"})", !bars) { bars = false }
+            Pill("Cinema bars", bars) { bars = true }
+        }
         TEMPLATE_CATEGORIES.forEach { cat ->
             Text(cat, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TEMPLATES.filter { it.category == cat }.forEach { t ->
                     Column(
                         Modifier.width(168.dp).height(118.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg)
-                            .clickable { vm.applyTemplate(t, keep) }.padding(12.dp),
+                            .clickable { vm.applyTemplate(t, keep, bars) }.padding(12.dp),
                     ) {
                         Text(t.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
                         Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 3, modifier = Modifier.padding(top = 4.dp))

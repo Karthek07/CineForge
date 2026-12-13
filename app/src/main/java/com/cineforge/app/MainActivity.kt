@@ -24,7 +24,7 @@ import com.cineforge.app.ui.White
 
 object BuildConfigInfo {
     const val APP_NAME = "Amarudu"
-    const val VERSION = "3.2"
+    const val VERSION = "3.3"
 }
 
 class MainActivity : ComponentActivity() {
@@ -78,6 +78,18 @@ private fun App(vm: EditorViewModel) {
             onDismissRequest = { vm.clearMessage() },
             containerColor = PanelBg,
             confirmButton = { TextButton(onClick = { vm.clearMessage() }) { Text("OK", color = White) } },
+            dismissButton = if (msg.startsWith("Preview problem") || msg.startsWith("Export failed")) {
+                {
+                    TextButton(onClick = {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, CrashLog.pendingReport() ?: CrashLog.snapshot())
+                        }
+                        ctx.startActivity(android.content.Intent.createChooser(send, "Share report"))
+                        CrashLog.clearReports(); vm.clearMessage()
+                    }) { Text("Share report", color = Muted) }
+                }
+            } else null,
             text = { Text(msg, color = Muted) },
         )
     }
