@@ -307,6 +307,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var lastAutoRecover = 0L
     private var lastGoodPos = 0L
     private var seekTarget = -1L
+    private var lastRebuildAt = 0L
     private var seekAt = 0L
 
     // stabilization state (declared early: syncHolder reads it)
@@ -365,9 +366,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val seeking = seekTarget >= 0 && now - seekAt < 1500 && abs(cur - seekTarget) > 120
                     if (!seeking) { seekTarget = -1; if (st != Player.STATE_IDLE) positionMs = cur }
                     // Playback stall watchdog: playing but the clock hasn't moved for 2 s.
-                    if (player.playWhenReady && st != Player.STATE_ENDED && st != Player.STATE_IDLE) {
+                    // Only a real stall counts: the player says READY and playing, yet the clock is still.
+                    // Buffering after an edit / rebuild (4K HDR can take seconds) is not a stall.
+                    if (player.isPlaying && st == Player.STATE_READY && now - lastRebuildAt > 5000 && now - seekAt > 3000) {
                         if (cur != lastPos) { lastPos = cur; stillSince = now }
-                        else if (now - stillSince > 2000) {
+                        else if (now - stillSince > 3000) {
                             CrashLog.stall("playback stalled at ${cur} ms (state $st)")
                             stillSince = now
                             if (now - lastStallFix > 8000) { lastStallFix = now; player.seekTo(cur) }
@@ -587,6 +590,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         val total = p.totalMs()
         val pos = (seekTo ?: positionMs).coerceIn(0L, max(0L, total - 1))
+        lastRebuildAt = System.currentTimeMillis()
         try {
             player.setComposition(comp, pos)
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
