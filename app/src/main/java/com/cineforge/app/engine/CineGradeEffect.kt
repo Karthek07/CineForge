@@ -571,6 +571,18 @@ vec3 toDisp(vec3 c, vec3 gain) {
   return pow(max(lin * gain, 0.0), vec3(1.0 / 2.2));
 }
 
+// HDR: values above SDR white (bright sky, sun) would clip in looks / LUTs built for 0..1.
+// Compress the brightest channel smoothly into 0..1 (hue kept), grade, then expand back,
+// so the look's colour applies to HDR highlights without washing them to white.
+float hdrKnee(float v) { return v <= 0.75 ? v : 0.75 + 0.25 * (1.0 - exp(-(v - 0.75) / 0.25)); }
+vec3 hdrIn(vec3 c, out float back) {
+  float v = max(c.r, max(c.g, c.b));
+  if (uHdr < 0.5 || v <= 0.75) { back = 1.0; return c; }
+  float k = hdrKnee(v);
+  back = v / k;
+  return c * (k / v);
+}
+
 vec3 toLin(vec3 c) {
   return uHdr > 0.5 ? max(c, 0.0) / uHdrWhite : pow(max(c, 0.0), vec3(2.2));
 }
@@ -917,8 +929,10 @@ void main() {
       float a = float(i) * 0.785398;
       vec2 d1 = vec2(cos(a) * ax, sin(a));
       vec2 d2 = vec2(cos(a + 0.3927) * ax, sin(a + 0.3927));
-      vec3 s1 = toDisp(samp(uv + d1 * 0.006), gain);
-      vec3 s2 = toDisp(samp(uv + d2 * 0.016), gain);
+      float b1; float b2;
+      // HDR highlights are many times SDR white: compressed first, or everything bright blooms.
+      vec3 s1 = hdrIn(toDisp(samp(uv + d1 * 0.006), gain), b1);
+      vec3 s2 = hdrIn(toDisp(samp(uv + d2 * 0.016), gain), b2);
       avg += s1 + s2;
       glow += s1 * smoothstep(0.72, 1.05, luma(s1)) * 0.6
             + s2 * smoothstep(0.72, 1.05, luma(s2)) * 0.4;
@@ -964,8 +978,13 @@ void main() {
   }
 
   // Cinematic look and custom LUT
-  if (uLookAmt > 0.001) d = mix(d, applyLook(d, uLook), uLookAmt);
-  if (uLutAmt > 0.001) d = mix(d, lut3d(d), uLutAmt);
+  if (uLookAmt + uLutAmt > 0.001) {
+    float back;
+    vec3 e = hdrIn(max(d, 0.0), back);
+    if (uLookAmt > 0.001) e = mix(e, applyLook(e, uLook), uLookAmt);
+    if (uLutAmt > 0.001) e = mix(e, lut3d(e), uLutAmt);
+    d = e * back;
+  }
 
   // Bloom, film halation (red-orange edge glow) and Pro-Mist diffusion
   d += glow * uBloom * 1.4;

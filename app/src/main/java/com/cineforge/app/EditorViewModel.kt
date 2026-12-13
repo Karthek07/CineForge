@@ -1357,8 +1357,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (!c.isImage && k.speed != c.speed) cc = cc.copy(speed = k.speed)
             cc = if (targetId != null) cc.copy(grade = lookOnto(cc.grade ?: p.grade)) else cc.copy(grade = cc.grade?.let(::lookOnto))
             val fill = fillScale(cc)
-            val a = cc.sourceUsAt(0); val b = cc.sourceUsAt(cc.lengthMs)
-            fun k2(id: String, v0: Float, v1: Float) = KeyTrack(id, listOf(Keyframe(a, v0, Ease.SMOOTH), Keyframe(b, v1, Ease.SMOOTH)))
+            // Moves repeat every ~5 s (there and back), so they read on long clips too
+            // instead of crawling over the whole clip.
+            val len = cc.lengthMs
+            val beats = kotlin.math.max(1, kotlin.math.round(len / 5000.0).toInt())
+            fun k2(id: String, v0: Float, v1: Float) = KeyTrack(id, (0..beats).map { j ->
+                Keyframe(cc.sourceUsAt(len * j / beats), if (j % 2 == 0) v0 else v1, Ease.SMOOTH)
+            })
             fun z(f: Float) = fill * (1f + f * m)
             val dir = if (i % 2 == 0) 1f else -1f
             val moveTracks: List<KeyTrack>? = if (m <= 0.001f) null else when (t.moves) {
