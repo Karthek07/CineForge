@@ -1343,6 +1343,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         lastGradeUndoAt = 0L
         commit(buildTemplate(p, t, keepColours, target?.id, tweak))
         appliedTemplate = AppliedTemplate(t, keepColours, target?.id, p, tweak)
+        // Play it straight away from the start of the clip, so the moves are seen, not imagined.
+        val startMs = if (target != null) project?.startMsOf(target.id) ?: 0L else 0L
+        viewModelScope.launch { delay(350); seek(startMs); if (!player.isPlaying) player.play() }
         val fx = with(com.cineforge.app.ui.TemplateFx) { t.effects() }.ifEmpty { "colour" }
         message = (if (target != null) "${t.name} on this clip" else "${t.name} on the whole video") + "\n$fx\n" +
             "Fine-tune it under Adjust in the Templates panel."
@@ -1401,8 +1404,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         lastGradeUndoAt = 0L
         commitClip(c.copy(keyframes = tracks))
         selection = Selection.Clip(c.id)
-        seek((p.startMsOf(c.id) ?: 0L) + l0)
-        message = "${s.name} on ${if (ending) "the end" else "the start"} of this clip — press play. Undo to remove."
+        val from = ((p.startMsOf(c.id) ?: 0L) + l0 - if (ending) 1000L else 0L).coerceAtLeast(0L)
+        viewModelScope.launch { delay(350); seek(from); if (!player.isPlaying) player.play() }
+        message = "${s.name} on ${if (ending) "the end" else "the start"} of this clip. Undo to remove."
     }
 
     private fun buildTemplate(p: Project, t: com.cineforge.app.ui.Template, keepColours: Boolean, targetId: String?, k: TemplateTweak): Project {
@@ -1426,7 +1430,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             // Moves repeat every ~5 s (there and back), so they read on long clips too
             // instead of crawling over the whole clip.
             val len = cc.lengthMs
-            val beats = kotlin.math.max(1, kotlin.math.round(len / 5000.0).toInt())
+            val beats = kotlin.math.max(1, kotlin.math.round(len / 3500.0).toInt())
             fun k2(id: String, v0: Float, v1: Float) = KeyTrack(id, (0..beats).map { j ->
                 Keyframe(cc.sourceUsAt(len * j / beats), if (j % 2 == 0) v0 else v1, Ease.SMOOTH)
             })
@@ -1434,11 +1438,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val dir = if (i % 2 == 0) 1f else -1f
             val moveTracks: List<KeyTrack>? = if (m <= 0.001f) null else when (t.moves) {
                 com.cineforge.app.ui.Moves.NONE -> null
-                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, z(0.1f)) else k2("tx.scale", z(0.1f), fill))
-                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, z(0.11f)))
-                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", z(0.11f), fill))
-                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", z(0.12f), z(0.12f)), k2("tx.x", 0.045f * m * dir, -0.045f * m * dir))
-                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", z(0.05f), z(0.09f)), k2("tx.x", -0.018f * m * dir, 0.018f * m * dir), k2("tx.y", 0.008f * m, -0.008f * m))
+                com.cineforge.app.ui.Moves.ALTERNATE -> listOf(if (i % 2 == 0) k2("tx.scale", fill, z(0.14f)) else k2("tx.scale", z(0.14f), fill))
+                com.cineforge.app.ui.Moves.PUSH_IN -> listOf(k2("tx.scale", fill, z(0.15f)))
+                com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", z(0.15f), fill))
+                com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", z(0.16f), z(0.16f)), k2("tx.x", 0.065f * m * dir, -0.065f * m * dir))
+                com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", z(0.06f), z(0.13f)), k2("tx.x", -0.03f * m * dir, 0.03f * m * dir), k2("tx.y", 0.014f * m, -0.014f * m))
                 com.cineforge.app.ui.Moves.DUTCH -> {
                     val deg = 4.0 * m
                     val th = Math.toRadians(deg)
