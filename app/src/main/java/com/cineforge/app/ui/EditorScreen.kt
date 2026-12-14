@@ -372,6 +372,8 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
     Box(modifier.fillMaxWidth().background(Bg).clipToBounds()) {
         AndroidView(
             factory = { ctx -> createPlayerView(ctx, vm.player).also { vm.attachPreview(it.videoSurfaceView as? SurfaceView) } },
+            // The player is replaced when the project switches between HDR and SDR.
+            update = { pv -> if (pv.player !== vm.player) pv.player = vm.player },
             modifier = Modifier.fillMaxSize(),
         )
         // While pinching a paused frame: the snapshot, moved by Compose at display rate.

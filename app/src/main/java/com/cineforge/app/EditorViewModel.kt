@@ -152,10 +152,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val holder = ParamsHolder()
     init { LutLibrary.assets = app.assets }
 
-    val player: CompositionPlayer = CompositionPlayer.Builder(app)
+    private fun newPlayer(): CompositionPlayer = CompositionPlayer.Builder(ctx)
         .experimentalSetEnableReplayableCache(true)
         .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
         .build()
+
+    /**
+     * The preview player. A CompositionPlayer keeps the output colour (HDR or SDR) it was first
+     * prepared with, so when a project switches between HDR and SDR (e.g. an SDR clip is added to an
+     * all-HDR project) a fresh player is made; feeding SDR into the old HDR pipeline crashes Media3
+     * (DefaultVideoFrameProcessor.checkColors).
+     */
+    var player: CompositionPlayer by mutableStateOf(newPlayer())
+        private set
+    private var playerHdrMode: Int? = null
 
     // ---------------------------------------------------------------- state
     var projects by mutableStateOf<List<Project>>(emptyList())
@@ -324,9 +334,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val trackLoading = HashSet<String>()
     private val trackDir: File get() = File(ctx.filesDir, "tracks").apply { mkdirs() }
 
-    init {
-        player.repeatMode = Player.REPEAT_MODE_OFF
-        player.addListener(object : Player.Listener {
+
+    private val playerListener: Player.Listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
@@ -356,7 +365,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 while (c != null) { root = c; c = c.cause }
                 message = "Preview problem: ${error.errorCodeName}\n${root.javaClass.simpleName}: ${root.message ?: ""}\nTap OK, then press play to retry."
             }
-        })
+        }
+
+    init {
+        // Declared after the listener object above: property initialisers run in order.
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.addListener(playerListener)
         viewModelScope.launch {
             var lastPos = -1L; var stillSince = 0L; var lastStallFix = 0L
             while (isActive) {
@@ -586,7 +600,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         syncHolder(p)
         holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
-        val comp = CompositionFactory.build(p, holder, 1080, CompositionFactory.hdrMode(p, keepHdr = true), preview = true) { c ->
+        val mode = CompositionFactory.hdrMode(p, keepHdr = true)
+        if (playerHdrMode != null && playerHdrMode != mode) {
+            // HDR ↔ SDR: the old player can't switch its output colour; start a fresh one.
+            val old = player
+            val playing = old.playWhenReady
+            runCatching { old.removeListener(playerListener); old.stop(); old.release() }
+            player = newPlayer().also { it.repeatMode = Player.REPEAT_MODE_OFF; it.addListener(playerListener); it.playWhenReady = playing }
+            compositionSet = false
+            CrashLog.log("player", "recreated for HDR mode $playerHdrMode → $mode")
+        }
+        playerHdrMode = mode
+        val comp = CompositionFactory.build(p, holder, 1080, mode, preview = true) { c ->
             com.cineforge.app.engine.Proxies.ready(ctx, c)?.let { android.net.Uri.fromFile(it).toString() }
         }
         if (comp == null) {
