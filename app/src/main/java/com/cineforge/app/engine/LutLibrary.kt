@@ -99,6 +99,9 @@ object LutLibrary {
     private val baking = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "lut-bake").apply { isDaemon = true } }
 
+    /** Called when a bundled LUT file fails to load (name, reason), to tell the user. */
+    @Volatile var onLoadError: ((String, String) -> Unit)? = null
+
     /** Called (on the bake thread) when a LUT finishes baking in the background, to redraw. */
     @Volatile var onReady: (() -> Unit)? = null
 
@@ -108,15 +111,25 @@ object LutLibrary {
         custom[id]?.let { return it }
         cache[id]?.let { return it }
         val d = ALL.firstOrNull { it.id == id } ?: return null
-        if (id.startsWith("ss.")) {
-            cache[id]?.let { return it }
-            val l = runCatching { assets?.open("luts/$id.cube")?.use { CubeLut.parse(it) } }.getOrNull() ?: return null
-            cache[id] = l
-            return l
+        // Bundled files are routed by list membership, never by name prefix (built-in generated
+        // looks also use ids like "film.print").
+        val bundled = when {
+            SHUTTERSTOCK.any { it.id == id } -> "cube"
+            REAL.any { it.id == id } -> "hald"
+            else -> null
         }
-        if (id.startsWith("film.")) {
+        if (bundled != null) {
             cache[id]?.let { return it }
-            val l = runCatching { loadHald(id) }.getOrNull() ?: return null
+            val r = runCatching {
+                val am = assets ?: error("assets not ready")
+                if (bundled == "cube") am.open("luts/$id.cube").use { CubeLut.parse(it) } else loadHald(id) ?: error("decode failed")
+            }
+            r.exceptionOrNull()?.let { e ->
+                com.cineforge.app.CrashLog.error("lut", e)
+                onLoadError?.invoke(d.name, e.message ?: e.javaClass.simpleName)
+                return null
+            }
+            val l = r.getOrThrow()
             cache[id] = l
             return l
         }

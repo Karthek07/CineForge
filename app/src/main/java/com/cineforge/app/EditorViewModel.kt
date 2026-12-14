@@ -150,7 +150,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("cineforge", Context.MODE_PRIVATE)
 
     val holder = ParamsHolder()
-    init { LutLibrary.assets = app.assets }
+    init {
+        LutLibrary.assets = app.assets
+        LutLibrary.onLoadError = { name, why -> viewModelScope.launch(Dispatchers.Main) { message = "Couldn't load the LUT \"$name\": $why. Please share the report." } }
+    }
 
     private fun newPlayer(): CompositionPlayer = CompositionPlayer.Builder(ctx)
         .experimentalSetEnableReplayableCache(true)

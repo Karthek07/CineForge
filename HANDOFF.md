@@ -295,3 +295,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 
 ## v5.0 (versionCode 42): owner's Shutterstock LUT pack
 - 13 Shutterstock free LUTs (33³ .cube, Photon) from the owner's download, bundled as-is in assets/luts/ss.*.cube (13 MB raw text; repo is private, personal use). LutLibrary.SHUTTERSTOCK, loaded with CubeLut.parse; Filters row "Shutterstock", default 80 %.
+
+## v5.1 (versionCode 43): LUT loading fix
+- Bug: get() routed every id starting with "film." to the bundled-Hald loader, but 9 generated looks (and the built-in presets) also use "film.*" ids (film.print, film.portrait, film.vivid…) → they failed silently. Bundled LUTs are now routed by membership in REAL / SHUTTERSTOCK, never by prefix. Load failures go to CrashLog ("lut") and LutLibrary.onLoadError → a message to the user (no more silent nulls).
+- Owner reports "Real film and Shutterstock not working": APK contains all 33 assets, CubeLut.parse reads the ss files on JVM, Hald layout verified by the Python previews; if still failing on device, the new message/report will name the cause.
