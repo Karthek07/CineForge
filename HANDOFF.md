@@ -292,3 +292,6 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v4.9 (versionCode 41): crash fix — mixing HDR and SDR clips
 - Owner report: VideoFrameProcessingException ← IllegalArgumentException in DefaultVideoFrameProcessor.checkColors (line 1237: HDR/SDR mismatch without supported tone mapping) right after importing an SDR clip (IMG_3985, tr=3) into a project that had only an HLG clip (IMG_6777, tr=7). hdrMode() correctly switched to TONE_MAP, but a CompositionPlayer keeps the output colour it was first prepared with → SDR input into the HDR output pipeline.
 - Fix: `player` is now a replaceable mutableState; rebuild() recreates the CompositionPlayer (same listener, SafeAudioMixer) whenever hdrMode changes (playerHdrMode). PreviewArea's AndroidView `update` re-binds PlayerView.player. Listener is attached in the init block after its declaration (initialiser order!).
+
+## v5.0 (versionCode 42): owner's Shutterstock LUT pack
+- 13 Shutterstock free LUTs (33³ .cube, Photon) from the owner's download, bundled as-is in assets/luts/ss.*.cube (13 MB raw text; repo is private, personal use). LutLibrary.SHUTTERSTOCK, loaded with CubeLut.parse; Filters row "Shutterstock", default 80 %.

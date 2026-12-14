@@ -57,6 +57,23 @@ object LutLibrary {
         real("film.hp5", "Ilford HP5", "Black & white", "Classic soft black & white with smooth tones."),
     )
 
+    /** The owner's Shutterstock free LUT pack (33³ .cube, bundled as-is in assets/luts/ss.*.cube). */
+    val SHUTTERSTOCK: List<Def> = listOf(
+        Def("ss.bluearchitecture", "Blue Architecture", "Shutterstock", Kind.FILM, "Cool blue skies and shadows, warm sunlit surfaces.", 33) { it },
+        Def("ss.bluehour", "Blue Hour", "Shutterstock", Kind.FILM, "Twilight blues with warm practical lights.", 33) { it },
+        Def("ss.coldchrome", "Cold Chrome", "Shutterstock", Kind.FILM, "Crisp, cool and metallic, strong contrast.", 33) { it },
+        Def("ss.crispautumn", "Crisp Autumn", "Shutterstock", Kind.FILM, "Bright, airy autumn: golden leaves, clean highlights.", 33) { it },
+        Def("ss.darkandsomber", "Dark And Somber", "Shutterstock", Kind.FILM, "Muted, desaturated and moody.", 33) { it },
+        Def("ss.hardboost", "Hard Boost", "Shutterstock", Kind.FILM, "Punchy landscape colour and contrast.", 33) { it },
+        Def("ss.longbeachmorning", "Long Beach Morning", "Shutterstock", Kind.FILM, "Golden-orange morning sun, teal water.", 33) { it },
+        Def("ss.lushgreen", "Lush Green", "Shutterstock", Kind.FILM, "Deep rich greens for nature.", 33) { it },
+        Def("ss.magichour", "Magic Hour", "Shutterstock", Kind.FILM, "Warm pink-gold sunset light.", 33) { it },
+        Def("ss.naturalboost", "Natural Boost", "Shutterstock", Kind.FILM, "Natural colour with extra life.", 33) { it },
+        Def("ss.orangeandblue", "Orange And Blue", "Shutterstock", Kind.FILM, "Bold teal & orange.", 33) { it },
+        Def("ss.softblackandwhite", "Soft Black And White", "Shutterstock", Kind.FILM, "Gentle, smooth monochrome.", 33) { it },
+        Def("ss.waves", "Waves", "Shutterstock", Kind.FILM, "Vivid warm beach colour.", 33) { it },
+    )
+
     /** Loads a bundled 512×512 (64³) HaldCLUT; pixel order = red fastest, then green, then blue — the CubeLut order. */
     private fun loadHald(id: String): CubeLut? {
         val am = assets ?: return null
@@ -91,6 +108,12 @@ object LutLibrary {
         custom[id]?.let { return it }
         cache[id]?.let { return it }
         val d = ALL.firstOrNull { it.id == id } ?: return null
+        if (id.startsWith("ss.")) {
+            cache[id]?.let { return it }
+            val l = runCatching { assets?.open("luts/$id.cube")?.use { CubeLut.parse(it) } }.getOrNull() ?: return null
+            cache[id] = l
+            return l
+        }
         if (id.startsWith("film.")) {
             cache[id]?.let { return it }
             val l = runCatching { loadHald(id) }.getOrNull() ?: return null
@@ -603,5 +626,5 @@ object LutLibrary {
 
     val FILM_LUTS: List<Def> get() = FILM
     val LOG_LUTS: List<Def> get() = LOG
-    val ALL: List<Def> = REAL + FILM + LOG
+    val ALL: List<Def> = REAL + SHUTTERSTOCK + FILM + LOG
 }

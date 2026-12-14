@@ -383,6 +383,18 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             "Film LUTs: Pat David (film stocks), Juan Melara (cinema prints) — CC BY-SA 4.0, github.com/cyangraphics/clut. Names only identify the stock each approximates.",
             fontSize = 10.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp),
         )
+        // The owner's Shutterstock pack
+        SectionLabel("Shutterstock", "Bold creative LUTs — start at 80 %.")
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(LutLibrary.SHUTTERSTOCK) { d ->
+                LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
+                    vm.update(vm.params.copy(lutId = d.id, lutAmount = if (p.lutId == null) 0.8f else p.lutAmount))
+                }
+            }
+        }
+        LutLibrary.SHUTTERSTOCK.firstOrNull { it.id == p.lutId }?.let { d ->
+            Text(d.note, fontSize = 11.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp))
+        }
         // Film LUTs
         SectionLabel("Film LUTs", null)
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
