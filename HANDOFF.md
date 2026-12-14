@@ -272,3 +272,4 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v4.3 (versionCode 35): visible template moves
 - Owner: "no camera movements or effects in the templates". Verified the chain (ClipTransformEffect always added; transformAt animates tx tracks; Media3 passes composition time to effects: TransformerUtil.getOffsetToCompositionTimeUs) — moves were applied but too subtle (≈10 %/5 s) and nothing played after applying. Now: beats every ~3.5 s, alternate/push/pull 1.14–1.15×, pan 1.16× ±6.5 %, drift 1.06→1.13; applying a template or shot seeks to the clip (ending shot: 1 s before) and plays.
 - Open question to owner: which visible in-clip effects to add (light leaks, flares, dust/grain, shake, flash pops…) — design first.
+- v4.4 (versionCode 36): owner asked to remove the old templates — the 70 pre-Sunny templates and their categories are deleted; only the 12 "Sunny & vivid" remain (plus Shots). Their LUTs stay in Filters.
