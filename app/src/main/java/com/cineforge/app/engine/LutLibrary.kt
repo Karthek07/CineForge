@@ -195,6 +195,10 @@ object LutLibrary {
         val lift: Double = 0.0,           // matte black (display)
         val white: Double = 1.0,
         val mono: DoubleArray? = null,    // black & white channel mix (linear weights)
+        // Subtractive film density: saturated colours print deeper (darker), the way dye layers in
+        // a print stock absorb more light — rich, "expensive" colour instead of bright digital
+        // saturation. 0..1. Skin keeps most of its lightness.
+        val density: Double = 0.0,
     )
 
     private fun toOklab(r: Double, g: Double, b: Double): DoubleArray {
@@ -262,6 +266,7 @@ object LutLibrary {
         C *= cm * (1 + (f.sat - 1) * keep)
         C *= 1 - f.hlDesat * smooth(0.72, 1.0, L)
         C *= 1 - f.shDesat * (1 - smooth(0.05, 0.35, L))
+        if (f.density > 0) L *= 1 - f.density * 0.42 * min(C / 0.22, 1.0) * (1 - 0.6 * skin) * (1 - smooth(0.9, 1.0, L))
         var A = C * kotlin.math.cos(Math.toRadians(h))
         var B = C * kotlin.math.sin(Math.toRadians(h))
         // Split toning, strongest in deep shadows / bright highlights, zero at black and white.
@@ -288,6 +293,60 @@ object LutLibrary {
         Def(id, name, group, Kind.FILM, note, 33, film(f))
 
     private val FILM: List<Def> = listOf(
+        // ---------------------------------------------------------------- Premium (print-film colour science)
+        filmDef("pro.2383", "Kodak 2383 Print", "Premium",
+            "The classic cinema print: rich dense colour, warm highlights, cool teal shadows, deep blacks.",
+            FilmSpec(contrast = 0.3, exposure = 0.0, wb = doubleArrayOf(1.02, 1.0, 0.98), sat = 1.08, hlDesat = 0.22, shDesat = 0.1,
+                shTint = doubleArrayOf(-0.012, -0.012), hlTint = doubleArrayOf(0.006, 0.016), density = 0.65,
+                hues = listOf(Hue(140.0, -14.0, 35.0, 0.95), Hue(250.0, -10.0, 35.0, 1.0), Hue(25.0, 4.0, 25.0, 1.1)))),
+        filmDef("pro.eterna", "Eterna Soft", "Premium",
+            "Soft, low-contrast cinema negative: gentle muted colour, cyan-leaning greens, silky highlights.",
+            FilmSpec(contrast = 0.1, exposure = 0.05, sat = 0.86, hlDesat = 0.3, shDesat = 0.15, lift = 0.012,
+                shTint = doubleArrayOf(-0.008, -0.004), density = 0.35,
+                hues = listOf(Hue(140.0, 18.0, 40.0, 0.85), Hue(100.0, 10.0, 30.0, 0.85)))),
+        filmDef("pro.blockbuster", "Blockbuster", "Premium",
+            "Refined teal & orange: teal shadows and skies, warm glowing skin, punchy dense contrast.",
+            FilmSpec(contrast = 0.32, sat = 1.06, hlDesat = 0.15, shDesat = 0.1, density = 0.55,
+                shTint = doubleArrayOf(-0.034, -0.026), hlTint = doubleArrayOf(0.014, 0.024),
+                hues = listOf(Hue(250.0, -30.0, 40.0, 1.1), Hue(140.0, 40.0, 40.0, 0.8), Hue(60.0, 0.0, 25.0, 1.1)))),
+        filmDef("pro.500t", "Tungsten 500T", "Premium",
+            "Night cinema stock: cool cyan cast, warm practical lights, soft grainy-feeling contrast.",
+            FilmSpec(contrast = 0.2, wb = doubleArrayOf(0.92, 1.0, 1.1), sat = 0.95, hlDesat = 0.2, density = 0.4,
+                shTint = doubleArrayOf(-0.014, -0.02), hlTint = doubleArrayOf(0.014, 0.02),
+                hues = listOf(Hue(60.0, -4.0, 30.0, 1.2), Hue(250.0, -12.0, 40.0, 1.05)))),
+        filmDef("pro.amberhaze", "Amber Haze", "Premium",
+            "Dusty sci-fi amber: the whole frame leans orange, cyan accents, hazy dense contrast.",
+            FilmSpec(contrast = 0.24, wb = doubleArrayOf(1.08, 1.0, 0.86), sat = 1.0, hlDesat = 0.2, lift = 0.01, density = 0.5,
+                towardHue = 65.0, toward = 0.45, hlTint = doubleArrayOf(0.012, 0.03), shTint = doubleArrayOf(-0.004, 0.004))),
+        filmDef("pro.desert", "Desert Planet", "Premium",
+            "Sand and haze: muted beige palette, soft warm light, gentle matte blacks.",
+            FilmSpec(contrast = 0.2, exposure = 0.05, wb = doubleArrayOf(1.04, 1.0, 0.92), sat = 0.72, hlDesat = 0.3, lift = 0.02, density = 0.3,
+                towardHue = 75.0, toward = 0.3, hlTint = doubleArrayOf(0.004, 0.014))),
+        filmDef("pro.crimson", "Crimson Noir", "Premium",
+            "Dark thriller: deep crushed shadows, everything muted except rich blood-red.",
+            FilmSpec(contrast = 0.38, exposure = -0.15, sat = 0.62, hlDesat = 0.25, shDesat = 0.25, density = 0.6,
+                shTint = doubleArrayOf(-0.004, -0.01),
+                hues = listOf(Hue(25.0, -4.0, 22.0, 2.0), Hue(5.0, 0.0, 20.0, 1.6)))),
+        filmDef("pro.thriller", "Thriller Green", "Premium",
+            "Cold psychological thriller: sickly green-yellow mids, desaturated, dense dark contrast.",
+            FilmSpec(contrast = 0.3, exposure = -0.05, sat = 0.7, hlDesat = 0.3, shDesat = 0.2, density = 0.45,
+                shTint = doubleArrayOf(-0.026, 0.012), hlTint = doubleArrayOf(-0.014, 0.026),
+                hues = listOf(Hue(250.0, -40.0, 45.0, 0.8)))),
+        filmDef("pro.nordic", "Nordic Silver", "Premium",
+            "Cold and silvery: steel-blue shadows, pale skies, restrained colour, clean whites.",
+            FilmSpec(contrast = 0.22, exposure = 0.05, wb = doubleArrayOf(0.95, 1.0, 1.06), sat = 0.7, hlDesat = 0.35, shDesat = 0.15,
+                shTint = doubleArrayOf(-0.006, -0.02), density = 0.3)),
+        filmDef("pro.portra", "Portra Warm", "Premium",
+            "Portrait film: soft creamy skin, pastel warm colour, gentle open shadows.",
+            FilmSpec(contrast = 0.12, exposure = 0.12, wb = doubleArrayOf(1.03, 1.0, 0.96), sat = 0.9, hlDesat = 0.25, lift = 0.015, density = 0.25,
+                hlTint = doubleArrayOf(0.008, 0.012), hues = listOf(Hue(140.0, 10.0, 35.0, 0.85), Hue(250.0, -8.0, 30.0, 0.9)))),
+        filmDef("pro.commercial", "Clean Commercial", "Premium",
+            "High-end commercial: neutral, crisp and rich, deep clean blacks, true skin.",
+            FilmSpec(contrast = 0.26, exposure = 0.04, sat = 1.1, hlDesat = 0.1, shDesat = 0.05, density = 0.5)),
+        filmDef("pro.moonlight", "Moonlight", "Premium",
+            "Cinematic night: deep blue world, silvery highlights, faces stay readable.",
+            FilmSpec(contrast = 0.28, exposure = -0.6, wb = doubleArrayOf(0.76, 0.94, 1.28), sat = 0.62, hlDesat = 0.3, density = 0.35,
+                towardHue = 255.0, toward = 0.35, shTint = doubleArrayOf(-0.012, -0.04), hlTint = doubleArrayOf(-0.006, -0.012))),
         // ---------------------------------------------------------------- Vivid (sunny, bright, colourful)
         filmDef("vivid.sunkissed", "Sunkissed", "Vivid", "Warm sunshine everywhere: golden light, lush colour, glowing skin.",
             FilmSpec(contrast = 0.14, exposure = 0.12, wb = doubleArrayOf(1.06, 1.0, 0.9), sat = 1.18, hlDesat = 0.1, shDesat = 0.05,

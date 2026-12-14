@@ -322,7 +322,7 @@ private fun look(lut: String, clarity: Float = 0.2f, sharpen: Float = 0.1f, grai
     GradeParams(lutId = lut, clarity = clarity, sharpen = sharpen, grain = grain, vignette = vignette, bars = bars,
         halation = halation, bloom = bloom, mist = mist, contrast = contrast)
 
-val TEMPLATE_CATEGORIES = listOf("Anamorphic", "Sunny & vivid")
+val TEMPLATE_CATEGORIES = listOf("Premium grades", "Anamorphic", "Sunny & vivid")
 
 /** Bright looks: no grain, light clarity, a touch of glow for shine. */
 private fun sunny(lut: String, bloom: Float = 0.06f, halation: Float = 0f, mist: Float = 0f, clarity: Float = 0.08f) =
@@ -333,7 +333,24 @@ private fun anamorphic(lut: String, tint: Float, flare: Float = 0.7f, grain: Flo
     look(lut, clarity = 0.06f, sharpen = 0.03f, grain = grain, bars = 2.39f, halation = halation, bloom = bloom)
         .copy(vignette = 0.18f, lutAmount = 0.8f, anamorphic = flare, anaTint = tint)
 
+/** Premium grade: the print-film LUT at full strength, a whisper of grain, halation and vignette. */
+private fun premium(lut: String, grain: Float = 0.035f, halation: Float = 0.04f, bloom: Float = 0.03f) =
+    look(lut, clarity = 0.05f, sharpen = 0.03f, grain = grain, halation = halation, bloom = bloom).copy(vignette = 0.12f, lutAmount = 1f)
+
 val TEMPLATES = listOf(
+    // ---------------------------------------------------------------- Premium grades
+    Template("Kodak 2383 Print", "The classic cinema print: dense colour, warm highs, teal shadows.", premium("pro.2383"), 0L, Moves.DRIFT, emptyList(), "Premium grades"),
+    Template("Blockbuster", "Refined teal & orange with glowing skin and punchy contrast.", premium("pro.blockbuster", halation = 0.06f), 0L, Moves.PUSH_IN, emptyList(), "Premium grades"),
+    Template("Eterna Soft", "Soft cinema negative: muted, silky, cyan-leaning greens.", premium("pro.eterna", grain = 0.03f), 0L, Moves.DRIFT, emptyList(), "Premium grades"),
+    Template("Tungsten 500T", "Night stock: cool cyan world, warm practical lights.", premium("pro.500t", grain = 0.05f, halation = 0.08f), 0L, Moves.DRIFT, emptyList(), "Premium grades"),
+    Template("Amber Haze", "Dusty sci-fi amber with cyan accents.", premium("pro.amberhaze", bloom = 0.06f), 0L, Moves.PUSH_IN, emptyList(), "Premium grades"),
+    Template("Desert Planet", "Muted sand palette, warm haze, matte blacks.", premium("pro.desert"), 0L, Moves.PAN, emptyList(), "Premium grades"),
+    Template("Crimson Noir", "Dark thriller: crushed shadows, only the reds survive.", premium("pro.crimson", grain = 0.05f), 0L, Moves.PUSH_IN, emptyList(), "Premium grades"),
+    Template("Thriller Green", "Cold, sickly green-yellow and dense dark contrast.", premium("pro.thriller", grain = 0.04f), 0L, Moves.DRIFT, emptyList(), "Premium grades"),
+    Template("Nordic Silver", "Steel-blue shadows, pale skies, restrained colour.", premium("pro.nordic"), 0L, Moves.PAN, emptyList(), "Premium grades"),
+    Template("Portra Warm", "Portrait film: creamy skin and soft pastel warmth.", premium("pro.portra", grain = 0.03f), 0L, Moves.DRIFT, emptyList(), "Premium grades"),
+    Template("Clean Commercial", "Neutral, crisp and rich with true skin — high-end ad look.", premium("pro.commercial", grain = 0f, halation = 0f), 0L, Moves.PUSH_IN, emptyList(), "Premium grades"),
+    Template("Moonlight", "Cinematic night: deep blue world, silvery highlights.", premium("pro.moonlight", bloom = 0.05f), 0L, Moves.DRIFT, emptyList(), "Premium grades"),
     // ---------------------------------------------------------------- Anamorphic
     Template("Anamorphic Blue", "Scope frame, blue lens streak, teal & orange film grade, slow push-in.",
         anamorphic("cine.tealorange", tint = 0f), 0L, Moves.PUSH_IN, emptyList(), "Anamorphic"),

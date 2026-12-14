@@ -280,3 +280,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Auto "Night light streaks" (lightStreaks): EXTRACT (quarter size 4x4 box, highlights ≥0.965 that beat a 12+12-tap ring ×2.6, sqrt-encoded) → 3 STREAK passes (reach 1/5/24 texels, exp falloff uFall 0.14, R = smear×1.9, G = flat row coverage) → main: max(R − 7.5·G, 0)·uAnaGain(300). Reliable on night/point lights; daytime SDR clipped skies can't be told from lamps, hence the placed flare is the main tool. Test harness: /tmp/glcheck/ana.js (runs the passes), frames /tmp/hdrt/{runner,bench,lamp,night}.png.
 - 4 "Anamorphic" templates (Blue / Gold / Night / Epic): 2.39 bars on by default, grain, halation, film LUT 80 %, flare auto-placed, slow moves.
 - Owner next: "the very best top premium color grading templates".
+
+## v4.7 (versionCode 39): premium grades
+- FilmSpec.density (subtractive print density: L *= 1 − d·0.42·min(C/0.22,1)·(1−0.6·skin), highlights spared) — rich film colour instead of bright digital saturation.
+- 12 "Premium" film LUTs pro.* (Kodak 2383 Print, Eterna Soft, Blockbuster, Tungsten 500T, Amber Haze, Desert Planet, Crimson Noir, Thriller Green, Nordic Silver, Portra Warm, Clean Commercial, Moonlight) + 12 "Premium grades" templates (LUT 100 %, light grain/halation/vignette, gentle moves) as the first Templates category. Preview: /tmp/lut/Main8.kt with PFX=pro.
