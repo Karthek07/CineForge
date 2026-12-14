@@ -460,8 +460,8 @@ private class OverlayCompositeProgram(
         val sc = min(1f, 4096f / max(src.width, src.height))
         val sw = (src.width * sc).roundToInt().coerceAtLeast(2)
         val sh = (src.height * sc).roundToInt().coerceAtLeast(2)
-        srcA.ensure(sw, sh, true)
-        srcB.ensure(sw, sh, true)
+        srcA.ensure(sw, sh, useHdr) // float targets only in HDR (SDR context cannot render to RGBA16F)
+        srcB.ensure(sw, sh, useHdr)
         val key = o.key?.takeIf { it.enabled }
         val refine = key != null && (key.choke != 0f || key.softness > 0.001f)
         srcA.focus()

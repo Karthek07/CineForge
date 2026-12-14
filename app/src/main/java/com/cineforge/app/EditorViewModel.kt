@@ -570,8 +570,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveNow() {
         val p = project ?: return
-        viewModelScope.launch(Dispatchers.IO) { runCatching { store.save(p) } }
+        // One save at a time, in order, so an older snapshot can never land after a newer one.
+        viewModelScope.launch(saveDispatcher) { runCatching { store.save(p) } }
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     // ---------------------------------------------------------------- composition & playback
 
@@ -1388,7 +1392,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             // Hold the clip's own value right outside the window, so the rest of the clip is unchanged.
             val anchors = buildList {
                 if (keys.none { it.at <= 0f } && us0 > c.sourceUsAt(0)) add(Keyframe(us0, baseAt(us0), Ease.SMOOTH))
-                if (keys.none { it.at >= 1f } && us1 < c.sourceUsAt(len)) add(Keyframe(us1, baseAt(us1), Ease.SMOOTH))
+                // Bars hold their last state (a reveal stays open to scope); other channels return to the clip.
+                if (id != "bars" && keys.none { it.at >= 1f } && us1 < c.sourceUsAt(len)) add(Keyframe(us1, baseAt(us1), Ease.SMOOTH))
             }
             val all = (kept + added + anchors).sortedBy { it.tUs }.distinctBy { it.tUs }
             tracks = tracks.filterNot { it.id == id } + KeyTrack(id, all)

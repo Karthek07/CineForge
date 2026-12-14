@@ -249,7 +249,9 @@ internal class CineGradeShaderProgram(
         val h = (height shr i).coerceAtLeast(1)
         if (pyrTex[i] != 0 && pyrW[i] == w && pyrH[i] == h) return
         if (pyrTex[i] != 0) { GlUtil.deleteFbo(pyrFbo[i]); GlUtil.deleteTexture(pyrTex[i]) }
-        pyrTex[i] = GlUtil.createTexture(w, h, /* useHighPrecisionColorComponents= */ true)
+        // Float render targets only in HDR (SDR runs on a context where rendering to RGBA16F fails);
+        // SDR stores the blur gamma-encoded in 8-bit instead (see uEnc / uBlurEnc).
+        pyrTex[i] = GlUtil.createTexture(w, h, /* useHighPrecisionColorComponents= */ useHdr)
         pyrFbo[i] = GlUtil.createFboForTexture(pyrTex[i])
         pyrW[i] = w
         pyrH[i] = h
@@ -258,7 +260,7 @@ internal class CineGradeShaderProgram(
     private fun ensureTmp(w: Int, h: Int) {
         if (tmpTex != 0 && tmpW == w && tmpH == h) return
         if (tmpTex != 0) { GlUtil.deleteFbo(tmpFbo); GlUtil.deleteTexture(tmpTex) }
-        tmpTex = GlUtil.createTexture(w, h, true)
+        tmpTex = GlUtil.createTexture(w, h, useHdr)
         tmpFbo = GlUtil.createFboForTexture(tmpTex)
         tmpW = w
         tmpH = h
@@ -298,6 +300,7 @@ internal class CineGradeShaderProgram(
             downProgram.setSamplerTexIdUniform("uTex", srcTex, 0)
             downProgram.setFloatsUniform("uTexel", floatArrayOf(1f / srcW, 1f / srcH))
             f("uLin", if (level == 2) 1f else 0f, downProgram)
+            f("uEnc", if (level == 2 && !useHdr) 1f else 0f, downProgram)
             f("uHdr", if (useHdr) 1f else 0f, downProgram)
             f("uHdrWhite", holder.hdrWhite, downProgram)
             quad(downProgram)
@@ -423,6 +426,7 @@ precision highp float;
 uniform sampler2D uTex;
 uniform vec2 uTexel;
 uniform float uLin;
+uniform float uEnc;
 uniform float uHdr;
 uniform float uHdrWhite;
 varying vec2 vTexCoords;
@@ -433,7 +437,9 @@ void main() {
   vec3 c = texture2D(uTex, vTexCoords + vec2(-uTexel.x,  uTexel.y)).rgb;
   vec3 d = texture2D(uTex, vTexCoords + vec2( uTexel.x,  uTexel.y)).rgb;
   if (uLin > 0.5) { a = lin(a); b = lin(b); c = lin(c); d = lin(d); }
-  gl_FragColor = vec4((a + b + c + d) * 0.25, 1.0);
+  vec3 o = (a + b + c + d) * 0.25;
+  if (uEnc > 0.5) o = pow(max(o, 0.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(o, 1.0);
 }
 """
 
@@ -886,6 +892,7 @@ void main() {
     bw = clamp(dot(W, uMBlur), 0.0, 1.0);
     if (bw > 0.001) {
       vec3 bl = texture2D(uBlur, uv).rgb;
+      if (uHdr < 0.5) bl = pow(max(bl, 0.0), vec3(2.2));  // SDR blur is stored gamma-encoded (8-bit)
       d = pow(max(mix(lin, bl, bw) * gain, 0.0), vec3(1.0 / 2.2));
     }
   }

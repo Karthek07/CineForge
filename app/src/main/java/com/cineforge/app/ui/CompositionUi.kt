@@ -702,7 +702,7 @@ val SHOTS = listOf(
         k("exposure", 0.45f, SAME), k("exposure", 1f, BLACK),
         k("tx.scale", 0f, zoom(1.06f)), k("tx.scale", 1f, zoom(1.0f)))),
     Shot("Letterbox close", "Bars close in to black — the classic movie ending.", ShotKind.ENDING, 4f, listOf(
-        k("bars", 0f, SCOPE), k("bars", 0.85f, SLIT), k("exposure", 0.6f, SAME), k("exposure", 1f, plus(-4f)))),
+        k("bars", 0f, OPEN), k("bars", 0.85f, SLIT), k("exposure", 0.6f, SAME), k("exposure", 1f, plus(-4f)))),
     Shot("Crane up", "The camera rises away as the scene fades.", ShotKind.ENDING, 5f, listOf(
         k("tx.y", 0f, SAME), k("tx.y", 1f, plus(-0.06f)), k("tx.scale", 0f, zoom(1.03f)), k("tx.scale", 1f, zoom(1.14f)),
         k("exposure", 0.5f, SAME), k("exposure", 1f, BLACK))),
