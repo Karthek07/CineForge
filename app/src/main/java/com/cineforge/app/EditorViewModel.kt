@@ -1427,10 +1427,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (!c.isImage && k.speed != c.speed) cc = cc.copy(speed = k.speed)
             cc = if (targetId != null) cc.copy(grade = lookOnto(cc.grade ?: p.grade)) else cc.copy(grade = cc.grade?.let(::lookOnto))
             val fill = fillScale(cc)
-            // Moves repeat every ~5 s (there and back), so they read on long clips too
-            // instead of crawling over the whole clip.
             val len = cc.lengthMs
-            val beats = kotlin.math.max(1, kotlin.math.round(len / 3500.0).toInt())
+            // One continuous move across the whole clip (a steady push / pull / pan, like a dolly),
+            // never a back-and-forth wobble.
+            val beats = 1
             fun k2(id: String, v0: Float, v1: Float) = KeyTrack(id, (0..beats).map { j ->
                 Keyframe(cc.sourceUsAt(len * j / beats), if (j % 2 == 0) v0 else v1, Ease.SMOOTH)
             })
