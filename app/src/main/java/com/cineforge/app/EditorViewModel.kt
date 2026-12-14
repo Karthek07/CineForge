@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -1338,11 +1339,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             colour = if (keepColours) 0f else g.lutAmount, glow = g.bloom, halation = g.halation, mist = g.mist,
             vignette = g.vignette, grain = g.grain, motion = 1f, speed = t.speed,
             // No transitions unless the user picks one in Adjust.
-            transitionType = "none", transitionMs = 0L, bars = cinemaBars,
+            transitionType = "none", transitionMs = 0L, bars = cinemaBars || t.category == "Anamorphic",
         )
         lastGradeUndoAt = 0L
         commit(buildTemplate(p, t, keepColours, target?.id, tweak))
         appliedTemplate = AppliedTemplate(t, keepColours, target?.id, p, tweak)
+        if (t.grade.anamorphic > 0f) placeFlareOnBrightest(quiet = true)
         // Play it straight away from the start of the clip, so the moves are seen, not imagined.
         val startMs = if (target != null) project?.startMsOf(target.id) ?: 0L else 0L
         viewModelScope.launch { delay(350); seek(startMs); if (!player.isPlaying) player.play() }
@@ -1362,6 +1364,41 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeTemplateTuning() { appliedTemplate = null }
+
+    /**
+     * Puts the anamorphic flare on the brightest light of the clip under the playhead (from its
+     * filmstrip thumbnail at that moment) and turns the flare on if it was off.
+     */
+    fun placeFlareOnBrightest(quiet: Boolean = false) {
+        val p = project ?: return
+        val c = p.clips.firstOrNull { playheadInside(it) } ?: p.clips.firstOrNull() ?: return
+        val strip = thumbs[c.uri]
+        val bmp = strip?.let { list ->
+            val start = p.startMsOf(c.id) ?: 0L
+            val f = ((positionMs - start).toFloat() / c.lengthMs.coerceAtLeast(1)).coerceIn(0f, 1f)
+            list[(f * (list.size - 1)).toInt().coerceIn(0, list.lastIndex)]
+        }?.asAndroidBitmap()
+        var bx = 0.25f; var by = 0.35f
+        if (bmp != null) {
+            // Brightest 8x8 block of a 32x18 grid (a light, not one hot pixel).
+            val gw = 32; val gh = 18
+            val small = android.graphics.Bitmap.createScaledBitmap(bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false), gw, gh, true)
+            var best = -1f
+            for (y in 0 until gh) for (x in 0 until gw) {
+                var sum = 0f
+                for (yy in maxOf(0, y - 1)..minOf(gh - 1, y + 1)) for (xx in maxOf(0, x - 1)..minOf(gw - 1, x + 1)) {
+                    val px = small.getPixel(xx, yy)
+                    sum += 0.2126f * ((px shr 16) and 255) + 0.7152f * ((px shr 8) and 255) + 0.0722f * (px and 255)
+                }
+                // Prefer the upper part of the frame slightly (sun / lamps sit high more often than not).
+                val score = sum * (1f - 0.15f * y / gh)
+                if (score > best) { best = score; bx = (x + 0.5f) / gw; by = (y + 0.5f) / gh }
+            }
+        }
+        val g = params
+        update(g.copy(flareX = bx, flareY = by, anamorphic = if (g.anamorphic > 0.01f) g.anamorphic else 0.7f))
+        if (!quiet) message = "Flare placed on the brightest light. Fine-tune with Flare left ↔ right / up ↕ down."
+    }
 
     /**
      * Opening / interval shots animate the start of the clip under the playhead (or selected),
@@ -1415,7 +1452,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             lutId = look.lutId, lutAmount = k.colour, look = look.look, lookAmount = look.lookAmount * k.colour,
             grainSize = look.grainSize, fade = look.fade, contrast = look.contrast, sharpen = look.sharpen, clarity = look.clarity,
         )).copy(bloom = k.glow, halation = k.halation, mist = k.mist, vignette = k.vignette, grain = k.grain,
-            bars = if (k.bars) (if (look.bars > 0f) look.bars else 2.39f) else 0f)
+            bars = if (k.bars) (if (look.bars > 0f) look.bars else 2.39f) else 0f,
+            anamorphic = look.anamorphic, anaTint = look.anaTint)
         var i = 0
         val (cwT, chT) = CompositionFactory.canvasSize(p.aspect, 1080)
         val frameAspect = cwT.toFloat() / chT

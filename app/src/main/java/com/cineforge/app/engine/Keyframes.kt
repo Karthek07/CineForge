@@ -210,6 +210,11 @@ val GRADE_CHANNELS: Map<String, Channel<GradeParams>> = listOf<Channel<GradePara
     Channel("grainSize", "Grain size", get = { it.grainSize }, set = { p, v -> p.copy(grainSize = v) }),
     Channel("halation", "Halation", get = { it.halation }, set = { p, v -> p.copy(halation = v) }),
     Channel("bloom", "Bloom", get = { it.bloom }, set = { p, v -> p.copy(bloom = v) }),
+    Channel("anamorphic", "Anamorphic", get = { it.anamorphic }, set = { p, v -> p.copy(anamorphic = v) }),
+    // Flare position is keyframable, so the flare can follow the sun through a camera move.
+    Channel("flareX", "Flare X", get = { it.flareX }, set = { p, v -> p.copy(flareX = v) }),
+    Channel("flareY", "Flare Y", get = { it.flareY }, set = { p, v -> p.copy(flareY = v) }),
+    Channel("lightStreaks", "Night streaks", get = { it.lightStreaks }, set = { p, v -> p.copy(lightStreaks = v) }),
     Channel("mist", "Pro-Mist", get = { it.mist }, set = { p, v -> p.copy(mist = v) }),
     Channel("fade", "Fade", get = { it.fade }, set = { p, v -> p.copy(fade = v) }),
     Channel("vignette", "Vignette", get = { it.vignette }, set = { p, v -> p.copy(vignette = v) }),

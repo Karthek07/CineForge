@@ -274,3 +274,9 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Open question to owner: which visible in-clip effects to add (light leaks, flares, dust/grain, shake, flash pops…) — design first.
 - v4.4 (versionCode 36): owner asked to remove the old templates — the 70 pre-Sunny templates and their categories are deleted; only the 12 "Sunny & vivid" remain (plus Shots). Their LUTs stay in Filters.
 - v4.5 (versionCode 37): owner wants the moves as first shipped (v3.5): ONE continuous move over the whole clip (beats = 1, no ping-pong wobble), keeping v4.3 strengths (push/pull 1.15, alternate 1.14, pan 1.16 ±6.5 %, drift 1.06→1.13).
+
+## v4.6 (versionCode 38): anamorphic flare (from the Envato "Cinematic Effect" pack)
+- Placed anamorphic flare in CineGrade (uAna, uAnaTint blue/white/amber, uFlarePos): thin horizontal line (2.2 px @1080) + wide line, hot core, warm halo, 3 ghosts mirrored through centre; screen blend. GradeParams anamorphic/anaTint/flareX/flareY (keyframable, so it can follow the sun). Effects panel: "Anamorphic flare on the brightest light" → placeFlareOnBrightest() (brightest 3x3 block of a 32x18 grid of the filmstrip thumb at the playhead).
+- Auto "Night light streaks" (lightStreaks): EXTRACT (quarter size 4x4 box, highlights ≥0.965 that beat a 12+12-tap ring ×2.6, sqrt-encoded) → 3 STREAK passes (reach 1/5/24 texels, exp falloff uFall 0.14, R = smear×1.9, G = flat row coverage) → main: max(R − 7.5·G, 0)·uAnaGain(300). Reliable on night/point lights; daytime SDR clipped skies can't be told from lamps, hence the placed flare is the main tool. Test harness: /tmp/glcheck/ana.js (runs the passes), frames /tmp/hdrt/{runner,bench,lamp,night}.png.
+- 4 "Anamorphic" templates (Blue / Gold / Night / Epic): 2.39 bars on by default, grain, halation, film LUT 80 %, flare auto-placed, slow moves.
+- Owner next: "the very best top premium color grading templates".

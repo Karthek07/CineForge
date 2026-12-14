@@ -322,13 +322,27 @@ private fun look(lut: String, clarity: Float = 0.2f, sharpen: Float = 0.1f, grai
     GradeParams(lutId = lut, clarity = clarity, sharpen = sharpen, grain = grain, vignette = vignette, bars = bars,
         halation = halation, bloom = bloom, mist = mist, contrast = contrast)
 
-val TEMPLATE_CATEGORIES = listOf("Sunny & vivid")
+val TEMPLATE_CATEGORIES = listOf("Anamorphic", "Sunny & vivid")
 
 /** Bright looks: no grain, light clarity, a touch of glow for shine. */
 private fun sunny(lut: String, bloom: Float = 0.06f, halation: Float = 0f, mist: Float = 0f, clarity: Float = 0.08f) =
     look(lut, clarity = clarity, sharpen = 0.04f, grain = 0f, bloom = 0.08f + bloom * 1.6f, halation = halation * 1.5f, mist = mist, vignette = 0.1f)
 
+/** Anamorphic film look: scope bars, fine grain, soft halation and a placed lens flare. */
+private fun anamorphic(lut: String, tint: Float, flare: Float = 0.7f, grain: Float = 0.05f, halation: Float = 0.06f, bloom: Float = 0.06f) =
+    look(lut, clarity = 0.06f, sharpen = 0.03f, grain = grain, bars = 2.39f, halation = halation, bloom = bloom)
+        .copy(vignette = 0.18f, lutAmount = 0.8f, anamorphic = flare, anaTint = tint)
+
 val TEMPLATES = listOf(
+    // ---------------------------------------------------------------- Anamorphic
+    Template("Anamorphic Blue", "Scope frame, blue lens streak, teal & orange film grade, slow push-in.",
+        anamorphic("cine.tealorange", tint = 0f), 0L, Moves.PUSH_IN, emptyList(), "Anamorphic"),
+    Template("Anamorphic Gold", "Warm golden grade, amber streak through the sun, gentle drift.",
+        anamorphic("cine.golden", tint = 1f, halation = 0.1f, bloom = 0.1f), 0L, Moves.DRIFT, emptyList(), "Anamorphic"),
+    Template("Anamorphic Night", "Blue hour colour, cool streaks on the lights, slow pan.",
+        anamorphic("cine.bluehour", tint = 0f, flare = 0.8f, grain = 0.07f), 0L, Moves.PAN, emptyList(), "Anamorphic"),
+    Template("Anamorphic Epic", "Desert epic grade, white streak, wide scope, slow pull-out.",
+        anamorphic("cine.desert", tint = 0.5f, flare = 0.65f), 0L, Moves.PULL_OUT, emptyList(), "Anamorphic"),
     // ---------------------------------------------------------------- Sunny & vivid
     Template("Summer Day", "Warm sunshine, lush colour, glowing skin, gentle drift.",
         sunny("vivid.sunkissed", bloom = 0.08f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 600L)), "Sunny & vivid"),

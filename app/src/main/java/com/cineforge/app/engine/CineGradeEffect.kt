@@ -46,6 +46,13 @@ internal class CineGradeShaderProgram(
     private val program: GlProgram
     private val downProgram: GlProgram
     private val blurProgram: GlProgram
+    private val extractProgram: GlProgram
+    private val streakProgram: GlProgram
+    // Anamorphic streak buffers (quarter size), separate from the lens-blur pyramid.
+    private val stTex = IntArray(2)
+    private val stFbo = IntArray(2)
+    private var stW = 0
+    private var stH = 0
     private var width = 1
     private var height = 1
     private var lutTex = 0
@@ -72,10 +79,12 @@ internal class CineGradeShaderProgram(
             program = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
             downProgram = GlProgram(VERTEX_SHADER, DOWN_SHADER)
             blurProgram = GlProgram(VERTEX_SHADER, BLUR_SHADER)
+            extractProgram = GlProgram(VERTEX_SHADER, EXTRACT_SHADER)
+            streakProgram = GlProgram(VERTEX_SHADER, STREAK_SHADER)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }
-        for (pr in listOf(program, downProgram, blurProgram)) {
+        for (pr in listOf(program, downProgram, blurProgram, extractProgram, streakProgram)) {
             pr.setBufferAttribute(
                 "aFramePosition",
                 GlUtil.getNormalizedCoordinateBounds(),
@@ -100,6 +109,7 @@ internal class CineGradeShaderProgram(
             val masks = p.masks.filter { it.active }.take(MAX_MASKS)
             val maxBlur = masks.maxOfOrNull { (-it.sharpness).coerceAtLeast(0f) } ?: 0f
             val blurTex = if (maxBlur > 0.002f) renderBlur(inputTexId, maxBlur) else 0
+            val streakTex = if (p.lightStreaks > 0.001f) renderStreak(inputTexId) else 0
 
             program.use()
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
@@ -107,6 +117,8 @@ internal class CineGradeShaderProgram(
             program.setSamplerTexIdUniform("uCurve", curveTex, 2)
             program.setSamplerTexIdUniform("uBlur", if (blurTex != 0) blurTex else curveTex, 3)
             program.setSamplerTexIdUniform("uInLut", if (hasIn) inLutTex else lutTex, 4)
+            program.setSamplerTexIdUniform("uStreak", if (streakTex != 0) streakTex else curveTex, 5)
+            f("uAnaGain", STREAK_GAIN)
             f("uInOn", if (hasIn) 1f else 0f)
             f("uInLutSize", inLutSize.toFloat())
             // How to get the camera's code values back from what the decoder handed over.
@@ -161,6 +173,10 @@ internal class CineGradeShaderProgram(
             f("uGrainSize", p.grainSize)
             f("uHalation", p.halation)
             f("uBloom", p.bloom)
+            f("uAna", p.anamorphic)
+            f("uAnaTint", p.anaTint)
+            f("uStreakAmt", p.lightStreaks)
+            program.setFloatsUniform("uFlarePos", floatArrayOf(p.flareX, 1f - p.flareY))
             f("uMist", p.mist)
             f("uFade", p.fade)
             f("uVignette", p.vignette)
@@ -326,6 +342,60 @@ internal class CineGradeShaderProgram(
         return pyrTex[k]
     }
 
+    /**
+     * Anamorphic streaks: extract the brightest points at quarter size (4x4 box, so a light is never
+     * stepped over), then three horizontal passes with growing reach (1, 5 and 24 texels per tap)
+     * build a thin line with a bright core and a long soft tail, like a cylindrical lens element.
+     * Horizontal only, so the line stays one row thin. Returns the streak texture (R channel / 4).
+     */
+    private fun renderStreak(inputTexId: Int): Int {
+        val saved = IntArray(1)
+        val vp = IntArray(4)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        val w = (width / 4).coerceAtLeast(1)
+        val h = (height / 4).coerceAtLeast(1)
+        if (stTex[0] == 0 || stW != w || stH != h) {
+            releaseStreak()
+            for (i in 0..1) {
+                // Float targets only in HDR (see ensureLevel); SDR keeps the streak in 8-bit, scaled by 1/4.
+                stTex[i] = GlUtil.createTexture(w, h, useHdr)
+                stFbo[i] = GlUtil.createFboForTexture(stTex[i])
+            }
+            stW = w; stH = h
+        }
+        GlUtil.focusFramebufferUsingCurrentContext(stFbo[0], w, h)
+        extractProgram.use()
+        extractProgram.setSamplerTexIdUniform("uTex", inputTexId, 0)
+        extractProgram.setFloatsUniform("uTexel", floatArrayOf(1f / width, 1f / height))
+        f("uHdr", if (useHdr) 1f else 0f, extractProgram)
+        f("uHdrWhite", holder.hdrWhite, extractProgram)
+        f("uRing", 0.014f, extractProgram)
+        quad(extractProgram)
+        var src = 0
+        for (reach in floatArrayOf(1f, 5f, 24f)) {
+            val dst = 1 - src
+            GlUtil.focusFramebufferUsingCurrentContext(stFbo[dst], w, h)
+            streakProgram.use()
+            streakProgram.setSamplerTexIdUniform("uTex", stTex[src], 0)
+            streakProgram.setFloatsUniform("uStep", floatArrayOf(reach / w, 0f))
+            f("uFall", STREAK_FALL, streakProgram)
+            quad(streakProgram)
+            src = dst
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
+        GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+        return stTex[src]
+    }
+
+    private fun releaseStreak() {
+        for (i in 0..1) {
+            if (stTex[i] != 0) { runCatching { GlUtil.deleteFbo(stFbo[i]) }; runCatching { GlUtil.deleteTexture(stTex[i]) } }
+            stTex[i] = 0; stFbo[i] = 0
+        }
+        stW = 0; stH = 0
+    }
+
     private fun releasePyramid() {
         try {
             for (i in pyrTex.indices) {
@@ -409,6 +479,9 @@ internal class CineGradeShaderProgram(
             program.delete()
             downProgram.delete()
             blurProgram.delete()
+            extractProgram.delete()
+            streakProgram.delete()
+            releaseStreak()
             if (lutTex != 0) GlUtil.deleteTexture(lutTex)
             if (inLutTex != 0) GlUtil.deleteTexture(inLutTex)
             if (curveTex != 0) GlUtil.deleteTexture(curveTex)
@@ -420,6 +493,9 @@ internal class CineGradeShaderProgram(
 
     companion object {
         private const val MAX_LEVEL = 7
+        // Tuned on real frames (see HANDOFF: anamorphic test harness).
+        const val STREAK_FALL = 0.14f
+        const val STREAK_GAIN = 40f
 
         private const val DOWN_SHADER = """
 precision highp float;
@@ -460,6 +536,76 @@ void main() {
     ws += w;
   }
   gl_FragColor = vec4(acc / ws, 1.0);
+}
+"""
+
+        /** Bright points at quarter size: 4x4 box (no light is skipped), only near-clipped highlights. */
+        private const val EXTRACT_SHADER = """
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+uniform float uHdr;
+uniform float uHdrWhite;
+varying vec2 vTexCoords;
+float hi(vec3 c) {
+  vec3 lin = uHdr > 0.5 ? max(c, 0.0) / uHdrWhite : pow(max(c, 0.0), vec3(2.2));
+  float v = max(lin.r, max(lin.g, lin.b));
+  // SDR: only what is (almost) clipped; HDR: brighter lights throw stronger lines (capped).
+  return smoothstep(0.965, 1.0, v) * min(max(v, 1.0), 4.0);
+}
+uniform float uRing;   // ring radius as a fraction of the frame height
+void main() {
+  float a = 0.0;
+  for (int y = 0; y < 4; y++)
+    for (int x = 0; x < 4; x++)
+      a += hi(texture2D(uTex, vTexCoords + uTexel * vec2(float(x) - 1.5, float(y) - 1.5)).rgb);
+  a /= 16.0;
+  // A light is a point much brighter than the ring around it: lamps, the sun, glints pass; the
+  // inside or edge of a bright sky / wall doesn't (its ring is bright too).
+  float ring = 0.0;
+  float ax = uTexel.y / uTexel.x;
+  for (int i = 0; i < 12; i++) {
+    float t = float(i) * 0.5236;
+    vec2 d = vec2(cos(t) / ax, sin(t));
+    ring += hi(texture2D(uTex, vTexCoords + d * uRing).rgb) + hi(texture2D(uTex, vTexCoords + d * uRing * 2.2).rgb);
+  }
+  ring /= 24.0;
+  a = max(a - ring * 2.6, 0.0) * 8.0;
+  // R = streak seed, G = row-coverage seed (same value; the passes treat them differently).
+  // Stored as sqrt for precision in the faint tails (8-bit in SDR).
+  float v = sqrt(clamp(a / 16.0 * 0.25, 0.0, 1.0));
+  gl_FragColor = vec4(v, v, 0.0, 1.0);
+}
+"""
+
+        /** One horizontal pass: 33 taps, exponential falloff; reach (uStep) grows each pass. */
+        private const val STREAK_SHADER = """
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uStep;
+uniform float uFall;
+varying vec2 vTexCoords;
+void main() {
+  float acc = 0.0;
+  float ws = 0.0;
+  float cov = 0.0;
+  for (int i = -16; i <= 16; i++) {
+    float x = float(i);
+    float w = exp(-abs(x) * uFall);
+    vec2 t = texture2D(uTex, vTexCoords + uStep * x).rg;
+    t *= t;                     // decode sqrt
+    acc += t.r * w;
+    ws += w;
+    cov += t.g;
+  }
+  // R: the streak (normalised sideways smear; the core is kept so the light itself stays bright).
+  // G: plain average of how much of the row is bright — after three passes, the row's coverage.
+  // The main pass shows R - G: a uniformly bright row (clipped sky, glittering water) cancels out,
+  // a light that stands out from its row throws a line.
+  // Smooth smear only (keeping a sharp core each pass makes later, wider passes copy it in beads).
+  float rOut = acc / ws * 1.9;
+  float gOut = cov / 33.0;
+  gl_FragColor = vec4(sqrt(clamp(rOut, 0.0, 1.0)), sqrt(clamp(gOut, 0.0, 1.0)), 0.0, 1.0);
 }
 """
 
@@ -529,6 +675,12 @@ uniform vec4 uHslL1;
 uniform sampler2D uCurve;
 uniform float uCurveOn;
 uniform sampler2D uBlur;
+uniform float uAna;
+uniform sampler2D uStreak;
+uniform float uAnaGain;
+uniform float uStreakAmt;
+uniform vec2 uFlarePos;
+uniform float uAnaTint;
 uniform float uBlurOn;
 uniform float uAspect;
 uniform float uMaskN;
@@ -950,6 +1102,20 @@ void main() {
     glow /= 8.0;
   }
 
+  // Anamorphic lens streaks: every very bright point (sun, lamps, speculars) smears into a thin
+  // horizontal line, the way an anamorphic lens's cylindrical elements spread light sideways.
+  // 28 taps each way, denser near the pixel; rows alternate ±1 texel for a soft line edge.
+  // Anamorphic streaks: rendered beforehand at quarter size (bright points smeared sideways in
+  // three passes, see renderStreak), so every light, however small, throws its line.
+  float streak = 0.0;
+  if (uStreakAmt > 0.001) {
+    float b0;
+    float self = smoothstep(0.85, 1.0, luma(hdrIn(d, b0)));
+    vec2 sg = texture2D(uStreak, uv).rg;
+    sg *= sg;   // decode sqrt
+    streak = max(sg.r - sg.g * 7.5, 0.0) * uAnaGain * (1.0 - self * 0.85);
+  }
+
   // Tone
   float l = luma(d);
   float shM = 1.0 - smoothstep(0.0, 0.55, l);
@@ -1004,6 +1170,40 @@ void main() {
   d += vec3(1.0, 0.36, 0.14) * edge * uHalation * 4.0;
   d += uMist * (glow * 0.9 + max(avg - d, 0.0) * 0.18);
   d = mix(d, d * 0.94 + 0.03, uMist * 0.5); // softer contrast, lifted blacks
+  vec3 tint = uAnaTint < 0.5 ? mix(vec3(0.22, 0.52, 1.0), vec3(0.9, 0.93, 1.0), uAnaTint * 2.0)
+                             : mix(vec3(0.9, 0.93, 1.0), vec3(1.0, 0.58, 0.22), uAnaTint * 2.0 - 1.0);
+  if (uStreakAmt > 0.001) {
+    vec3 s = tint * streak * uStreakAmt;
+    d = d + s * (1.0 - clamp(d, 0.0, 1.0) * 0.5);
+  }
+  if (uAna > 0.001) {
+    // Placed anamorphic flare: a thin horizontal streak through the light (sharp core line and a
+    // softer wide one), a hot core, a warm halo and three ghosts on the line through the centre —
+    // what a cylindrical anamorphic element does to a strong light. In frame pixels, so it's the
+    // same shape at any resolution and aspect.
+    float hPx = 1.0 / uTexelY;
+    vec2 px = vec2((uv.x - uFlarePos.x) / uTexelX, (uv.y - uFlarePos.y) / uTexelY) / hPx; // in frame heights
+    float wFr = uTexelY / uTexelX;                                                          // width in heights
+    float ax = abs(px.x) / wFr;
+    // Line thickness scales with the frame (2.2 / 9 px at 1080p), so preview and 4K export match.
+    float line = exp(-pow(px.y * 1080.0 / 2.2, 2.0)) * exp(-ax / 0.33);
+    float wide = exp(-pow(px.y * 1080.0 / 9.0, 2.0)) * exp(-ax / 0.17) * 0.5;
+    float core = exp(-dot(px, px) / (2.0 * 0.02 * 0.02));
+    float halo = exp(-dot(px, px) / (2.0 * 0.11 * 0.11)) * 0.35;
+    vec3 add = tint * (line * 2.0 + wide * 1.2) + vec3(1.0, 0.95, 0.85) * core + vec3(1.0, 0.6, 0.25) * halo * 1.4;
+    // Ghosts mirror the light through the frame centre.
+    vec2 c = vec2(0.5);
+    for (int g = 0; g < 3; g++) {
+      float k = g == 0 ? 0.62 : (g == 1 ? 0.8 : 1.15);
+      float sz = g == 0 ? 0.028 : (g == 1 ? 0.013 : 0.046);
+      vec3 col = g == 0 ? vec3(0.4, 0.7, 1.0) : (g == 1 ? vec3(1.0, 0.6, 0.3) : vec3(0.3, 0.5, 1.0));
+      vec2 gp = c + (c - uFlarePos) * k;
+      vec2 dg = vec2((uv.x - gp.x) * wFr, uv.y - gp.y);
+      add += col * exp(-dot(dg, dg) / (2.0 * sz * sz)) * 0.18;
+    }
+    add *= uAna * 1.25;
+    d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(add, 0.0, 1.0)) + max(d - 1.0, 0.0);
+  }
 
   // Matte fade
   d = d * (1.0 - uFade * 0.12) + uFade * 0.07;

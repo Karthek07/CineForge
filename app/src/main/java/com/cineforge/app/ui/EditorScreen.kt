@@ -739,7 +739,14 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.ADJUST -> PanelShell(title, reset, onDone) { ParamStrip(vm, ADJUST_PARAMS) }
         Tool.HSL -> PanelShell(title, reset, onDone) { HslPanel(vm) }
         Tool.WHEELS -> PanelShell(title, reset, onDone) { WheelsPanel(vm) }
-        Tool.EFFECTS -> PanelShell(title, reset, onDone) { ParamStrip(vm, EFFECT_PARAMS) }
+        Tool.EFFECTS -> PanelShell(title, reset, onDone) {
+            Column {
+                Row(Modifier.padding(start = 12.dp, top = 8.dp)) {
+                    Pill("Anamorphic flare on the brightest light", false) { vm.placeFlareOnBrightest() }
+                }
+                ParamStrip(vm, EFFECT_PARAMS)
+            }
+        }
         Tool.LENS -> PanelShell(title, reset, onDone) { ParamStrip(vm, LENS_PARAMS) }
         Tool.CINEMA -> PanelShell(title, reset, onDone) { CinemaPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }

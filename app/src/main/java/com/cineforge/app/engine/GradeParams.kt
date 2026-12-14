@@ -34,6 +34,15 @@ data class GradeParams(
     val grainSize: Float = 1.6f,  // 0.6..4 px
     val halation: Float = 0f,     // 0..1
     val bloom: Float = 0f,        // 0..1
+    /** Anamorphic lens streaks from bright lights, 0..1. */
+    val anamorphic: Float = 0f,
+    /** Streak colour: 0 = blue, 0.5 = white, 1 = amber. */
+    val anaTint: Float = 0f,
+    /** Where the anamorphic flare's light sits, 0..1 from the frame's left / top. */
+    val flareX: Float = 0.25f,
+    val flareY: Float = 0.35f,
+    /** Automatic streaks from every point light (night scenes), 0..1. */
+    val lightStreaks: Float = 0f,
     val mist: Float = 0f,         // 0..1  (Black Pro-Mist style diffusion)
     val fade: Float = 0f,         // 0..1  (matte blacks)
     val vignette: Float = 0f,     // 0..1
