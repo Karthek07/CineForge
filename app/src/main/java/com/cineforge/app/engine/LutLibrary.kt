@@ -23,6 +23,61 @@ object LutLibrary {
     class Def(val id: String, val name: String, val group: String, val kind: Kind, val note: String, val size: Int, val fn: (DoubleArray) -> DoubleArray)
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, CubeLut>()
+
+    /** Set once at start-up: real film LUTs are bundled as HaldCLUT PNGs in assets/luts. */
+    @Volatile var assets: android.content.res.AssetManager? = null
+
+    /**
+     * Real film emulation LUTs (64³), bundled from the free HaldCLUT collection
+     * (github.com/cyangraphics/clut, CC BY-SA 4.0): film stocks by Pat David, cinema print films by
+     * Juan Melara (baked with a display → Cineon log conversion at 0.8 exposure so they work on
+     * normal video). Trademarked names only say which stock each approximates.
+     */
+    private fun real(id: String, name: String, group: String, note: String) = Def(id, name, group, Kind.FILM, note, 64) { it }
+    val REAL: List<Def> = listOf(
+        real("film.k2383", "Kodak 2383", "Cinema print", "The Hollywood print stock: dense rich colour, soft film highlights, deep blacks."),
+        real("film.k2393", "Kodak 2393", "Cinema print", "Premier print: a touch more contrast and saturation than 2383."),
+        real("film.f3513", "Fuji 3513", "Cinema print", "Fuji Eterna-era print: cooler, cleaner, gentle greens."),
+        real("film.f3510", "Fuji 3510", "Cinema print", "Classic Fuji print: neutral and refined."),
+        real("film.portra400", "Portra 400", "Film stock", "Warm natural skin, soft pastel colour — the portrait favourite."),
+        real("film.portra160vc", "Portra 160 VC", "Film stock", "Vivid Portra: richer colour, same flattering skin."),
+        real("film.portra160nc", "Portra 160 NC", "Film stock", "Natural Portra: soft, low-contrast, true skin."),
+        real("film.portra800", "Portra 800", "Film stock", "Golden, warm and slightly grainy-looking."),
+        real("film.fuji400h", "Fuji 400H", "Film stock", "Airy pastel greens and cool soft light."),
+        real("film.fuji160c", "Fuji 160C", "Film stock", "Clean, slightly cool Fuji colour."),
+        real("film.reala", "Fuji Reala", "Film stock", "Natural, accurate colour with film softness."),
+        real("film.superia200", "Fuji Superia", "Film stock", "Everyday Fuji: punchy greens, cool shadows."),
+        real("film.velvia50", "Velvia 50", "Slide film", "Landscape legend: saturated, deep blues and greens."),
+        real("film.provia100f", "Provia 100F", "Slide film", "Clean accurate slide colour, crisp."),
+        real("film.astia100f", "Astia 100F", "Slide film", "Soft slide film made for skin."),
+        real("film.kodachrome64", "Kodachrome 64", "Slide film", "The classic: warm reds, deep blues, vintage richness."),
+        real("film.ektachrome", "Ektachrome VS", "Slide film", "Vivid, cool, punchy slide colour."),
+        real("film.sunnyrich", "Sunny Rich", "Creative", "Warm, rich sunshine colour."),
+        real("film.trix", "Tri-X 400", "Black & white", "The documentary black & white: gritty, deep contrast."),
+        real("film.hp5", "Ilford HP5", "Black & white", "Classic soft black & white with smooth tones."),
+    )
+
+    /** Loads a bundled 512×512 (64³) HaldCLUT; pixel order = red fastest, then green, then blue — the CubeLut order. */
+    private fun loadHald(id: String): CubeLut? {
+        val am = assets ?: return null
+        val bmp = am.open("luts/$id.png").use { s ->
+            android.graphics.BitmapFactory.decodeStream(s, null, android.graphics.BitmapFactory.Options().apply {
+                inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888; inScaled = false; inPremultiplied = false
+            })
+        } ?: return null
+        val n = 64
+        val px = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        bmp.recycle()
+        val d = FloatArray(n * n * n * 3)
+        for (i in 0 until n * n * n) {
+            val c = px[i]
+            d[i * 3] = ((c shr 16) and 255) / 255f
+            d[i * 3 + 1] = ((c shr 8) and 255) / 255f
+            d[i * 3 + 2] = (c and 255) / 255f
+        }
+        return CubeLut(n, d)
+    }
     private val custom = java.util.concurrent.ConcurrentHashMap<String, CubeLut>()
     private val baking = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "lut-bake").apply { isDaemon = true } }
@@ -36,6 +91,12 @@ object LutLibrary {
         custom[id]?.let { return it }
         cache[id]?.let { return it }
         val d = ALL.firstOrNull { it.id == id } ?: return null
+        if (id.startsWith("film.")) {
+            cache[id]?.let { return it }
+            val l = runCatching { loadHald(id) }.getOrNull() ?: return null
+            cache[id] = l
+            return l
+        }
         return cache.computeIfAbsent(id) { bake(d.size, d.fn) }
     }
 
@@ -542,5 +603,5 @@ object LutLibrary {
 
     val FILM_LUTS: List<Def> get() = FILM
     val LOG_LUTS: List<Def> get() = LOG
-    val ALL: List<Def> = FILM + LOG
+    val ALL: List<Def> = REAL + FILM + LOG
 }

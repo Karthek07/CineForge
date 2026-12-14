@@ -150,6 +150,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("cineforge", Context.MODE_PRIVATE)
 
     val holder = ParamsHolder()
+    init { LutLibrary.assets = app.assets }
+
     val player: CompositionPlayer = CompositionPlayer.Builder(app)
         .experimentalSetEnableReplayableCache(true)
         .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())

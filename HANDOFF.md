@@ -284,3 +284,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v4.7 (versionCode 39): premium grades
 - FilmSpec.density (subtractive print density: L *= 1 − d·0.42·min(C/0.22,1)·(1−0.6·skin), highlights spared) — rich film colour instead of bright digital saturation.
 - 12 "Premium" film LUTs pro.* (Kodak 2383 Print, Eterna Soft, Blockbuster, Tungsten 500T, Amber Haze, Desert Planet, Crimson Noir, Thriller Green, Nordic Silver, Portra Warm, Clean Commercial, Moonlight) + 12 "Premium grades" templates (LUT 100 %, light grain/halation/vignette, gentle moves) as the first Templates category. Preview: /tmp/lut/Main8.kt with PFX=pro.
+
+## v4.8 (versionCode 40): real film LUTs (owner didn't trust the procedural looks)
+- 20 professional film-emulation LUTs bundled from github.com/cyangraphics/clut (CC BY-SA 4.0 — attribution shown in Filters): Pat David film stocks (Portra 160 VC/NC/400/800, Fuji 400H/160C/Reala/Superia, Velvia 50, Provia 100F, Astia 100F, Kodachrome 64, Ektachrome VS, Sunny Rich, Tri-X, HP5) and Juan Melara cinema prints (Kodak 2383/2393, Fuji 3510/3513 constlmap). Prints expect Cineon log: baked as display^2.2·0.8 → Cineon (685/300, black 95) → print LUT (tested exposures 0.5/0.8/1.0; 0.8 best). Stored as 512×512 HaldCLUT PNGs (64³) in assets/luts/film.*.png (3.4 MB); LutLibrary.REAL + loadHald (assets set in EditorViewModel init). Bake script: /tmp/cl/bake.py.
+- Filters: new "Real film" row (default 100 %). Premium grades templates now use the real LUTs (12); Anamorphic Blue/Gold use Kodak 2383 / Portra 800.
