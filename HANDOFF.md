@@ -302,3 +302,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 
 ## v5.2 (versionCode 44): missing media
 - Owner's project referenced a video deleted from the gallery (content://media/external/video/media/164961) → "Source error / FileNotFoundException" on every open. Now open() runs checkMissing(): every clip/overlay/audio uri is probed (openFileDescriptor); missing ones go to `missingUris`, are left out by `playable(p)` in rebuild() and export (not deleted from the project), and the user gets a message naming them. A FileNotFoundException player error re-runs the check and rebuilds.
+
+## v5.3 (versionCode 45): camera angles (incl. back shots)
+- Owner wants "camera angles" from one take, including back shots (filmed from behind — no face). SubjectFinder: face → NEW people() (OpenCV HOG default people SVM, frame upscaled to 1280 w, weight > 0.35, head = top 1/7 of the de-padded body box, h = head height) → saliency. Verified on the runner frame (side-on, weight 2.0); the seated bench frame is weak (0.23) and falls to the face path.
+- Reframe panel renamed "Camera angles" (toolbar "Angles"); new presets Medium / Close-up / Extreme close-up / Behind the shoulder: zoom so the head is 0.22 / 0.40 / 0.75 / 0.30 of the frame height (clamped), head on the upper third; Behind keeps the person on their current side third. Low/high angle were tried (homography tilt) and dropped: they look fake from a 2D frame.

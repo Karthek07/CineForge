@@ -200,6 +200,10 @@ fun GuidesButton(vm: EditorViewModel) {
 // ================================================================== auto-reframe
 
 enum class Reframe(val label: String, val note: String) {
+    MEDIUM("Medium shot", "Waist up — finds you from the front, side or back"),
+    CLOSE("Close-up", "Head and shoulders"),
+    EXTREME("Extreme close-up", "Face / head fills the frame"),
+    BEHIND("Behind the shoulder", "Back shots: you on one side, looking into the scene"),
     PUNCH("Punch-in", "Closer, subject centred"),
     THIRDS_L("Thirds · left", "Subject on the left third"),
     THIRDS_R("Thirds · right", "Subject on the right third"),

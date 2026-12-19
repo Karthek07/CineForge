@@ -29,6 +29,8 @@ object SubjectFinder {
         val bgr = grabColor(context, uri, isImage, srcUs) ?: return null
         try {
             faces(bgr)?.let { return it }
+            // No face (filmed from behind or the side, or too small): find the body instead.
+            people(bgr)?.let { return it }
             return saliency(bgr)
         } finally {
             bgr.release()
@@ -79,6 +81,31 @@ object SubjectFinder {
         // Eyes mid-point; the head is ~3 eye-distances tall, centred a little below the eyes.
         return Subject(p.x / w, (p.y + eyes * 0.35f) / h, (eyes * 3f / h).coerceIn(0.05f, 1f), "face")
     }
+
+    /**
+     * People from any side — back shots included — with OpenCV's HOG person detector (Dalal &
+     * Triggs, the standard pedestrian SVM). Upscaled to 1280 px wide so a person down to ~18 % of
+     * the frame height is found. Returns the head (top of the body box) as the subject point and
+     * the head height, so angles frame head-and-shoulders even when the face isn't visible.
+     */
+    private fun people(bgr: Mat): Subject? = runCatching {
+        val scale = 1280.0 / bgr.cols()
+        val img = Mat(); Imgproc.resize(bgr, img, Size(1280.0, bgr.rows() * scale), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        val hog = org.opencv.objdetect.HOGDescriptor()
+        hog.setSVMDetector(org.opencv.objdetect.HOGDescriptor.getDefaultPeopleDetector())
+        val rects = org.opencv.core.MatOfRect(); val weights = org.opencv.core.MatOfDouble()
+        hog.detectMultiScale(img, rects, weights, 0.0, Size(8.0, 8.0), Size(16.0, 16.0), 1.05, 2.0, false)
+        val rs = rects.toArray(); val ws = weights.toArray()
+        val W = img.cols().toFloat(); val H = img.rows().toFloat()
+        img.release(); rects.release(); weights.release()
+        // Strongest confident detection, preferring larger (nearer) people.
+        val best = rs.indices.filter { (ws.getOrNull(it) ?: 0.0) > 0.35 }.maxByOrNull { (ws[it] + 0.5) * rs[it].height } ?: return@runCatching null
+        val r = rs[best]
+        // The detector's box has ~10 % padding; the head is about the top 1/7 of the body.
+        val bodyTop = r.y + r.height * 0.1f
+        val bodyH = r.height * 0.8f
+        Subject((r.x + r.width / 2f) / W, (bodyTop + bodyH * 0.07f) / H, (bodyH / 7f / H).coerceIn(0.03f, 1f), "person")
+    }.getOrNull()
 
     /** Spectral-residual saliency on a 64-px image; centroid of the strongest 8 % of it. */
     private fun saliency(bgr: Mat): Subject? {

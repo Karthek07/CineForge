@@ -622,7 +622,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     ToolItem("Volume", Glyph.VOLUME, enabled = !clip.isImage) { onTool(Tool.CLIP_VOLUME) },
                     ToolItem("Stabilize", Glyph.STABILIZE, enabled = !clip.isImage) { onTool(Tool.STABILIZE) },
                     ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
-                    ToolItem("Reframe", Glyph.CROP) { onTool(Tool.REFRAME) },
+                    ToolItem("Angles", Glyph.CROP) { onTool(Tool.REFRAME) },
                     ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
                     ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
                     ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
@@ -674,7 +674,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Transitions", Glyph.TRANSITION, enabled = hasClips) { vm.selectNearestCut() },
                         ToolItem("Stabilize", Glyph.STABILIZE, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.STABILIZE) },
                         ToolItem("Crop", Glyph.CROP, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CROP) },
-                        ToolItem("Reframe", Glyph.CROP, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.REFRAME) },
+                        ToolItem("Angles", Glyph.CROP, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.REFRAME) },
                         ToolItem("Transform", Glyph.TRANSFORM, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.TRANSFORM) },
                         ToolItem("Keyframes", Glyph.KEYFRAME, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.KEYFRAMES) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
@@ -765,7 +765,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.TRANSITION -> vm.selectedCut?.let { id -> PanelShell(t.label, reset, onDone) { TransitionPanel(vm, id) } }
         Tool.TRANSFORM -> vm.selectedClip?.let { c -> PanelShell("Transform · keyframes", reset, onDone) { TransformPanel(vm, c) } }
         Tool.STABILIZE -> vm.selectedClip?.let { c -> PanelShell("Stabilize · ${vm.gradeTargetLabel}", reset, onDone) { StabilizePanel(vm, c) } }
-        Tool.REFRAME -> vm.selectedClip?.let { PanelShell("Auto-reframe", reset, onDone) { ReframePanel(vm) } }
+        Tool.REFRAME -> vm.selectedClip?.let { PanelShell("Camera angles", reset, onDone) { ReframePanel(vm) } }
         Tool.TEMPLATES -> PanelShell("Templates", reset, onDone) { TemplatesPanel(vm, thumb) }
         Tool.OVERLAY -> vm.selectedOverlay?.let { o -> PanelShell("Overlay · blend · animation", reset, onDone) { OverlayPanel(vm, o) } }
         Tool.KEY -> vm.selectedOverlay?.let { o -> PanelShell("Green screen", reset, onDone) { KeyPanel(vm, o) } }

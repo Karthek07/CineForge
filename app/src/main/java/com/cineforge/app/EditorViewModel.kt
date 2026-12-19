@@ -1332,7 +1332,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 commitClip(now.copy(transform = t, keyframes = now.keyframes.filterNot { it.id in setOf("tx.x", "tx.y", "tx.scale", "tx.rot") }))
             }
             val third = 1f / 3f
+            // Camera angles: zoom so the head is a set share of the frame height (medium ≈ 1/4.5,
+            // close-up ≈ 1/2.6, extreme ≈ 3/4), placed on the upper third like a real framing.
+            val headFrac = (subj?.h ?: 0.12f) * hf * fill
+            fun angle(target: Float, minZ: Float, maxZ: Float) = (target / headFrac.coerceAtLeast(0.01f)).coerceIn(minZ, maxZ)
             when (kind) {
+                com.cineforge.app.ui.Reframe.MEDIUM -> still(place(angle(0.22f, 1.15f, 3f), 0.5f, 0.3f))
+                com.cineforge.app.ui.Reframe.CLOSE -> still(place(angle(0.4f, 1.5f, 4.5f), 0.5f, 0.38f))
+                com.cineforge.app.ui.Reframe.EXTREME -> still(place(angle(0.75f, 2.4f, 6f), 0.5f, 0.46f))
+                com.cineforge.app.ui.Reframe.BEHIND -> {
+                    // Keep you on the side you're already on, with open space in front of you.
+                    val side = if (fx >= 0.5f) 1f - third else third
+                    still(place(angle(0.3f, 1.3f, 3.5f), side, 0.34f))
+                }
                 com.cineforge.app.ui.Reframe.PUNCH -> still(place(1.25f, 0.5f, 0.45f))
                 com.cineforge.app.ui.Reframe.THIRDS_L -> still(place(1.2f, third, 0.42f))
                 com.cineforge.app.ui.Reframe.THIRDS_R -> still(place(1.2f, 1f - third, 0.42f))
@@ -1351,6 +1363,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             message = when {
                 subj == null -> "Reframed around the centre (no clear subject found)"
                 subj.kind == "face" -> "Reframed around the face"
+                subj.kind == "person" -> "Framed on you (found by body shape — works from behind and the side)"
                 else -> "Reframed around the subject"
             }
         }
