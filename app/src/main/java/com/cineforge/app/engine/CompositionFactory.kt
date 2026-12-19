@@ -48,8 +48,10 @@ object CompositionFactory {
         if (project.clips.isEmpty()) return null
         val (w, h) = canvasSize(project.aspect, shortSide)
         val plan = TransitionPlanner.plan(project)
+        // Two-shot transitions decode the other shot themselves: the proxy in the preview, the original in the export.
+        val cross = TransitionPlanner.planCross(project) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }
         val hasOverlays = project.overlays.isNotEmpty()
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null) }
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
@@ -70,7 +72,7 @@ object CompositionFactory {
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null): EditedMediaItem {
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
@@ -78,6 +80,8 @@ object CompositionFactory {
             add(ClipTransformEffect(holder, c.id, w, h))
             if (!tr.isEmpty) add(CineTransitionEffect(tr, holder))
             add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h))
+            // Hollywood transitions: both shots on screen, each with its own framing and grade.
+            if (!cross.isEmpty) add(CrossTransitionEffect(cross, holder, drawBars = !overlays))
             // Overlay tracks over this clip (blend modes, keys, grades), then the cinema bars.
             if (overlays) add(OverlayCompositeEffect(holder, c.id, w, h))
             // Preview only: the viewer's pinch zoom (never in the export).

@@ -491,8 +491,7 @@ private fun TemplateAdjust(vm: EditorViewModel, a: EditorViewModel.AppliedTempla
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("None", draft.transitionType == "none") { draft = draft.copy(transitionType = "none"); push(draft) }
             if (a.template.transitions.isNotEmpty()) Pill("Template's", draft.transitionType == null) { draft = draft.copy(transitionType = null); push(draft) }
-            listOf(TransitionType.LUMA, TransitionType.LIGHT_LEAK, TransitionType.FLARE, TransitionType.FLASH, TransitionType.WHIP,
-                TransitionType.ZOOM_PUNCH, TransitionType.PUSH, TransitionType.FILM_BURN, TransitionType.DEFOCUS, TransitionType.GLASS).forEach { tt ->
+            TransitionType.VISIBLE.forEach { tt ->
                 Pill(tt.label, draft.transitionType == tt.id) { draft = draft.copy(transitionType = tt.id); push(draft) }
             }
         }

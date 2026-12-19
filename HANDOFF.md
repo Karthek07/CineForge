@@ -306,3 +306,12 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v5.3 (versionCode 45): camera angles (incl. back shots)
 - Owner wants "camera angles" from one take, including back shots (filmed from behind — no face). SubjectFinder: face → NEW people() (OpenCV HOG default people SVM, frame upscaled to 1280 w, weight > 0.35, head = top 1/7 of the de-padded body box, h = head height) → saliency. Verified on the runner frame (side-on, weight 2.0); the seated bench frame is weak (0.23) and falls to the face path.
 - Reframe panel renamed "Camera angles" (toolbar "Angles"); new presets Medium / Close-up / Extreme close-up / Behind the shoulder: zoom so the head is 0.22 / 0.40 / 0.75 / 0.30 of the frame height (clamped), head on the upper third; Behind keeps the person on their current side third. Low/high angle were tried (homography tilt) and dropped: they look fake from a 2D frame.
+
+## v5.4 (versionCode 46): Hollywood two-shot transitions
+- Owner: transitions looked basic / TikTok-ish; wants "Hollywood level" only.
+- Root cause: every old transition ran on one clip at a time, so the two shots were never on screen together (they only hid the cut behind blur/flash).
+- New `engine/CrossTransitionEffect.kt` (after the grade, before overlays): inside the window it decodes the OTHER shot via `OverlaySources.getMedia` (key "x|clipId"; proxy in preview), frames it with ClipTransformProgram + its transform/stab, grades it with its own CineGradeShaderProgram, then blends per pixel in linear light.
+- Overlap like an NLE: outgoing tail shows the next shot's frames from BEFORE its in-point; incoming head shows the previous shot's frames AFTER its out-point (handles). No handle → holds edge frame. Intro/outro blend with black. Timeline length unchanged. Decoders are pre-warmed 1.2 s before the window.
+- `TransitionPlanner.planCross` + `CrossPlan/CrossSide/CrossOther`; easing via `crossEase` (symmetric S-curves).
+- Visible set (CAT_FILM): Film Dissolve (Film/Soft), Dip to Black/White, Luma Dissolve (Highlights/Shadows), Focus Dissolve, Light Dissolve (Warm/Neutral), Flare Wipe, Seamless Whip, Seamless Push (In/Out), Soft Wipe. Old 15 types are `hidden` (still render for saved projects; shown only if a cut already uses one). "Random" renamed "Mix of cinematic" and pool = Hollywood set.
+- Tested headless (/tmp/xt/xt.js renders BLEND on owner frames).

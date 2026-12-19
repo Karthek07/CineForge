@@ -279,9 +279,14 @@ internal object OverlaySources {
     private val map = HashMap<String, OverlaySource>()
 
     @Synchronized
-    fun get(context: Context, o: OverlayClip): OverlaySource? {
+    fun get(context: Context, o: OverlayClip): OverlaySource? =
+        getMedia(context, o.id, o.clip.uri, o.clip.isImage, o.clip.fps)
+
+    /** Any clip's picture as a texture on the current GL context (overlays, two-shot transitions). */
+    @Synchronized
+    fun getMedia(context: Context, id: String, uri: String, isImage: Boolean, fps: Float): OverlaySource? {
         val ctx = EGL14.eglGetCurrentContext()
-        val key = "${ctx.nativeHandle}|${o.id}|${o.clip.uri}"
+        val key = "${ctx.nativeHandle}|$id|$uri"
         val now = SystemClock.uptimeMillis()
         // Drop sources nobody asked for in a while (other contexts: decoder only).
         val it = map.entries.iterator()
@@ -294,7 +299,7 @@ internal object OverlaySources {
         }
         map[key]?.let { it.lastUsed = now; return it }
         val src = runCatching {
-            if (o.clip.isImage) ImageSource(context, Uri.parse(o.clip.uri)) else VideoSource(context, Uri.parse(o.clip.uri), o.clip.fps)
+            if (isImage) ImageSource(context, Uri.parse(uri)) else VideoSource(context, Uri.parse(uri), fps)
         }.getOrNull() ?: return null
         map[key] = src
         return src
@@ -332,7 +337,7 @@ class OverlayCompositeEffect(
         OverlayCompositeProgram(context.applicationContext, useHdr, holder, mainClipId, outWidth, outHeight)
 }
 
-private class Tex(var w: Int = 0, var h: Int = 0, var tex: Int = 0, var fbo: Int = 0) {
+internal class Tex(var w: Int = 0, var h: Int = 0, var tex: Int = 0, var fbo: Int = 0) {
     fun ensure(nw: Int, nh: Int, hp: Boolean) {
         if (nw == w && nh == h && tex != 0) return
         free()

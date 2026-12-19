@@ -74,7 +74,7 @@ fun TransitionPanel(vm: EditorViewModel, clipId: String) {
             item {
                 TransitionCard("None", null, selected = type == null) { vm.setTransition(clipId, null) }
             }
-            items(TransitionType.entries) { t ->
+            items(TransitionType.VISIBLE + listOfNotNull(type?.takeIf { it.hidden })) { t ->
                 TransitionCard(t.label, t, selected = t == type) {
                     val base = current ?: Transition(clipId = clipId, type = t.id)
                     val next = if (t == type) base else base.copy(
@@ -90,11 +90,11 @@ fun TransitionPanel(vm: EditorViewModel, clipId: String) {
             TransitionControls(vm, clipId, current, type)
         } else {
             Text(
-                "Pick a transition above. It plays across the cut and keeps the timeline length.",
+                "Pick a transition above. Both shots blend across the cut, each keeping its own framing and grade. The timeline length never changes.",
                 fontSize = 12.sp, color = Dim, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
             )
             Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("Random cinematic (all cuts)", false) { vm.randomCinematicAll() }
+                Pill("Mix of cinematic (all cuts)", false) { vm.randomCinematicAll() }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -126,7 +126,7 @@ private fun TransitionControls(vm: EditorViewModel, clipId: String, t: Transitio
     ) {
         Pill("▶ Preview", false) { vm.previewCut(clipId, t.durationMs) }
         Pill("Apply to all cuts", false) { vm.applyTransitionToAll(t) }
-        Pill("Random cinematic", false) { vm.randomCinematicAll() }
+        Pill("Mix of cinematic", false) { vm.randomCinematicAll() }
     }
 }
 
@@ -253,6 +253,42 @@ private fun DrawScope.drawTransitionIcon(type: TransitionType?) {
         }
         TransitionType.IRIS -> {
             frame(4f, 7f, 28f, 22f, g); drawCircle(w, 7f * u, o(18f, 18f))
+        }
+        // ---- the Hollywood set: two overlapping frames, the way an editor thinks of a blend
+        TransitionType.DISSOLVE -> {
+            frame(4f, 8f, 18f, 14f, g); frame(14f, 14f, 18f, 14f)
+            drawRect(Color(0x55FFFFFF), o(14f, 14f), Size(8f * u, 8f * u))
+        }
+        TransitionType.DIP -> {
+            drawRoundRect(Brush.horizontalGradient(listOf(Color.White, Color.Black, Color.White), 5f * u, 31f * u), o(5f, 9f), Size(26f * u, 18f * u))
+            frame(5f, 9f, 26f, 18f, g)
+        }
+        TransitionType.LUMA_DISSOLVE -> {
+            frame(5f, 9f, 26f, 18f, g)
+            drawCircle(w, 4f * u, o(13f, 15f)); drawCircle(Color(0xFFAAAAAA), 3f * u, o(23f, 20f)); drawCircle(Color(0xFF555555), 2.5f * u, o(16f, 23f))
+        }
+        TransitionType.FOCUS_DISSOLVE -> {
+            drawCircle(Color(0xFF666666), 9f * u, o(14f, 16f)); drawCircle(w, 6f * u, o(22f, 21f), style = s)
+        }
+        TransitionType.LIGHT_DISSOLVE -> {
+            frame(5f, 8f, 26f, 20f, g)
+            drawCircle(Brush.radialGradient(listOf(Color(0xFFFFFFFF), Color(0x00FFFFFF)), o(26f, 12f), 18f * u), 18f * u, o(26f, 12f))
+        }
+        TransitionType.FLARE_WIPE -> {
+            frame(5f, 8f, 26f, 20f, g)
+            line(2f, 18f, 34f, 18f, w, 1.2f); drawCircle(w, 3.5f * u, o(18f, 18f)); line(18f, 8f, 18f, 28f, g, 1f)
+        }
+        TransitionType.SEAMLESS_WHIP -> {
+            frame(3f, 10f, 12f, 16f, g); frame(21f, 10f, 12f, 16f)
+            line(12f, 14f, 24f, 14f); line(10f, 18f, 26f, 18f, g); line(12f, 22f, 24f, 22f)
+        }
+        TransitionType.SEAMLESS_PUSH -> {
+            frame(6f, 9f, 24f, 18f, g); frame(12f, 13f, 12f, 10f)
+            line(7f, 10f, 11f, 13f); line(29f, 10f, 25f, 13f); line(7f, 26f, 11f, 23f); line(29f, 26f, 25f, 23f)
+        }
+        TransitionType.SOFT_WIPE -> {
+            drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF555555), Color(0xFF555555), Color.White), 5f * u, 31f * u), o(5f, 9f), Size(26f * u, 18f * u))
+            frame(5f, 9f, 26f, 18f, g)
         }
     }
 }
