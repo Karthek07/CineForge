@@ -299,3 +299,6 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v5.1 (versionCode 43): LUT loading fix
 - Bug: get() routed every id starting with "film." to the bundled-Hald loader, but 9 generated looks (and the built-in presets) also use "film.*" ids (film.print, film.portrait, film.vivid…) → they failed silently. Bundled LUTs are now routed by membership in REAL / SHUTTERSTOCK, never by prefix. Load failures go to CrashLog ("lut") and LutLibrary.onLoadError → a message to the user (no more silent nulls).
 - Owner reports "Real film and Shutterstock not working": APK contains all 33 assets, CubeLut.parse reads the ss files on JVM, Hald layout verified by the Python previews; if still failing on device, the new message/report will name the cause.
+
+## v5.2 (versionCode 44): missing media
+- Owner's project referenced a video deleted from the gallery (content://media/external/video/media/164961) → "Source error / FileNotFoundException" on every open. Now open() runs checkMissing(): every clip/overlay/audio uri is probed (openFileDescriptor); missing ones go to `missingUris`, are left out by `playable(p)` in rebuild() and export (not deleted from the project), and the user gets a message naming them. A FileNotFoundException player error re-runs the check and rebuilds.

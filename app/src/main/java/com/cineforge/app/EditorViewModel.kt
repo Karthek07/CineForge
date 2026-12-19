@@ -345,6 +345,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
             override fun onPlayerError(error: PlaybackException) {
                 CrashLog.log("player", error)
+                // A file vanished while the project was open (deleted in the gallery): re-check, skip it.
+                if (generateSequence(error as Throwable) { it.cause }.any { it is java.io.FileNotFoundException }) {
+                    val p = project
+                    if (p != null) viewModelScope.launch { checkMissing(p); player.stop(); compositionSet = false; rebuild(lastGoodPos) }
+                    return
+                }
                 // Recover by itself once (rebuild the preview at the same spot) before bothering the user.
                 CrashLog.error("player", error)
                 val now = System.currentTimeMillis()
@@ -449,7 +455,36 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Media of the open project that no longer exists on the phone (deleted / moved in the gallery). */
+    var missingUris by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    private fun uriExists(u: String): Boolean = runCatching {
+        ctx.contentResolver.openFileDescriptor(Uri.parse(u), "r")?.use { true } ?: false
+    }.getOrDefault(false)
+
+    /** The project as it can actually be played: clips, overlays and sounds whose files are gone are left out. */
+    private fun playable(p: Project): Project = if (missingUris.isEmpty()) p else p.copy(
+        clips = p.clips.filterNot { it.uri in missingUris },
+        overlays = p.overlays.filterNot { it.clip.uri in missingUris },
+        audio = p.audio.filterNot { it.uri in missingUris },
+    )
+
+    /** Checks every file of the project; missing ones are skipped (not deleted) and named to the user. */
+    private suspend fun checkMissing(p: Project) {
+        val uris = (p.clips.map { it.uri to it.name } + p.overlays.map { it.clip.uri to it.clip.name } + p.audio.map { it.uri to it.name }).distinctBy { it.first }
+        val gone = withContext(Dispatchers.IO) { uris.filterNot { uriExists(it.first) } }
+        missingUris = gone.map { it.first }.toSet()
+        if (gone.isNotEmpty()) {
+            CrashLog.log("media", "missing: ${gone.joinToString { it.second.ifEmpty { it.first } }}")
+            val names = gone.take(4).joinToString(", ") { it.second.ifEmpty { "a clip" } } + if (gone.size > 4) " and ${gone.size - 4} more" else ""
+            message = "${gone.size} file${if (gone.size > 1) "s are" else " is"} no longer on your phone (deleted or moved): $names. " +
+                "${if (gone.size > 1) "They're" else "It's"} skipped in the preview and export. Delete ${if (gone.size > 1) "them" else "it"} from the timeline or add the video again."
+        }
+    }
+
     private suspend fun open(p: Project) {
+        checkMissing(p)
         undoStack.clear()
         redoStack.clear()
         updateUndoFlags()
@@ -600,7 +635,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- composition & playback
 
     private fun rebuild(seekTo: Long? = null) {
-        val p = project ?: return
+        val p = playable(project ?: return)
         syncHolder(p)
         holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
         val mode = CompositionFactory.hdrMode(p, keepHdr = true)
@@ -3021,7 +3056,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (exporting || p.clips.isEmpty()) return
         player.pause()
         val snapshot = holder.snapshot()
-        val comp = CompositionFactory.build(p, snapshot, exportShortSide, CompositionFactory.hdrMode(p, keepHdr)) ?: return
+        val comp = CompositionFactory.build(playable(p), snapshot, exportShortSide, CompositionFactory.hdrMode(playable(p), keepHdr)) ?: return
         val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.mp4")
         val encoderFactory = DefaultEncoderFactory.Builder(ctx)
             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(estimatedBitrate()).build())
