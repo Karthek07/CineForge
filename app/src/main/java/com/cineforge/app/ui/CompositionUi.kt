@@ -223,7 +223,21 @@ private fun ReframeIcon(r: Reframe, modifier: Modifier) {
         drawRect(White, style = Stroke(s))
         val dot = 3.dp.toPx()
         fun subj(x: Float, y: Float) = drawCircle(White, dot, Offset(w * x, h * y))
+        // A person silhouette: head circle + shoulders, sized to show how tight each angle is.
+        fun person(cx: Float, headY: Float, head: Float, back: Boolean = false) {
+            drawCircle(White, w * head, Offset(w * cx, h * headY), style = if (back) androidx.compose.ui.graphics.drawscope.Fill else Stroke(s))
+            val sh = Path().apply {
+                moveTo(w * (cx - head * 2.4f), h)
+                quadraticTo(w * (cx - head * 2.2f), h * headY + w * head * 1.6f, w * cx, h * headY + w * head * 1.3f)
+                quadraticTo(w * (cx + head * 2.2f), h * headY + w * head * 1.6f, w * (cx + head * 2.4f), h)
+            }
+            drawPath(sh, White, style = Stroke(s))
+        }
         when (r) {
+            Reframe.MEDIUM -> person(0.5f, 0.34f, 0.08f)
+            Reframe.CLOSE -> person(0.5f, 0.42f, 0.13f)
+            Reframe.EXTREME -> drawCircle(White, w * 0.3f, Offset(w * 0.5f, h * 0.55f), style = Stroke(s))
+            Reframe.BEHIND -> { drawLine(Dim, Offset(w / 3, 0f), Offset(w / 3, h), s); person(1 / 3f, 0.4f, 0.11f, back = true) }
             Reframe.PUNCH -> { drawRect(Muted, Offset(w * 0.2f, h * 0.2f), Size(w * 0.6f, h * 0.6f), style = Stroke(s)); subj(0.5f, 0.5f) }
             Reframe.THIRDS_L -> { drawLine(Dim, Offset(w / 3, 0f), Offset(w / 3, h), s); subj(1 / 3f, 0.45f) }
             Reframe.THIRDS_R -> { drawLine(Dim, Offset(w * 2 / 3, 0f), Offset(w * 2 / 3, h), s); subj(2 / 3f, 0.45f) }
