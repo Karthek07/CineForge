@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -69,6 +70,9 @@ import com.cineforge.app.engine.CompositionFactory
 import com.cineforge.app.engine.createPlayerView
 import com.cineforge.app.model.AudioClip
 import kotlin.math.min
+
+/** Height of the floating-dock toolbar (tool card + dock). */
+private const val DOCK_H = 246f
 
 private class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
@@ -201,15 +205,15 @@ fun EditorScreen(vm: EditorViewModel) {
                 modifier = Modifier.fillMaxWidth().height(if (tool == null) maxOf(vm.timelineDp, 60f).dp else minOf(maxOf(vm.timelineDp, 60f), 128f).dp),
             )
             // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
-            val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, 152f) else 0f
+            val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, DOCK_H) else 0f
             Box(
-                Modifier.fillMaxWidth().height(if (tool == null) (152f - toolsCollapse).dp else 288.dp)
-                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(PanelBg),
+                Modifier.fillMaxWidth().height(if (tool == null) (DOCK_H - toolsCollapse).dp else 288.dp)
+                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(if (tool == null) Bg else PanelBg),
             ) {
                 val t = tool
                 if (t == null) {
                     // Keep the toolbar its full size and let the panel clip it as it slides down.
-                    Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(152.dp)) {
+                    Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(DOCK_H.dp)) {
                     ContextToolbar(
                         vm,
                         onTool = { tool = it },
@@ -610,35 +614,46 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
         clip != null -> {
             val idx = vm.project?.clips?.indexOfFirst { it.id == clip.id } ?: 0
             val count = vm.project?.clips?.size ?: 0
+            val v = !clip.isImage
             ToolbarWithHeader(
                 title = if (clip.isImage) "Photo ${idx + 1}" else "Clip ${idx + 1}",
                 meta = "${fmtShort(clip.lengthMs)} · ${"%.2g".format(clip.speed)}× · vol ${(clip.volume * 100).toInt()}%" +
                     if (clip.grade != null) " · own grade" else "",
                 onDone = { vm.clearSelection() },
-                items = listOf(
-                    ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
-                    ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
-                    ToolItem("Speed", Glyph.SPEED, enabled = !clip.isImage) { onTool(Tool.CLIP_SPEED) },
-                    ToolItem("Volume", Glyph.VOLUME, enabled = !clip.isImage) { onTool(Tool.CLIP_VOLUME) },
-                    ToolItem("Stabilize", Glyph.STABILIZE, enabled = !clip.isImage) { onTool(Tool.STABILIZE) },
-                    ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
-                    ToolItem("Angles", Glyph.CROP) { onTool(Tool.REFRAME) },
-                    ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
-                    ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
-                    ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
-                    ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
-                    ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
-                    ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
-                    ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
-                    ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
-                    ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
-                    ToolItem("Copy grade", Glyph.COPY) { vm.copyGrade() },
-                    ToolItem("Paste grade", Glyph.PASTE, enabled = vm.gradeClipboard != null) { vm.pasteGrade() },
-                    ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
-                    ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
-                    ToolItem("Move ◀", Glyph.LEFT, enabled = idx > 0) { vm.moveSelectedClip(-1) },
-                    ToolItem("Move ▶", Glyph.RIGHT, enabled = idx < count - 1) { vm.moveSelectedClip(1) },
-                    ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+                tabs = listOf(
+                    Sec("Edit", Glyph.SPLIT, listOf(
+                        ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                        ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
+                        ToolItem("Speed", Glyph.SPEED, enabled = v) { onTool(Tool.CLIP_SPEED) },
+                        ToolItem("Volume", Glyph.VOLUME, enabled = v) { onTool(Tool.CLIP_VOLUME) },
+                        ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                        ToolItem("Move ◀", Glyph.LEFT, enabled = idx > 0) { vm.moveSelectedClip(-1) },
+                        ToolItem("Move ▶", Glyph.RIGHT, enabled = idx < count - 1) { vm.moveSelectedClip(1) },
+                        ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+                    )),
+                    Sec("Frame", Glyph.CROP, listOf(
+                        ToolItem("Angles", Glyph.EXPAND) { onTool(Tool.REFRAME) },
+                        ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
+                        ToolItem("Stabilize", Glyph.STABILIZE, enabled = v) { onTool(Tool.STABILIZE) },
+                        ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
+                        ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
+                    )),
+                    Sec("Look", Glyph.FILTERS, listOf(
+                        ToolItem("Templates", Glyph.EFFECTS) { onTool(Tool.TEMPLATES) },
+                        ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
+                        ToolItem("Effects", Glyph.LENS) { onTool(Tool.EFFECTS) },
+                        ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
+                    )),
+                    Sec("Colour", Glyph.WHEELS, listOf(
+                        ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                        ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
+                        ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
+                        ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
+                        ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
+                        ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
+                        ToolItem("Copy grade", Glyph.COPY) { vm.copyGrade() },
+                        ToolItem("Paste grade", Glyph.PASTE, enabled = vm.gradeClipboard != null) { vm.pasteGrade() },
+                    )),
                 ),
             )
         }
@@ -658,36 +673,48 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
         )
         else -> {
             val hasClips = vm.project?.clips?.isNotEmpty() == true
-            Column(Modifier.fillMaxSize().padding(top = 16.dp)) {
-                ToolRow(
+            // Clip tools act on the clip under the playhead.
+            fun clipTool(t: Tool) { if (vm.selectClipAtPlayhead()) onTool(t) }
+            Column(Modifier.fillMaxSize()) {
+                FloatingDock(
+                    "main",
                     listOf(
-                        ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
-                        ToolItem("Audio", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
-                        ToolItem("Overlay", Glyph.TRANSFORM, enabled = hasClips, onClick = onOverlay),
-                        ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
-                        ToolItem("AI Sound", Glyph.AI, onClick = onAi),
-                        ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
-                        // Clip tools straight from here: they act on the clip under the playhead.
-                        ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CLIP_SPEED) },
-                        ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CLIP_TRIM) },
-                        ToolItem("Volume", Glyph.VOLUME, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CLIP_VOLUME) },
-                        ToolItem("Transitions", Glyph.TRANSITION, enabled = hasClips) { vm.selectNearestCut() },
-                        ToolItem("Stabilize", Glyph.STABILIZE, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.STABILIZE) },
-                        ToolItem("Crop", Glyph.CROP, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.CROP) },
-                        ToolItem("Angles", Glyph.CROP, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.REFRAME) },
-                        ToolItem("Transform", Glyph.TRANSFORM, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.TRANSFORM) },
-                        ToolItem("Keyframes", Glyph.KEYFRAME, enabled = hasClips) { if (vm.selectClipAtPlayhead()) onTool(Tool.KEYFRAMES) },
-                        ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
-                        ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
-                        ToolItem("Smooth play", Glyph.SPEED, enabled = hasClips) { vm.makeProxiesForAll() },
-                        ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
-                        ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
-                        ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
-                        ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
-                        ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
-                        ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
-                        ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
-                        ToolItem("Cinema", Glyph.CINEMA) { onTool(Tool.CINEMA) },
+                        Sec("Edit", Glyph.SPLIT, listOf(
+                            ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
+                            ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
+                            ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { clipTool(Tool.CLIP_TRIM) },
+                            ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { clipTool(Tool.CLIP_SPEED) },
+                            ToolItem("Transitions", Glyph.TRANSITION, enabled = hasClips) { vm.selectNearestCut() },
+                            ToolItem("Overlay", Glyph.TRANSFORM, enabled = hasClips, onClick = onOverlay),
+                            ToolItem("Smooth play", Glyph.PLAY, enabled = hasClips) { vm.makeProxiesForAll() },
+                        )),
+                        Sec("Frame", Glyph.CROP, listOf(
+                            ToolItem("Angles", Glyph.EXPAND, enabled = hasClips) { clipTool(Tool.REFRAME) },
+                            ToolItem("Crop", Glyph.CROP, enabled = hasClips) { clipTool(Tool.CROP) },
+                            ToolItem("Stabilize", Glyph.STABILIZE, enabled = hasClips) { clipTool(Tool.STABILIZE) },
+                            ToolItem("Transform", Glyph.TRANSFORM, enabled = hasClips) { clipTool(Tool.TRANSFORM) },
+                            ToolItem("Keyframes", Glyph.KEYFRAME, enabled = hasClips) { clipTool(Tool.KEYFRAMES) },
+                        )),
+                        Sec("Cinematic", Glyph.CINEMA, listOf(
+                            ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
+                            ToolItem("Effects", Glyph.LENS) { onTool(Tool.EFFECTS) },
+                            ToolItem("Cinema", Glyph.CINEMA) { onTool(Tool.CINEMA) },
+                            ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
+                            ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
+                        )),
+                        Sec("Colour", Glyph.WHEELS, listOf(
+                            ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                            ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
+                            ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
+                            ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
+                            ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
+                            ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
+                        )),
+                        Sec("Audio", Glyph.MUSIC, listOf(
+                            ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
+                            ToolItem("Clip volume", Glyph.VOLUME, enabled = hasClips) { clipTool(Tool.CLIP_VOLUME) },
+                            ToolItem("AI Sound", Glyph.AI, onClick = onAi),
+                        )),
                     ),
                 )
             }
@@ -695,19 +722,90 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
     }
 }
 
+private class Sec(val name: String, val glyph: Glyph, val tools: List<ToolItem>)
+
+/**
+ * Floating dock: the sections sit in a floating pill at thumb height (the active one is a white
+ * circle); only that section's tools show, in one calm card above it (2 rows of 4).
+ */
 @Composable
-private fun ToolbarWithHeader(title: String, meta: String, onDone: () -> Unit, items: List<ToolItem>) {
-    Column(Modifier.fillMaxSize().padding(top = 10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (String) -> Unit)? = null) {
+    var sel by androidx.compose.runtime.saveable.rememberSaveable(key) { mutableStateOf(0) }
+    val idx = sel.coerceIn(0, secs.lastIndex)
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
+        Column(
+            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp)).background(Color(0xFF121212))
+                .border(0.5.dp, Color(0xFF2C2C2C), RoundedCornerShape(22.dp)).padding(horizontal = 6.dp, vertical = 8.dp),
+        ) {
+            if (header != null) header(secs[idx].name)
+            else Text(secs[idx].name.uppercase(), fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp))
+            androidx.compose.animation.Crossfade(targetState = idx, label = "dockTools") { i ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    secs[i].tools.chunked(4).forEach { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            row.forEach { t -> DockTool(t, Modifier.weight(1f)) }
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.align(Alignment.CenterHorizontally).height(52.dp).clip(RoundedCornerShape(26.dp)).background(Color(0xFF161616))
+                .border(0.5.dp, Color(0xFF333333), RoundedCornerShape(26.dp)).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            secs.forEachIndexed { i, sec ->
+                val on = i == idx
+                val bg by androidx.compose.animation.animateColorAsState(if (on) White else Color.Transparent, label = "dockBg")
+                val fg by androidx.compose.animation.animateColorAsState(if (on) Bg else Muted, label = "dockFg")
+                Box(
+                    Modifier.size(42.dp).clip(RoundedCornerShape(21.dp)).background(bg).clickable { sel = i },
+                    contentAlignment = Alignment.Center,
+                ) { GlyphIcon(sec.glyph, Modifier.size(21.dp), color = fg) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockTool(t: ToolItem, modifier: Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = t.enabled, onClick = t.onClick).padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1F1F1F)), contentAlignment = Alignment.Center) {
+            GlyphIcon(t.glyph, Modifier.size(20.dp), color = if (t.enabled) White else Dim)
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(t.label, fontSize = 11.sp, color = if (t.enabled) Color(0xFFDDDDDD) else Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ToolbarWithHeader(title: String, meta: String, onDone: () -> Unit, items: List<ToolItem> = emptyList(), tabs: List<Sec>? = null) {
+    @Composable
+    fun Header(mod: Modifier) {
+        Row(mod, verticalAlignment = Alignment.CenterVertically) {
             Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Spacer(Modifier.width(8.dp))
             Text(meta, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Box(
-                Modifier.height(28.dp).clip(RoundedCornerShape(14.dp)).background(White).clickable(onClick = onDone).padding(horizontal = 12.dp),
+                Modifier.height(26.dp).clip(RoundedCornerShape(13.dp)).background(White).clickable(onClick = onDone).padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("Done", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Bg) }
         }
-        ToolRow(items, tile = 44)
+    }
+    if (tabs != null) {
+        FloatingDock("sel:" + title.substringBefore(' '), tabs) { _ ->
+            Header(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp))
+        }
+    } else {
+        Column(Modifier.fillMaxSize().padding(top = 10.dp)) {
+            Header(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 8.dp))
+            ToolRow(items, tile = 44)
+        }
     }
 }
 
@@ -720,11 +818,15 @@ private fun ToolRow(items: List<ToolItem>, tile: Int = 48) {
                     .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.size(tile.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg), contentAlignment = Alignment.Center) {
-                    GlyphIcon(t.glyph, Modifier.size(23.dp), color = if (t.enabled) White else Dim)
+                Box(
+                    Modifier.size(tile.dp).clip(RoundedCornerShape(16.dp)).background(ChipBg)
+                        .border(0.6.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(t.glyph, Modifier.size((tile * 0.48f).dp), color = if (t.enabled) White else Dim)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(t.label, fontSize = 11.sp, color = if (t.enabled) White else Dim, maxLines = 1)
+                Text(t.label, fontSize = 11.sp, color = if (t.enabled) Color(0xFFE6E6E6) else Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

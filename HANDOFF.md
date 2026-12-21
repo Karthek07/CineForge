@@ -329,3 +329,9 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - VideoClip.smoothSlowMo (default true), toggle in Speed panel.
 - Synthetic test: pan+ball, interp PSNR 27.5 dB vs 17.2 dup frame.
 - NEXT (owner): toolbar is congested (26 items in one row) → proposed grouping into tabs (Edit / Cinematic / Colour / Audio); mockup shown, awaiting approval.
+
+## v5.7 (versionCode 49): Floating dock toolbar (owner picked style 1 of 8 mockups)
+- Main toolbar and the selected-clip toolbar are now `FloatingDock`: a card (#121212, hairline, r22) with the active section's tools in rows of 4 (round 40dp tiles), above a floating pill dock (#161616) of section icons; active = white circle. Section remembered per toolbar (rememberSaveable).
+- Main sections: Edit / Frame / Cinematic / Colour / Audio. Clip sections: Edit / Frame / Look / Colour (clip header + Done inside the card).
+- Toolbar area height DOCK_H = 246dp (was 152), black background so the card/dock float. Overlay and audio toolbars still use the old ToolRow.
+- Mockups: /tmp/ui/gen.py, gen2.py (playwright screenshots).
