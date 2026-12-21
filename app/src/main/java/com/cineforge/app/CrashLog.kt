@@ -31,6 +31,10 @@ object CrashLog {
         if (installed) return
         installed = true
         dir = File(context.filesDir, "diag").apply { mkdirs() }
+        runCatching {
+            @Suppress("DEPRECATION")
+            BuildConfigInfo.VERSION = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+        }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching { write("crash.txt", "CRASH on thread \"${t.name}\"\n\n${stack(e)}") }

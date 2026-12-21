@@ -375,3 +375,8 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v6.2.1 (versionCode 56): quiet player shutdown errors
 - Owner report (from 5.3): "error from player 0" when moving a clip (CompositionPlayer.setComposition releases old sequence players, which emit an error) → auto-recover / error dialog; and "InternalPlayer release timeout" in onCleared.
 - Fix: flags `settingComposition` (errors during setComposition are swallowed; prepare() again if the player ended in error) and `releasing` (onCleared: no reports; stop()+release() in runCatching).
+
+## v6.2.2 (versionCode 57): crash on launch — safe report screen
+- Owner: app closes on open. Crash happens before the report dialog can show.
+- `AmaruduApp` (manifest android:name) installs CrashLog in attachBaseContext (before content providers / library init). MainActivity: if a CRASH report is pending, shows `SafeReport` (Share / Open Amarudu) WITHOUT creating the ViewModel; onStop only saves if the VM was used.
+- BuildConfigInfo.VERSION is now read from the package (was hard-coded "5.3" — earlier "5.3" reports were really newer builds).

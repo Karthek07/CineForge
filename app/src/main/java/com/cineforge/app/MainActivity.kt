@@ -14,6 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import com.cineforge.app.ui.Bg
 import com.cineforge.app.ui.CineTheme
 import com.cineforge.app.ui.EditorScreen
@@ -24,16 +26,34 @@ import com.cineforge.app.ui.White
 
 object BuildConfigInfo {
     const val APP_NAME = "Amarudu"
-    const val VERSION = "5.3"
+    /** Set from the installed package at start-up (reports always show the real version). */
+    @Volatile var VERSION = "?"
+}
+
+/** Installs the crash catcher before anything else in the app runs (even library start-up code). */
+class AmaruduApp : android.app.Application() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        runCatching { CrashLog.install(base) }
+    }
 }
 
 class MainActivity : ComponentActivity() {
     private val vm: EditorViewModel by viewModels()
+    private var vmUsed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(applicationContext)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // After a crash, show the report first, without loading the editor (a crash while starting
+        // would otherwise hide its own report).
+        val crash = CrashLog.pendingReport()?.takeIf { it.contains("CRASH") }
+        if (crash != null) {
+            setContent { CineTheme { SafeReport(crash) { CrashLog.clearReports(); recreate() } } }
+            return
+        }
+        vmUsed = true
         setContent {
             CineTheme { App(vm) }
         }
@@ -41,9 +61,38 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        vm.saveNow()
+        if (vmUsed) vm.saveNow()
     }
 }
+
+@Composable
+private fun SafeReport(report: String, onOpen: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Surface(Modifier.fillMaxSize(), color = Bg) {
+        androidx.compose.foundation.layout.Column(
+            Modifier.fillMaxSize().padding(28.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        ) {
+            Text("Amarudu closed unexpectedly", color = White, fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp))
+            Text(
+                "A report was saved on your phone. Share it with Claude so the exact cause can be fixed. Your projects are safe.",
+                color = Muted, modifier = Modifier.padding(top = 14.dp),
+            )
+            TextButton(onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu report")
+                    putExtra(android.content.Intent.EXTRA_TEXT, report)
+                }
+                ctx.startActivity(android.content.Intent.createChooser(send, "Share report"))
+            }, modifier = Modifier.padding(top = 14.dp)) { Text("Share report", color = White) }
+            TextButton(onClick = onOpen) { Text("Open Amarudu", color = Muted) }
+        }
+    }
+}
+
+private fun Modifier.androidx_padding() = this.then(androidx.compose.foundation.layout.PaddingValues(28.dp).let { androidx.compose.ui.Modifier.padding(it) })
+private fun Modifier.padding(top = 14.dp) = this.then(androidx.compose.ui.Modifier.padding(top = 14.dp))
 
 @Composable
 private fun App(vm: EditorViewModel) {
