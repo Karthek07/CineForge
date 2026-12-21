@@ -1417,7 +1417,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             colour = if (keepColours) 0f else g.lutAmount, glow = g.bloom, halation = g.halation, mist = g.mist,
             vignette = g.vignette, grain = g.grain, motion = 1f, speed = t.speed,
             // No transitions unless the user picks one in Adjust.
-            transitionType = "none", transitionMs = 0L, bars = cinemaBars || t.category == "Anamorphic",
+            transitionType = "none", transitionMs = 0L, bars = cinemaBars || t.category == "Anamorphic" || (t.category == com.cineforge.app.ui.HOLLYWOOD && t.grade.bars > 0f),
         )
         lastGradeUndoAt = 0L
         commit(buildTemplate(p, t, keepColours, target?.id, tweak))
@@ -1529,6 +1529,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         fun lookOnto(g: GradeParams) = (if (keepColours && k.colour <= 0f) g else g.copy(
             lutId = look.lutId, lutAmount = k.colour, look = look.look, lookAmount = look.lookAmount * k.colour,
             grainSize = look.grainSize, fade = look.fade, contrast = look.contrast, sharpen = look.sharpen, clarity = look.clarity,
+            // Hollywood scenes also shape exposure and colour (scaled by the look strength).
+            exposure = look.exposure * k.colour, highlights = look.highlights * k.colour,
+            temperature = look.temperature * k.colour, tint = look.tint * k.colour, saturation = look.saturation * k.colour,
+            shadowHue = look.shadowHue, shadowAmt = look.shadowAmt * k.colour, highHue = look.highHue, highAmt = look.highAmt * k.colour,
+            chromatic = look.chromatic, lightStreaks = look.lightStreaks,
         )).copy(bloom = k.glow, halation = k.halation, mist = k.mist, vignette = k.vignette, grain = k.grain,
             bars = if (k.bars) (if (look.bars > 0f) look.bars else 2.39f) else 0f,
             anamorphic = look.anamorphic, anaTint = look.anaTint)
@@ -1559,6 +1564,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 com.cineforge.app.ui.Moves.PULL_OUT -> listOf(k2("tx.scale", z(0.15f), fill))
                 com.cineforge.app.ui.Moves.PAN -> listOf(k2("tx.scale", z(0.16f), z(0.16f)), k2("tx.x", 0.065f * m * dir, -0.065f * m * dir))
                 com.cineforge.app.ui.Moves.DRIFT -> listOf(k2("tx.scale", z(0.06f), z(0.13f)), k2("tx.x", -0.03f * m * dir, 0.03f * m * dir), k2("tx.y", 0.014f * m, -0.014f * m))
+                com.cineforge.app.ui.Moves.HANDHELD -> {
+                    // A camera operator's breathing: small, smooth, never-repeating drift in x / y / roll,
+                    // slightly zoomed so the edges never show.
+                    val steps = (len / 450L).toInt().coerceIn(2, 400)
+                    val rnd = java.util.Random(cc.id.hashCode().toLong())
+                    fun shake(id: String, amp: Float, base: Float = 0f) = KeyTrack(id, (0..steps).map { j ->
+                        Keyframe(cc.sourceUsAt(len * j / steps), base + (rnd.nextFloat() * 2f - 1f) * amp, Ease.SMOOTH)
+                    })
+                    listOf(
+                        KeyTrack("tx.scale", listOf(Keyframe(cc.sourceUsAt(0L), fill * (1f + 0.05f * m), Ease.SMOOTH), Keyframe(cc.sourceUsAt(len), fill * (1f + 0.07f * m), Ease.SMOOTH))),
+                        shake("tx.x", 0.006f * m), shake("tx.y", 0.005f * m), shake("tx.rot", 0.35f * m),
+                    )
+                }
                 com.cineforge.app.ui.Moves.DUTCH -> {
                     val deg = 4.0 * m
                     val th = Math.toRadians(deg)

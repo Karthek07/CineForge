@@ -297,7 +297,7 @@ fun ReframePanel(vm: EditorViewModel) {
 // ================================================================== cinematic templates
 
 /** Camera move a template puts on every clip. */
-enum class Moves { NONE, ALTERNATE, PUSH_IN, PULL_OUT, PAN, DRIFT, DUTCH }
+enum class Moves { NONE, ALTERNATE, PUSH_IN, PULL_OUT, PAN, DRIFT, DUTCH, HANDHELD }
 
 object TemplateFx {
 /** What a template adds besides colour, in words (card + confirmation). */
@@ -310,7 +310,10 @@ fun Template.effects(): String = buildList {
         Moves.PAN -> add("pan")
         Moves.DRIFT -> add("drift")
         Moves.DUTCH -> add("dutch tilt")
+        Moves.HANDHELD -> add("handheld")
     }
+    if (grade.bars > 0f) add("scope bars")
+    if (grade.lightStreaks > 0.05f) add("light streaks")
     if (speed < 1f) add("slow-mo")
     if (grade.bloom > 0.05f) add("glow")
     if (grade.halation > 0.03f) add("halation")
@@ -340,7 +343,25 @@ private fun look(lut: String, clarity: Float = 0.2f, sharpen: Float = 0.1f, grai
     GradeParams(lutId = lut, clarity = clarity, sharpen = sharpen, grain = grain, vignette = vignette, bars = bars,
         halation = halation, bloom = bloom, mist = mist, contrast = contrast)
 
-val TEMPLATE_CATEGORIES = listOf("Premium grades", "Anamorphic", "Sunny & vivid")
+val TEMPLATE_CATEGORIES = listOf(HOLLYWOOD, "Premium grades", "Anamorphic", "Sunny & vivid")
+const val HOLLYWOOD = "Hollywood scenes"
+
+/**
+ * A complete film look: grade (film LUT + exposure / highlight recovery / colour shaping), texture
+ * (grain, halation, glow, vignette) and scope bars. Tuned on the owner's footage with the app's own shader.
+ */
+private fun scene(
+    lut: String, lutAmount: Float = 1f, exposure: Float = 0f, highlights: Float = 0f, contrast: Float = 0f,
+    temp: Float = 0f, tint: Float = 0f, sat: Float = 0f,
+    shHue: Float = 0.55f, shAmt: Float = 0f, hiHue: Float = 0.1f, hiAmt: Float = 0f,
+    grain: Float = 0.03f, grainSize: Float = 1.6f, halation: Float = 0f, bloom: Float = 0f, mist: Float = 0f,
+    fade: Float = 0f, vignette: Float = 0.15f, clarity: Float = 0.05f, ca: Float = 0f, streaks: Float = 0f, bars: Float = 2.39f,
+) = GradeParams(
+    lutId = lut, lutAmount = lutAmount, exposure = exposure, highlights = highlights, contrast = contrast,
+    temperature = temp, tint = tint, saturation = sat, shadowHue = shHue, shadowAmt = shAmt, highHue = hiHue, highAmt = hiAmt,
+    grain = grain, grainSize = grainSize, halation = halation, bloom = bloom, mist = mist, fade = fade, vignette = vignette,
+    clarity = clarity, sharpen = 0.03f, chromatic = ca, lightStreaks = streaks, bars = bars,
+)
 
 /** Bright looks: no grain, light clarity, a touch of glow for shine. */
 private fun sunny(lut: String, bloom: Float = 0.06f, halation: Float = 0f, mist: Float = 0f, clarity: Float = 0.08f) =
@@ -356,6 +377,43 @@ private fun premium(lut: String, grain: Float = 0.035f, halation: Float = 0.04f,
     look(lut, clarity = 0.05f, sharpen = 0.03f, grain = grain, halation = halation, bloom = bloom).copy(vignette = 0.12f, lutAmount = 1f)
 
 val TEMPLATES = listOf(
+    // ---------------------------------------------------------------- Hollywood scenes
+    Template("Blockbuster", "Teal shadows, warm skin, punchy contrast and scope frame. Slow push-in.",
+        scene("pro.blockbuster", exposure = -0.2f, highlights = -0.35f, contrast = 0.1f, sat = 0.05f, shHue = 0.5f, shAmt = 0.16f, hiHue = 0.07f, hiAmt = 0.1f, halation = 0.05f, bloom = 0.04f),
+        0L, Moves.PUSH_IN, listOf(tr(TT.DISSOLVE, 1000L)), HOLLYWOOD),
+    Template("Desert Epic", "Amber sun, hazy heat, deep shadows. A slow pull-out that reveals the world.",
+        scene("pro.desert", exposure = -0.25f, highlights = -0.4f, temp = 0.15f, sat = 0.05f, hiHue = 0.08f, hiAmt = 0.12f, mist = 0.03f, halation = 0.06f, bloom = 0.05f, grain = 0.04f, vignette = 0.2f),
+        0L, Moves.PULL_OUT, listOf(tr(TT.LIGHT_DISSOLVE, 1300L)), HOLLYWOOD),
+    Template("Night Thriller", "Dark, sickly green-teal, gritty grain and streaks on lights. Handheld tension.",
+        scene("pro.thriller", exposure = -0.8f, highlights = -0.3f, contrast = 0.15f, temp = -0.15f, sat = -0.2f, shHue = 0.45f, shAmt = 0.15f, grain = 0.07f, grainSize = 2f, vignette = 0.3f, clarity = 0.06f, streaks = 0.5f),
+        0L, Moves.HANDHELD, listOf(tr(TT.DIP, 900L)), HOLLYWOOD),
+    Template("Neon Night", "Magenta and electric blue, glowing lights with long streaks. Slow drift.",
+        scene("pro.500t", exposure = -0.6f, highlights = -0.3f, tint = 0.1f, sat = 0.15f, shHue = 0.62f, shAmt = 0.2f, hiHue = 0.88f, hiAmt = 0.12f, halation = 0.1f, bloom = 0.08f, grain = 0.05f, vignette = 0.22f, streaks = 0.8f),
+        0L, Moves.DRIFT, listOf(tr(TT.FLARE_WIPE, 1000L)), HOLLYWOOD),
+    Template("Golden Drama", "Kodak print warmth, glowing highlights, soft halation. Emotional push-in.",
+        scene("film.k2383", exposure = -0.15f, highlights = -0.35f, temp = 0.15f, hiHue = 0.09f, hiAmt = 0.08f, halation = 0.08f, bloom = 0.07f, mist = 0.05f, grain = 0.035f),
+        0L, Moves.PUSH_IN, listOf(tr(TT.DISSOLVE, 1200L)), HOLLYWOOD),
+    Template("Romance", "Soft diffusion, creamy skin, gentle pastel light. 1.85 frame, slow drift.",
+        scene("pro.eterna", exposure = -0.2f, highlights = -0.45f, sat = -0.04f, mist = 0.1f, bloom = 0.08f, halation = 0.05f, fade = 0.05f, vignette = 0.1f, clarity = 0.03f, bars = 1.85f),
+        0L, Moves.DRIFT, listOf(tr(TT.FOCUS_DISSOLVE, 1400L)), HOLLYWOOD),
+    Template("War Gritty", "Bleach-bypass: drained colour, hard contrast, heavy grain. Handheld.",
+        scene("cine.bleach", exposure = -0.2f, highlights = -0.3f, contrast = 0.14f, temp = 0.05f, tint = -0.05f, sat = -0.35f, grain = 0.1f, grainSize = 2.2f, vignette = 0.25f, clarity = 0.15f),
+        0L, Moves.HANDHELD, listOf(tr(TT.SEAMLESS_WHIP, 500L)), HOLLYWOOD),
+    Template("Sci-Fi Cold", "Steel blue, clean and clinical, slight lens fringing. Slow push-in.",
+        scene("cine.arctic", lutAmount = 0.85f, exposure = -0.3f, highlights = -0.3f, contrast = 0.12f, temp = -0.25f, sat = -0.25f, shHue = 0.55f, shAmt = 0.12f, bloom = 0.05f, vignette = 0.2f, clarity = 0.06f, ca = 0.08f),
+        0L, Moves.PUSH_IN, listOf(tr(TT.LUMA_DISSOLVE, 1200L)), HOLLYWOOD),
+    Template("Period Classic", "Kodachrome colour, faded blacks, coarse grain, heavy vignette. 1.85 frame.",
+        scene("film.kodachrome64", highlights = -0.3f, temp = 0.08f, sat = -0.1f, fade = 0.12f, grain = 0.09f, grainSize = 2.6f, vignette = 0.3f, halation = 0.05f, clarity = 0.04f, bars = 1.85f),
+        0L, Moves.DRIFT, listOf(tr(TT.DIP, 1400L)), HOLLYWOOD),
+    Template("Noir", "Tri-X black & white, hard light, deep vignette. Slow push-in.",
+        scene("film.trix", exposure = -0.15f, highlights = -0.3f, contrast = 0.25f, grain = 0.08f, grainSize = 2f, vignette = 0.38f, clarity = 0.08f),
+        0L, Moves.PUSH_IN, listOf(tr(TT.DIP, 1200L)), HOLLYWOOD),
+    Template("Moonlight", "Day-for-night: turns daylight into cool blue moonlight. Slow pan.",
+        scene("pro.moonlight", exposure = -1.0f, contrast = 0.1f, temp = -0.3f, sat = -0.35f, bloom = 0.05f, grain = 0.05f, vignette = 0.28f),
+        0L, Moves.PAN, listOf(tr(TT.DISSOLVE, 1400L)), HOLLYWOOD),
+    Template("Hero Slow-Mo", "Print-film grade, glowing halation, half-speed slow motion and push-in.",
+        scene("pro.2383", exposure = -0.15f, highlights = -0.35f, halation = 0.1f, bloom = 0.08f),
+        0L, Moves.PUSH_IN, listOf(tr(TT.SEAMLESS_PUSH, 700L)), HOLLYWOOD, speed = 0.5f),
     // ---------------------------------------------------------------- Premium grades (real film LUTs)
     Template("Kodak 2383 Print", "The Hollywood print film: dense colour, soft highlights, deep blacks.", premium("film.k2383"), 0L, Moves.DRIFT, emptyList(), "Premium grades"),
     Template("Kodak 2393 Premier", "Print film with extra punch and contrast.", premium("film.k2393", halation = 0.06f), 0L, Moves.PUSH_IN, emptyList(), "Premium grades"),
@@ -380,29 +438,29 @@ val TEMPLATES = listOf(
         anamorphic("cine.desert", tint = 0.5f, flare = 0.65f), 0L, Moves.PULL_OUT, emptyList(), "Anamorphic"),
     // ---------------------------------------------------------------- Sunny & vivid
     Template("Summer Day", "Warm sunshine, lush colour, glowing skin, gentle drift.",
-        sunny("vivid.sunkissed", bloom = 0.08f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 600L)), "Sunny & vivid"),
+        sunny("vivid.sunkissed", bloom = 0.08f), 0L, Moves.DRIFT, listOf(tr(TT.DISSOLVE, 600L)), "Sunny & vivid"),
     Template("Beach Escape", "Turquoise water, green palms, warm sand. Slow push-ins.",
-        sunny("vivid.tropical"), 0L, Moves.PUSH_IN, listOf(tr(TT.LIGHT_LEAK, 800L)), "Sunny & vivid", speed = 0.75f),
+        sunny("vivid.tropical"), 0L, Moves.PUSH_IN, listOf(tr(TT.LIGHT_DISSOLVE, 800L)), "Sunny & vivid", speed = 0.75f),
     Template("Golden Hour Glow", "Amber sun, soft highlight glow, warm and rich.",
-        sunny("vivid.golden", bloom = 0.1f, halation = 0.06f), 0L, Moves.DRIFT, listOf(tr(TT.FLARE, 800L)), "Sunny & vivid"),
+        sunny("vivid.golden", bloom = 0.1f, halation = 0.06f), 0L, Moves.DRIFT, listOf(tr(TT.FLARE_WIPE, 800L)), "Sunny & vivid"),
     Template("Colour Pop", "Punchy, clean, full-strength colour with crisp whites.",
         sunny("vivid.pop", bloom = 0.03f, clarity = 0.1f), 0L, Moves.ALTERNATE, emptyList(), "Sunny & vivid"),
     Template("Riviera", "Deep azure sky and sea, sun-white walls, slow pans.",
-        sunny("vivid.azure"), 0L, Moves.PAN, listOf(tr(TT.PUSH, 600L)), "Sunny & vivid"),
+        sunny("vivid.azure"), 0L, Moves.PAN, listOf(tr(TT.SOFT_WIPE, 600L)), "Sunny & vivid"),
     Template("Sunset Chaser", "Blazing orange-pink sky, warm glow, violet shadows.",
-        sunny("vivid.sunset", bloom = 0.12f, halation = 0.08f), 0L, Moves.PULL_OUT, listOf(tr(TT.LIGHT_LEAK, 900L)), "Sunny & vivid", speed = 0.75f),
+        sunny("vivid.sunset", bloom = 0.12f, halation = 0.08f), 0L, Moves.PULL_OUT, listOf(tr(TT.LIGHT_DISSOLVE, 900L)), "Sunny & vivid", speed = 0.75f),
     Template("Bright Morning", "Light, fresh and airy with soft pastel colour.",
-        sunny("vivid.airy", bloom = 0.04f, mist = 0.08f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 700L)), "Sunny & vivid"),
+        sunny("vivid.airy", bloom = 0.04f, mist = 0.08f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.DISSOLVE, 700L)), "Sunny & vivid"),
     Template("Fresh Citrus", "Lemon-lime greens and bright summer yellows.",
-        sunny("vivid.citrus"), 0L, Moves.ALTERNATE, listOf(tr(TT.WHIP, 350L)), "Sunny & vivid"),
+        sunny("vivid.citrus"), 0L, Moves.ALTERNATE, listOf(tr(TT.SEAMLESS_WHIP, 350L)), "Sunny & vivid"),
     Template("Candy Pop", "Playful pink and aqua, glossy and bright.",
-        sunny("vivid.candy", bloom = 0.08f), 0L, Moves.ALTERNATE, listOf(tr(TT.ZOOM_PUNCH, 350L)), "Sunny & vivid"),
+        sunny("vivid.candy", bloom = 0.08f), 0L, Moves.ALTERNATE, listOf(tr(TT.SEAMLESS_PUSH, 350L)), "Sunny & vivid"),
     Template("Peach Dream", "Soft peach light, creamy skin, dreamy glow.",
-        sunny("vivid.peach", bloom = 0.06f, mist = 0.12f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.LUMA, 900L)), "Sunny & vivid", speed = 0.75f),
+        sunny("vivid.peach", bloom = 0.06f, mist = 0.12f, clarity = 0.04f), 0L, Moves.DRIFT, listOf(tr(TT.DISSOLVE, 900L)), "Sunny & vivid", speed = 0.75f),
     Template("Ocean Drive", "Clear teal water, bright blue sky, warm skin, smooth pans.",
-        sunny("vivid.ocean"), 0L, Moves.PAN, listOf(tr(TT.WHIP, 400L)), "Sunny & vivid"),
+        sunny("vivid.ocean"), 0L, Moves.PAN, listOf(tr(TT.SEAMLESS_WHIP, 400L)), "Sunny & vivid"),
     Template("Sunshine Shine", "Sun-drenched and glossy with sparkling highlights.",
-        sunny("vivid.shine", bloom = 0.14f, halation = 0.04f), 0L, Moves.PUSH_IN, listOf(tr(TT.FLASH, 300L)), "Sunny & vivid"),
+        sunny("vivid.shine", bloom = 0.14f, halation = 0.04f), 0L, Moves.PUSH_IN, listOf(tr(TT.LIGHT_DISSOLVE, 300L)), "Sunny & vivid"),
 )
 
 @Composable

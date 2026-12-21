@@ -315,3 +315,10 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - `TransitionPlanner.planCross` + `CrossPlan/CrossSide/CrossOther`; easing via `crossEase` (symmetric S-curves).
 - Visible set (CAT_FILM): Film Dissolve (Film/Soft), Dip to Black/White, Luma Dissolve (Highlights/Shadows), Focus Dissolve, Light Dissolve (Warm/Neutral), Flare Wipe, Seamless Whip, Seamless Push (In/Out), Soft Wipe. Old 15 types are `hidden` (still render for saved projects; shown only if a cut already uses one). "Random" renamed "Mix of cinematic" and pool = Hollywood set.
 - Tested headless (/tmp/xt/xt.js renders BLEND on owner frames).
+
+## v5.5 (versionCode 47): Hollywood scene templates
+- New first template category `HOLLYWOOD` = "Hollywood scenes" (12): Blockbuster, Desert Epic, Night Thriller, Neon Night, Golden Drama, Romance (1.85), War Gritty, Sci-Fi Cold, Period Classic (1.85), Noir, Moonlight (day-for-night), Hero Slow-Mo (0.5x).
+- `scene()` helper builds full GradeParams (LUT + exposure/highlight recovery/temp/tint/sat/split-tone + texture + bars). Tuned with the real CineGrade shader on owner frames (/tmp/hw/t.py → /tmp/glcheck/ana.js; ana.js fixed: LUT atlas was unbound by streak FBO textures). LUT bins: /tmp/lut2/d2.jar (DumpKt) for procedural, Hald→bin python for film.*.
+- buildTemplate.lookOnto now also copies exposure/highlights/temp/tint/sat/split-tone (scaled by look strength), chromatic, lightStreaks.
+- New `Moves.HANDHELD`: smooth random x/y/roll keyframes every ~450 ms, 5–7% cover zoom, seeded by clip id.
+- Bars default ON for Hollywood scenes (template's own aspect). Template transitions (only used if picked in Adjust) now reference the Hollywood transition set, incl. Sunny & vivid.
