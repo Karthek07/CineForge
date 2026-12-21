@@ -200,6 +200,8 @@ data class Project(
     val intro: Transition? = null,
     /** Closing transition out of the last clip. */
     val outro: Transition? = null,
+    /** A photo edit (one still, graded and saved as a photo) instead of a video. */
+    val isPhoto: Boolean = false,
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 

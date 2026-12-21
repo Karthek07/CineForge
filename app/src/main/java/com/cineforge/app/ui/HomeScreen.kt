@@ -68,6 +68,9 @@ fun HomeScreen(vm: EditorViewModel) {
     }
     val systemPicker = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     val newProject = { showGallery = true }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.createPhotoProject(uri)
+    }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -96,6 +99,22 @@ fun HomeScreen(vm: EditorViewModel) {
                         GlyphIcon(Glyph.ADD, Modifier.size(22.dp), strokeWidth = 2.4f)
                     }
                     Text("New project", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Bg, modifier = Modifier.padding(top = 10.dp))
+                }
+                // Photo editing: its own section, every image format the phone can read (incl. RAW DNG, HEIC, AVIF).
+                Row(
+                    Modifier.padding(top = 10.dp).fillMaxWidth().height(64.dp).clip(RoundedCornerShape(18.dp)).background(PanelBg)
+                        .border(0.5.dp, Color(0xFF2C2C2C), RoundedCornerShape(18.dp))
+                        .clickable { photoPicker.launch(arrayOf("image/*")) }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
+                        GlyphIcon(Glyph.FILTERS, Modifier.size(19.dp))
+                    }
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text("Edit a photo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White)
+                        Text("Film looks & full grading · JPEG, HEIC, RAW, PNG, WebP, AVIF", fontSize = 11.sp, color = Muted, maxLines = 1)
+                    }
+                    GlyphIcon(Glyph.RIGHT, Modifier.size(16.dp), color = Muted)
                 }
                 Row(
                     Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()),

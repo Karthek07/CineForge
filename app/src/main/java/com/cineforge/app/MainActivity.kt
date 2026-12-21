@@ -48,7 +48,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(vm: EditorViewModel) {
     Surface(Modifier.fillMaxSize(), color = Bg) {
-        if (vm.project == null) HomeScreen(vm) else EditorScreen(vm)
+        val pr = vm.project
+        if (pr == null) HomeScreen(vm) else if (pr.isPhoto) com.cineforge.app.ui.PhotoEditorScreen(vm) else EditorScreen(vm)
     }
     // After a crash or freeze: offer the report (it stays on the phone unless shared).
     val ctx = androidx.compose.ui.platform.LocalContext.current

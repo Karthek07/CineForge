@@ -339,3 +339,10 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v5.8 (versionCode 50): colour tools edit the right clip; wheel taps
 - Owner: "wheels are not working". Cause: templates (default "This clip") give the clip its own grade; main-toolbar colour tools edited the project ("All clips") grade, which a clip with its own grade ignores. Fix: `selectGradeTargetAtPlayhead()` — main-toolbar Cinematic/Colour tools select the playhead clip first when it has its own grade.
 - ColorWheel: tap now moves the puck (awaitEachGesture), not only drag after touch slop.
+
+## v5.9 (versionCode 51): Photo editing section
+- Home → "Edit a photo" (OpenDocument image/*, persistable permission) → `createPhotoProject` → Project(isPhoto=true) with one image clip. MainActivity routes isPhoto projects to `ui/PhotoEditorScreen.kt`.
+- `engine/PhotoRenderer.kt`: ImageDecoder (JPEG/HEIC/PNG/WebP/AVIF/GIF/BMP/DNG, EXIF rotation, sRGB target, F16 kept for 10-bit) → own EGL (ES3) context on "photo-gl" thread → flip into GL orientation → CineGradeShaderProgram(clipId, drawBars) → flip back → readPixels → ARGB_8888. Max side 8192 (50 MP). Save to Pictures/Amarudu as JPEG 98 / PNG / WebP lossless; Ultra HDR gain map re-attached for JPEG (API 34+).
+- Photo projects never build a Media3 player: rebuild() just syncs the holder and bumps `photoDirty`; commit() always calls rebuild for photos; redraw() bumps photoDirty. Preview re-renders at 2048 px on photoDirty. Hold photo = original.
+- Photo dock: Looks (film looks from TEMPLATES grades via applyPhotoLook, Film & LUTs, Presets), Light (Adjust, Curves), Colour (Wheels, HSL), Effects (Effects, Lens, Bars). Masks/crop not in photo mode yet.
+- FloatingDock/Sec/ToolItem/DOCK_H made internal for reuse.

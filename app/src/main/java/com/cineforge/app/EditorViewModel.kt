@@ -444,6 +444,74 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- photo editing
+
+    /** Bumped whenever the photo's grade changes, so the photo preview re-renders. */
+    var photoDirty by mutableStateOf(0)
+        private set
+    var photoSaving by mutableStateOf(false)
+        private set
+
+    /** Starts a photo edit: one still, graded with every colour tool and saved as a photo. */
+    fun createPhotoProject(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val info = withContext(Dispatchers.IO) {
+                runCatching {
+                    var w = 0; var h = 0
+                    val src = android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)
+                    android.graphics.ImageDecoder.decodeDrawable(src) { dec, i, _ -> w = i.size.width; h = i.size.height; dec.setTargetSize(1, 1) }
+                    w to h
+                }.getOrNull()
+            }
+            if (info == null) { message = "This photo format can't be opened on this phone."; return@launch }
+            val name = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull()
+            } ?: "Photo"
+            val clip = VideoClip(uri = uri.toString(), name = name, sourceDurationMs = 4000L, isImage = true,
+                width = info.first, height = info.second, hasAudio = false)
+            val p = Project(name = name.substringBeforeLast('.'), isPhoto = true, clips = listOf(clip),
+                aspect = if (info.first >= info.second) Project.ASPECT_4_3 else Project.ASPECT_3_4)
+            withContext(Dispatchers.IO) { store.save(p) }
+            open(p)
+        }
+    }
+
+    fun showMessage(m: String) { message = m }
+
+    /** A film look on the photo: the look's grade, keeping the photo's bars setting. */
+    fun applyPhotoLook(g: GradeParams) {
+        update(g.copy(bars = params.bars))
+    }
+
+    /** Grades the photo at full resolution (up to 50 MP) and saves it to Pictures/Amarudu. */
+    fun savePhoto(format: com.cineforge.app.engine.PhotoRenderer.Format) {
+        val p = project ?: return
+        val c = p.clips.firstOrNull() ?: return
+        if (photoSaving) return
+        photoSaving = true
+        val snap = holder.snapshot()
+        viewModelScope.launch {
+            try {
+                val d = withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.decode(ctx, Uri.parse(c.uri), com.cineforge.app.engine.PhotoRenderer.MAX_SIDE) }
+                val out = com.cineforge.app.engine.PhotoRenderer.render(snap, c.id, d.bitmap, com.cineforge.app.engine.PhotoRenderer.MAX_SIDE)
+                d.bitmap.recycle()
+                withContext(Dispatchers.IO) {
+                    com.cineforge.app.engine.PhotoRenderer.save(ctx, out, "${p.name}_amarudu_${System.currentTimeMillis() / 1000}", format, d.gainmap)
+                }
+                message = "Saved to Photos → Pictures/Amarudu (${out.width} × ${out.height}${if (d.gainmap != null && format == com.cineforge.app.engine.PhotoRenderer.Format.JPEG) ", Ultra HDR" else ""})."
+                out.recycle()
+            } catch (e: Throwable) {
+                CrashLog.error("photo", e)
+                message = "Couldn't save the photo: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                photoSaving = false
+            }
+        }
+    }
+
     fun openProject(id: String) {
         viewModelScope.launch {
             val p = withContext(Dispatchers.IO) { store.load(id) }
@@ -584,7 +652,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (sel is Selection.Cut && sel.clipId != Transition.INTRO && sel.clipId != Transition.OUTRO &&
             newProject.clips.drop(1).none { it.id == sel.clipId }) selection = Selection.None
         scheduleSave()
-        if (rebuild) rebuild()
+        if (rebuild || newProject.isPhoto) rebuild()
     }
 
     private fun updateUndoFlags() {
@@ -635,7 +703,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- composition & playback
 
     private fun rebuild(seekTo: Long? = null) {
-        val p = playable(project ?: return)
+        val p0 = project ?: return
+        if (p0.isPhoto) { syncHolder(p0); photoDirty++; return }  // photos render themselves (PhotoRenderer)
+        val p = playable(p0)
         syncHolder(p)
         holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
         val mode = CompositionFactory.hdrMode(p, keepHdr = true)
@@ -703,6 +773,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun redraw() {
+        if (project?.isPhoto == true) { photoDirty++; return }
         if (player.isPlaying || !compositionSet) return
         if (redrawJob?.isActive == true) {
             redrawPending = true

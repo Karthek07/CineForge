@@ -72,9 +72,9 @@ import com.cineforge.app.model.AudioClip
 import kotlin.math.min
 
 /** Height of the floating-dock toolbar (tool card + dock). */
-private const val DOCK_H = 246f
+internal const val DOCK_H = 246f
 
-private class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
+internal class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
 private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE, Tool.REFRAME)
 private val AUDIO_TOOLS = setOf(Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION)
@@ -723,14 +723,14 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
     }
 }
 
-private class Sec(val name: String, val glyph: Glyph, val tools: List<ToolItem>)
+internal class Sec(val name: String, val glyph: Glyph, val tools: List<ToolItem>)
 
 /**
  * Floating dock: the sections sit in a floating pill at thumb height (the active one is a white
  * circle); only that section's tools show, in one calm card above it (2 rows of 4).
  */
 @Composable
-private fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (String) -> Unit)? = null) {
+internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (String) -> Unit)? = null) {
     var sel by androidx.compose.runtime.saveable.rememberSaveable(key) { mutableStateOf(0) }
     val idx = sel.coerceIn(0, secs.lastIndex)
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
