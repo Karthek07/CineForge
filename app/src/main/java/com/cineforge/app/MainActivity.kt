@@ -91,8 +91,6 @@ private fun SafeReport(report: String, onOpen: () -> Unit) {
     }
 }
 
-private fun Modifier.androidx_padding() = this.then(androidx.compose.foundation.layout.PaddingValues(28.dp).let { androidx.compose.ui.Modifier.padding(it) })
-private fun Modifier.padding(top = 14.dp) = this.then(androidx.compose.ui.Modifier.padding(top = 14.dp))
 
 @Composable
 private fun App(vm: EditorViewModel) {
