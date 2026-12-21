@@ -48,6 +48,7 @@ internal class CineGradeShaderProgram(
     private val blurProgram: GlProgram
     private val extractProgram: GlProgram
     private val streakProgram: GlProgram
+    private val thumbProgram: GlProgram
     // Anamorphic streak buffers (quarter size), separate from the lens-blur pyramid.
     private val stTex = IntArray(2)
     private val stFbo = IntArray(2)
@@ -81,10 +82,11 @@ internal class CineGradeShaderProgram(
             blurProgram = GlProgram(VERTEX_SHADER, BLUR_SHADER)
             extractProgram = GlProgram(VERTEX_SHADER, EXTRACT_SHADER)
             streakProgram = GlProgram(VERTEX_SHADER, STREAK_SHADER)
+            thumbProgram = GlProgram(VERTEX_SHADER, THUMB_SHADER)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }
-        for (pr in listOf(program, downProgram, blurProgram, extractProgram, streakProgram)) {
+        for (pr in listOf(program, downProgram, blurProgram, extractProgram, streakProgram, thumbProgram)) {
             pr.setBufferAttribute(
                 "aFramePosition",
                 GlUtil.getNormalizedCoordinateBounds(),
@@ -98,6 +100,86 @@ internal class CineGradeShaderProgram(
         width = inputWidth
         height = inputHeight
         return Size(inputWidth, inputHeight)
+    }
+
+    // ---- live AI masks in videos (Subject / Object / People / Sky follow motion)
+    private var live: LiveMasks? = null
+    private var liveTex = 0
+    private var liveUploaded = -1
+    private var thumbTex = 0
+    private var thumbFbo = 0
+    private var thumbW = 0
+    private var thumbH = 0
+
+    /** A small sRGB copy of the frame (top row first) for the AI. Runs on the GL thread. */
+    private fun grabThumb(inputTexId: Int): android.graphics.Bitmap {
+        val tw = 384
+        val th = (tw * height / width.coerceAtLeast(1)).coerceIn(16, 768)
+        if (thumbTex == 0 || thumbW != tw || thumbH != th) {
+            if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }
+            thumbTex = GlUtil.createTexture(tw, th, false)
+            thumbFbo = GlUtil.createFboForTexture(thumbTex)
+            thumbW = tw; thumbH = th
+        }
+        val saved = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        val vp = IntArray(4)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        GlUtil.focusFramebufferUsingCurrentContext(thumbFbo, tw, th)
+        thumbProgram.use()
+        thumbProgram.setSamplerTexIdUniform("uTex", inputTexId, 0)
+        thumbProgram.setFloatUniform("uHdr", if (useHdr) 1f else 0f)
+        thumbProgram.setFloatUniform("uHdrWhite", holder.hdrWhite)
+        thumbProgram.bindAttributesAndUniforms()
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        val buf = java.nio.ByteBuffer.allocateDirect(tw * th * 4).order(java.nio.ByteOrder.nativeOrder())
+        GLES20.glReadPixels(0, 0, tw, th, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
+        GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+        val px = IntArray(tw * th)
+        for (y in 0 until th) {
+            val src = (th - 1 - y) * tw   // GL rows are bottom-up
+            for (x in 0 until tw) {
+                val o = (src + x) * 4
+                px[y * tw + x] = (0xFF shl 24) or ((buf.get(o).toInt() and 255) shl 16) or ((buf.get(o + 1).toInt() and 255) shl 8) or (buf.get(o + 2).toInt() and 255)
+            }
+        }
+        return android.graphics.Bitmap.createBitmap(px, tw, th, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+
+    /** Runs / collects the live AI masks; returns which slots use the live texture. */
+    private fun ensureLive(masks: List<Mask>, inputTexId: Int): BooleanArray {
+        val slots = LiveMasks.liveSlots(masks)
+        if (slots.none { it }) return slots
+        val ctx = holder.appContext ?: return BooleanArray(4)
+        val l = live ?: LiveMasks(ctx).also { live = it }
+        val res = runCatching {
+            l.frame(masks, { grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() }
+        }.onFailure { com.cineforge.app.CrashLog.error("live-mask", it) }.getOrNull()
+        if (res == null) return BooleanArray(4)
+        if (liveUploaded != l.version || liveTex == 0) {
+            liveUploaded = l.version
+            val n = LiveMasks.N
+            val buf = java.nio.ByteBuffer.allocateDirect(n * n * 4)
+            for (k in 0 until n * n) for (c in 0..3) {
+                val a = res.getOrNull(c)
+                buf.put(if (a == null) 0 else (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte())
+            }
+            buf.rewind()
+            if (liveTex == 0) {
+                val ids = IntArray(1)
+                GLES20.glGenTextures(1, ids, 0)
+                liveTex = ids[0]
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, liveTex)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, liveTex)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        }
+        return slots
     }
 
     // ---- raster masks (AI subject / object / people / sky, brush): one RGBA texture per layer,
@@ -118,7 +200,7 @@ internal class CineGradeShaderProgram(
 
     /** Uploads the rasters of [masks] when they changed. True if any mask uses one. */
     private fun ensureRasters(masks: List<Mask>): Boolean {
-        val uses = masks.any { it.kind.isRaster || (it.partMode != 0 && MaskType.of(it.partType).isRaster) }
+        val uses = masks.any { (it.kind.isRaster && it.raster != null) || (it.partMode != 0 && MaskType.of(it.partType).isRaster && it.partRaster != null) }
         if (!uses) return false
         val key = masks.joinToString("|") { "${it.raster}:${it.rasterVer}/${it.partRaster}:${it.partRasterVer}" }
         if (key == rasterKey && rasterTex[0] != 0) return true
@@ -177,10 +259,16 @@ internal class CineGradeShaderProgram(
             f("uBlurOn", if (blurTex != 0) 1f else 0f)
             f("uAspect", width.toFloat() / height)
             f("uMaskN", masks.size.toFloat())
+            val liveSlots = ensureLive(masks, inputTexId)
+            program.use()
+            val anyLive = liveSlots.any { it } && liveTex != 0
             val raster = ensureRasters(masks)
-            f("uRasterOn", if (raster) 1f else 0f)
+            f("uRasterOn", if (raster || anyLive) 1f else 0f)
             program.setSamplerTexIdUniform("uMaskTex", if (raster) rasterTex[0] else curveTex, 6)
             program.setSamplerTexIdUniform("uMaskTex2", if (raster) rasterTex[1] else curveTex, 7)
+            program.setSamplerTexIdUniform("uLiveTex", if (anyLive) liveTex else curveTex, 8)
+            vec("uLiveSel", if (anyLive && liveSlots[0]) 1f else 0f, if (anyLive && liveSlots[1]) 1f else 0f,
+                if (anyLive && liveSlots[2]) 1f else 0f, if (anyLive && liveSlots[3]) 1f else 0f)
             f("uOverlay", masks.indexOfFirst { it.id == holder.overlayMaskId }.toFloat())
             val sharp = FloatArray(4)
             val blur = FloatArray(4)
@@ -535,6 +623,7 @@ internal class CineGradeShaderProgram(
     override fun release() {
         super.release()
         runCatching { for (t in rasterTex) if (t != 0) GlUtil.deleteTexture(t) }
+        runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
         try {
             program.delete()
             downProgram.delete()
@@ -669,6 +758,19 @@ void main() {
 }
 """
 
+        private const val THUMB_SHADER = """
+precision highp float;
+uniform sampler2D uTex;
+uniform float uHdr;
+uniform float uHdrWhite;
+varying vec2 vTexCoords;
+void main() {
+  vec3 c = max(texture2D(uTex, vTexCoords).rgb, 0.0);
+  if (uHdr > 0.5) c = pow(clamp(c / uHdrWhite, 0.0, 1.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+"""
+
         private const val VERTEX_SHADER = """
 attribute vec4 aFramePosition;
 varying vec2 vTexCoords;
@@ -757,6 +859,8 @@ uniform vec4 uMPA3; uniform vec4 uMPB3; uniform vec4 uMPC3;
 uniform sampler2D uMaskTex;   // raster masks, one channel per mask slot (frame space, top row first)
 uniform sampler2D uMaskTex2;  // rasters of the second parts
 uniform float uRasterOn;
+uniform sampler2D uLiveTex;   // live AI masks in videos (one channel per slot)
+uniform vec4 uLiveSel;
 uniform vec4 uMSharp;
 uniform vec4 uMBlur;
 
@@ -1134,6 +1238,7 @@ void main() {
       vec2 st = vec2(uv.x, 1.0 - uv.y);
       R = texture2D(uMaskTex, st);
       R2 = texture2D(uMaskTex2, st);
+      if (dot(uLiveSel, uLiveSel) > 0.0) R = mix(R, texture2D(uLiveTex, st), uLiveSel);
     }
     W.x = maskW(uMA0, uMB0, uMC0, uMF0, R.x, uMPA0, uMPB0, uMPC0, R2.x, uv, d);
     if (uMaskN > 1.5) W.y = maskW(uMA1, uMB1, uMC1, uMF1, R.y, uMPA1, uMPB1, uMPC1, R2.y, uv, d);

@@ -464,8 +464,12 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             },
         ) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
-            if (tool == Tool.MASKS && vm.masks.isNotEmpty()) {
-                MaskOverlay(vm, Modifier.fillMaxSize())
+            if (tool == Tool.MASKS) {
+                val sel = vm.selectedMask
+                val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
+                    (vm.brushOnPart && sel.partMode != 0 && com.cineforge.app.engine.MaskType.of(sel.partType) == com.cineforge.app.engine.MaskType.BRUSH))
+                if (vm.pickingObject || painting) PhotoTouchLayer(vm, frameAspect, painting)
+                else if (vm.masks.isNotEmpty()) MaskOverlay(vm, Modifier.fillMaxSize())
             }
             if ((tool == Tool.TRANSFORM || ((tool == null || tool == Tool.OVERLAY || tool == Tool.SHAPE) && vm.selectedOverlay != null)) && vm.selectedClip != null) {
                 TransformOverlay(vm, Modifier.fillMaxSize())

@@ -358,3 +358,10 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - VM: addAiMask (photos only; video → message "next update"), pickObjectAt, setAiPart, brushBegin/brushDab/brushCommit/brushEnd (auto edge = colour similarity to the dab centre on the 1024 guide), pickColor (eyedropper), preloadGuide, brush settings state.
 - UI: MaskChooser (AI one-tap row for photos; Draw & range row), chips show label and +/− part, Add…/Subtract… part menu, Paint part, brush row (Paint/Erase/Auto edge/Size/Flow), Pick colour. Photo editor: "Masks" dock section; PhotoTouchLayer (brush, object tap, colour pick) or MaskOverlay(frameAspect = photo) for shapes. Hold-to-compare off while masking.
 - NEXT (stage 2): AI masks in videos computed per frame in the grade pass (readback → ML Kit; preview async, export sync) + object tracking by overlap.
+
+## v6.1 (versionCode 54): masking stage 2 — AI masks follow motion in videos
+- `engine/LiveMasks.kt`: per CineGrade program instance. Slots whose mask is SUBJECT/OBJECT/PEOPLE/AISKY with raster == null are "live". Each frame: grabThumb (THUMB_SHADER → 384-wide RGBA8 FBO → readPixels, rows flipped to top-down) → ML Kit subject (shared client, `AiMasks.subjectsShared`) / selfie STREAM_MODE / OpenCV sky → N=256² coverage, temporal smoothing 0.65/0.35. OBJECT: first frame = subject under the tap (mask cx/cy), then the subject with best IoU vs last frame; lost → keep last.
+- Preview (holder.realtime): async on "live-masks" thread, newest result used; holder.onLiveMask → VM redraw. Export: synchronous per frame.
+- Shader: uLiveTex (unit 8) + uLiveSel vec4 → R = mix(R, live, sel). ensureRasters ignores AI masks without a file.
+- ParamsHolder.appContext (copied in snapshot) + onLiveMask.
+- Video UI: AI row ("AI · follows motion") in MaskChooser; Object = tap on the video preview (PhotoTouchLayer reused, now internal); Brush on video (no auto edge: no guide picture).

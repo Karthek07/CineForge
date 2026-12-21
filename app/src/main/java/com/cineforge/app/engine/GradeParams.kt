@@ -126,6 +126,11 @@ class ParamsHolder {
     /** Linear value of SDR reference white inside Media3's HDR working space. */
     @Volatile var hdrWhite: Float = 0.265f
 
+    /** App context (AI masks in videos run ML Kit). */
+    @Volatile var appContext: android.content.Context? = null
+    /** Preview only: a live AI mask finished in the background; redraw the paused frame. */
+    @Volatile var onLiveMask: (() -> Unit)? = null
+
     /** Keyframes, transform and timing of every clip, by clip id. */
     @Volatile var anim: Map<String, ClipAnim> = emptyMap()
 
@@ -231,5 +236,6 @@ class ParamsHolder {
         it.lutVersion = lutVersion
         it.hdrWhite = hdrWhite
         it.overlays = overlays
+        it.appContext = appContext
     }
 }

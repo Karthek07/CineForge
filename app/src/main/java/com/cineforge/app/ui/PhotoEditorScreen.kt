@@ -300,7 +300,7 @@ private fun SavePanel(vm: EditorViewModel, src: PhotoRenderer.Decoded?, onClose:
  * AI object mask, or tap a colour for the colour range.
  */
 @Composable
-private fun PhotoTouchLayer(vm: EditorViewModel, aspect: Float, painting: Boolean) {
+internal fun PhotoTouchLayer(vm: EditorViewModel, aspect: Float, painting: Boolean) {
     var cursor by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     androidx.compose.foundation.Canvas(
         Modifier.fillMaxSize().pointerInput(aspect, painting, vm.pickingObject, vm.colorPickMask) {

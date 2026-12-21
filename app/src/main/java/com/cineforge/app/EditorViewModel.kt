@@ -152,6 +152,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val holder = ParamsHolder()
     init {
+        holder.appContext = app.applicationContext
+        // A live AI mask (videos) finished in the background: show it on the paused frame.
+        holder.onLiveMask = { viewModelScope.launch(Dispatchers.Main) { redraw() } }
         LutLibrary.assets = app.assets
         LutLibrary.onLoadError = { name, why -> viewModelScope.launch(Dispatchers.Main) { message = "Couldn't load the LUT \"$name\": $why. Please share the report." } }
     }
@@ -1917,9 +1920,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** AI mask on the photo: Subject, Background (inverted subject), People, Sky; Object waits for a tap. */
     fun addAiMask(type: MaskType, invert: Boolean = false, name: String? = null) {
         val p = project ?: return
-        if (!p.isPhoto) { message = "AI masks in videos (following motion) come in the next update. Brush, colour range and shapes work now."; return }
         if (params.masks.size >= MAX_MASKS) { message = "Up to $MAX_MASKS masks (each can have a second part with Add / Subtract)"; return }
         if (type == MaskType.OBJECT) { pickingObject = true; return }
+        if (!p.isPhoto) {
+            // Videos: the mask is found again on every frame, so it follows the motion.
+            val m = Mask.create(type).copy(invert = invert, name = name)
+            lastGradeUndoAt = 0L
+            update(params.copy(masks = params.masks + m))
+            selectMask(m.id)
+            if (!maskOverlay) setMaskOverlayEnabled(true)
+            return
+        }
         val uri = p.clips.firstOrNull()?.uri ?: return
         runAi(if (type == MaskType.AISKY) "Finding the sky…" else "Finding ${name ?: type.label.lowercase()}…") {
             val cov = when (type) {
@@ -1934,6 +1945,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** The tap for "Object": [x], [y] in frame fractions (0..1, y down). */
     fun pickObjectAt(x: Float, y: Float) {
         pickingObject = false
+        if (project?.isPhoto != true) {
+            // Videos: the tap seeds the tracker; the object is then followed from frame to frame.
+            val m = Mask.create(MaskType.OBJECT).copy(cx = x, cy = y)
+            lastGradeUndoAt = 0L
+            update(params.copy(masks = params.masks + m))
+            selectMask(m.id)
+            if (!maskOverlay) setMaskOverlayEnabled(true)
+            return
+        }
         val uri = project?.clips?.firstOrNull()?.uri ?: return
         runAi("Selecting the object…") {
             val s = subjectsOf(uri)

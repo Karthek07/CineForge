@@ -64,6 +64,29 @@ object AiMasks {
         }
     }
 
+    private val shared by lazy { subjectClient() }
+    @Volatile private var installed = false
+
+    /** Same as [subjects] with a client kept open (videos call this every frame). */
+    fun subjectsShared(ctx: Context, bmp: Bitmap): Subjects {
+        val seg = shared
+        if (!installed) {
+            runCatching { Tasks.await(ModuleInstall.getClient(ctx).installModules(ModuleInstallRequest.newBuilder().addApi(seg).build()), 120, TimeUnit.SECONDS) }
+            installed = true
+        }
+        val r = Tasks.await(seg.process(InputImage.fromBitmap(bmp, 0)), 20, TimeUnit.SECONDS)
+        val w = bmp.width; val h = bmp.height
+        val fg = FloatArray(w * h)
+        r.foregroundConfidenceMask?.let { b -> b.rewind(); b.get(fg, 0, min(fg.size, b.remaining())) }
+        val parts = r.subjects.mapNotNull { s ->
+            val m = s.confidenceMask ?: return@mapNotNull null
+            val v = FloatArray(s.width * s.height)
+            m.rewind(); m.get(v, 0, min(v.size, m.remaining()))
+            Part(s.startX, s.startY, s.width, s.height, v)
+        }
+        return Subjects(Coverage(w, h, fg), parts)
+    }
+
     /** The subject under (px, py) in picture pixels, or the nearest one. */
     fun objectAt(s: Subjects, px: Int, py: Int): Coverage? {
         if (s.parts.isEmpty()) return null
@@ -102,6 +125,7 @@ object AiMasks {
      * with edges that follow the picture (fine branches and horizon stay clean).
      */
     fun sky(bmp: Bitmap, subject: Coverage?): Coverage {
+        org.opencv.android.OpenCVLoader.initLocal()
         val w = bmp.width; val h = bmp.height
         val rgba = Mat(); org.opencv.android.Utils.bitmapToMat(bmp, rgba)
         val rgb = Mat(); Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)

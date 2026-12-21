@@ -259,11 +259,11 @@ fun MasksPanel(vm: EditorViewModel) {
             }
         }
         val painting = sel.kind == MaskType.BRUSH || (vm.brushOnPart && MaskType.of(sel.partType) == MaskType.BRUSH && sel.partMode != 0)
-        if (painting && vm.project?.isPhoto == true) {
+        if (painting) {
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                 item { SmallToggle("Paint", !vm.brushErase) { vm.brushErase = false } }
                 item { SmallToggle("Erase", vm.brushErase) { vm.brushErase = true } }
-                item { SmallToggle("Auto edge", vm.brushAuto) { vm.brushAuto = !vm.brushAuto } }
+                if (vm.project?.isPhoto == true) item { SmallToggle("Auto edge", vm.brushAuto) { vm.brushAuto = !vm.brushAuto } }
                 listOf(0.02f to "S", 0.05f to "M", 0.1f to "L", 0.18f to "XL").forEach { (v, l) ->
                     item { SmallToggle("Size $l", vm.brushSize == v) { vm.brushSize = v } }
                 }
@@ -298,8 +298,8 @@ fun MasksPanel(vm: EditorViewModel) {
 private fun MaskChooser(vm: EditorViewModel, onPicked: () -> Unit) {
     val photo = vm.project?.isPhoto == true
     Column {
-        if (photo) {
-            Text("AI · ONE TAP", fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
+        run {
+            Text(if (photo) "AI · ONE TAP" else "AI · FOLLOWS MOTION", fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { MaskTypeCard(MaskType.SUBJECT) { onPicked(); vm.addAiMask(MaskType.SUBJECT) } }
                 item { MaskTypeCard(MaskType.OBJECT) { onPicked(); vm.addAiMask(MaskType.OBJECT) } }
@@ -308,14 +308,9 @@ private fun MaskChooser(vm: EditorViewModel, onPicked: () -> Unit) {
                 item { MaskTypeCard(MaskType.SUBJECT, "Background") { onPicked(); vm.addAiMask(MaskType.SUBJECT, invert = true, name = "Background") } }
             }
             Text("DRAW & RANGE", fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, top = 10.dp, bottom = 6.dp))
-        } else {
-            Text(
-                "Add a mask, then drag it on the picture. Pinch to resize, twist to rotate. Put it on a person or object and tap Track subject to make it follow them.",
-                fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
-            )
         }
         val manual = if (photo) listOf(MaskType.BRUSH, MaskType.RADIAL, MaskType.LINEAR, MaskType.COLOR, MaskType.LUMA, MaskType.RECT, MaskType.MIRROR)
-        else listOf(MaskType.RADIAL, MaskType.LINEAR, MaskType.MIRROR, MaskType.RECT, MaskType.COLOR, MaskType.LUMA, MaskType.SKY)
+        else listOf(MaskType.RADIAL, MaskType.LINEAR, MaskType.BRUSH, MaskType.MIRROR, MaskType.RECT, MaskType.COLOR, MaskType.LUMA, MaskType.SKY)
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(manual) { t -> MaskTypeCard(t) { onPicked(); vm.addMask(t) } }
         }
