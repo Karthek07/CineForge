@@ -253,7 +253,32 @@ object TransitionPlanner {
     }
 
     /** Ramp segments of a clip: source offsets (µs from the clip's start) and their speeds, or null. */
+    /** Hollywood speed-ramp presets: speed over equal slices of the clip's timeline time (average 1, so the length never changes). */
+    val RAMP_PRESETS = listOf(
+        "Hero" to doubleArrayOf(1.6, 1.6, 0.3, 0.3, 0.3, 1.6, 1.6),
+        "Impact" to doubleArrayOf(2.0, 2.0, 2.0, 0.25, 0.25, 1.0, 1.0),
+        "Dramatic" to doubleArrayOf(1.0, 0.5, 0.25, 0.25, 0.5, 1.0, 2.0),
+        "Bullet time" to doubleArrayOf(2.5, 2.5, 0.2, 0.2, 0.2, 0.2, 2.5),
+        "Slow finish" to doubleArrayOf(1.6, 1.6, 1.6, 1.2, 0.6, 0.3, 0.25),
+    )
+
+    private fun presetSegments(c: VideoClip): Pair<LongArray, FloatArray>? {
+        val curve = RAMP_PRESETS.getOrNull(c.rampPreset - 1)?.second ?: return null
+        val mean = curve.average()
+        val f = DoubleArray(curve.size) { curve[it] / mean }
+        val base = c.speed.toDouble()
+        val sliceTl = c.lengthMs * 1000.0 / f.size
+        val starts = LongArray(f.size); val speeds = FloatArray(f.size)
+        var src = 0.0
+        for (i in f.indices) {
+            starts[i] = src.toLong(); speeds[i] = (base * f[i]).coerceIn(0.1, 8.0).toFloat()
+            src += sliceTl * base * f[i]
+        }
+        return starts to speeds
+    }
+
     fun rampSegments(c: VideoClip, ct: ClipTransitions): Pair<LongArray, FloatArray>? {
+        if (c.rampPreset > 0 && !c.isImage) presetSegments(c)?.let { return it }
         val rampIn = ct.incoming?.takeIf { it.shader == TransitionType.SPEED_RAMP.shader }
         val rampOut = ct.outgoing?.takeIf { it.shader == TransitionType.SPEED_RAMP.shader }
         if (rampIn == null && rampOut == null) return null

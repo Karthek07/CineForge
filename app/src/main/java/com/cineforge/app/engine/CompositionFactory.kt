@@ -79,7 +79,8 @@ object CompositionFactory {
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
         val ramp0 = TransitionPlanner.rampSpeedProvider(c, tr)
-        val smooth = if (c.isImage || !c.smoothSlowMo || ramp0 != null) 1 else SmoothMotionEffect.factorFor(c.fps, c.speed)
+        val minSpeed = TransitionPlanner.rampSegments(c, tr)?.second?.minOrNull() ?: c.speed
+        val smooth = if (c.isImage || !c.smoothSlowMo) 1 else SmoothMotionEffect.factorFor(c.fps, minSpeed)
         val video = buildList<Effect> {
             // Smooth slow motion first, so everything downstream sees the new frames like real ones.
             if (smooth > 1) add(SmoothMotionEffect(smooth))

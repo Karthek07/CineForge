@@ -91,6 +91,7 @@ enum class Tool(val label: String) {
     AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
     OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
+    FOCUS("Cinematic focus"),
 }
 
 class ParamDef(
@@ -644,6 +645,19 @@ fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
                 Pill("${if (s % 1f == 0f) s.toInt().toString() else s.toString()}×", v == s) { v = s; vm.setClipSpeed(c.id, s) }
             }
         }
+        if (!c.isImage) {
+            Text("Speed ramp", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("None", c.rampPreset == 0) { vm.setRampPreset(c.id, 0) }
+                com.cineforge.app.engine.TransitionPlanner.RAMP_PRESETS.forEachIndexed { i, (name, _) ->
+                    Pill(name, c.rampPreset == i + 1) { vm.setRampPreset(c.id, i + 1) }
+                }
+            }
+            if (c.rampPreset > 0) Text(
+                "Fast → super slow → fast, the clip keeps its length. Slow parts get smooth in-between frames.",
+                fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
+            )
+        }
         if (!c.isImage && v < 0.999f) {
             val k = com.cineforge.app.engine.SmoothMotionEffect.factorFor(c.fps, v)
             Row(Modifier.padding(horizontal = 18.dp).padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -798,3 +812,32 @@ fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Bool
 
 @Suppress("unused")
 private val keepSize = Size.Zero
+
+
+/** Cinematic focus: AI keeps the subject sharp and blurs the background like a big-sensor lens. */
+@Composable
+fun FocusPanel(vm: EditorViewModel) {
+    val m = vm.focusMask
+    var blur by remember(m?.id) { mutableFloatStateOf(m?.let { -it.sharpness } ?: 0.6f) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+        Text(
+            if (m == null) "Pick what stays in focus. The background melts into lens blur, and in videos the focus follows the subject as it moves."
+            else "In focus: ${m.label.let { _ -> com.cineforge.app.engine.MaskType.of(m.type).label }}. Drag to set how strong the background blur is.",
+            fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
+        )
+        Row(Modifier.padding(start = 14.dp, top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Subject", m?.type == com.cineforge.app.engine.MaskType.SUBJECT.id) { vm.cinematicFocus(com.cineforge.app.engine.MaskType.SUBJECT, blur) }
+            Pill("People", m?.type == com.cineforge.app.engine.MaskType.PEOPLE.id) { vm.cinematicFocus(com.cineforge.app.engine.MaskType.PEOPLE, blur) }
+            Pill("Tap an object", m?.type == com.cineforge.app.engine.MaskType.OBJECT.id) { vm.cinematicFocus(com.cineforge.app.engine.MaskType.OBJECT, blur) }
+            if (m != null) Pill("Off", false) { vm.clearCinematicFocus() }
+        }
+        if (vm.pickingObject) Text("Tap the object on the picture", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, modifier = Modifier.padding(start = 18.dp, top = 10.dp))
+        vm.maskAiBusy?.let { Text(it, fontSize = 12.sp, color = White, modifier = Modifier.padding(start = 18.dp, top = 10.dp)) }
+        if (m != null) {
+            ValueSlider("Background blur", "${(blur * 100).roundToInt()}", blur, 0.05f..1f, onFinished = { vm.setFocusBlur(blur) }) { blur = it }
+            Row(Modifier.padding(start = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0.3f to "f/2.8", 0.6f to "f/1.8", 0.9f to "f/1.2").forEach { (v, l) -> Pill(l, kotlin.math.abs(blur - v) < 0.02f) { blur = v; vm.setFocusBlur(v) } }
+            }
+        }
+    }
+}

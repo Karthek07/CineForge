@@ -40,6 +40,8 @@ data class VideoClip(
     val hasAudio: Boolean = true,
     /** Slow motion gets generated in-between frames (optical flow) so it plays fluidly. */
     val smoothSlowMo: Boolean = true,
+    /** Hollywood speed ramp preset (1-based index in TransitionPlanner.RAMP_PRESETS), 0 = none. */
+    val rampPreset: Int = 0,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
     fun sourceUsAt(localMs: Long): Long =

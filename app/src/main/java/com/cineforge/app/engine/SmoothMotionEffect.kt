@@ -75,6 +75,7 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
     private var curPts = 0L
     private val pending = ArrayDeque<Int>() // 1..factor-1 = in-between j, 0 = the real frame
     private var endPending = false
+    private var steps = 1
 
     init {
         try {
@@ -181,7 +182,9 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
                 f01 = (f01?.takeIf { it.size == n } ?: FloatArray(n)).also { a.get(0, 0, it) }
                 f10 = (f10?.takeIf { it.size == n } ?: FloatArray(n)).also { b.get(0, 0, it) }
                 a.release(); b.release()
-                for (j in 1 until factor) pending.add(j)
+                // Enough in-betweens to reach ~60 fps for this gap (none where a ramp runs fast).
+                steps = kotlin.math.ceil(gap / 16_667.0).toInt().coerceIn(1, factor)
+                for (j in 1 until steps) pending.add(j)
             }
             pending.add(0)
             pg?.release()
@@ -244,7 +247,7 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
                     free[slot] = false
                     outputListener.onOutputFrameAvailable(out, curPts)
                 } else {
-                    val t = j.toFloat() / factor
+                    val t = j.toFloat() / steps
                     uploadFlowAt(t)
                     interp.use()
                     interp.setSamplerTexIdUniform("uPrev", prev!!.texId, 0)

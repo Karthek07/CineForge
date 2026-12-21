@@ -125,7 +125,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
         // ---- the photo (hold to compare with the original)
         Box(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).pointerInput(tool) {
-                if (tool == Tool.MASKS) return@pointerInput
+                if (tool == Tool.MASKS || tool == Tool.FOCUS) return@pointerInput
                 awaitEachGesture {
                     awaitFirstDown()
                     holdOriginal = true
@@ -151,6 +151,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
             )
             if (src == null) Text("Opening photo…", fontSize = 13.sp, color = Muted)
             val aspect = src?.let { it.bitmap.width.toFloat() / it.bitmap.height } ?: 1.5f
+            if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, aspect, false)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -187,6 +188,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Tool.EFFECTS -> PanelShell("Effects", reset, done) { ParamStrip(vm, EFFECT_PARAMS) }
                         Tool.LENS -> PanelShell("Lens", reset, done) { ParamStrip(vm, LENS_PARAMS) }
                         Tool.CINEMA -> PanelShell("Cinema bars", reset, done) { PhotoBarsPanel(vm) }
+                        Tool.FOCUS -> PanelShell("Cinematic focus", null, done) { FocusPanel(vm) }
                         Tool.MASKS -> PanelShell("Masks", null, { vm.brushEnd(); vm.colorPickMask = null; vm.cancelObjectPick(); tool = null }) { MasksPanel(vm) }
                         else -> tool = null
                     }
@@ -217,6 +219,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                             ToolItem("Effects", Glyph.LENS) { tool = Tool.EFFECTS },
                             ToolItem("Lens", Glyph.LENS) { tool = Tool.LENS },
                             ToolItem("Bars", Glyph.CINEMA) { tool = Tool.CINEMA },
+                            ToolItem("Focus", Glyph.LENS) { tool = Tool.FOCUS },
                         )),
                     ),
                 )

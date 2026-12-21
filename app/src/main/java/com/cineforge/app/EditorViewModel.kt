@@ -144,6 +144,8 @@ sealed interface Selection {
     data class Cut(val clipId: String) : Selection
 }
 
+const val FOCUS_NAME = "Cinematic focus"
+
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private val ctx: Context get() = getApplication()
@@ -1947,7 +1949,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         pickingObject = false
         if (project?.isPhoto != true) {
             // Videos: the tap seeds the tracker; the object is then followed from frame to frame.
-            val m = Mask.create(MaskType.OBJECT).copy(cx = x, cy = y)
+            val fb = pendingFocusBlur
+            pendingFocusBlur = null
+            val m = if (fb != null) focusMask(MaskType.OBJECT, fb).copy(cx = x, cy = y) else Mask.create(MaskType.OBJECT).copy(cx = x, cy = y)
             lastGradeUndoAt = 0L
             update(params.copy(masks = params.masks + m))
             selectMask(m.id)
@@ -1959,7 +1963,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val s = subjectsOf(uri)
             val cov = com.cineforge.app.engine.AiMasks.objectAt(s, (x * s.all.w).toInt(), (y * s.all.h).toInt())
                 ?: run { message = "No object found there. Try tapping right on it."; return@runAi }
-            addRasterMask(Mask.create(MaskType.OBJECT), cov)
+            val fb = pendingFocusBlur
+            pendingFocusBlur = null
+            addRasterMask(if (fb != null) focusMask(MaskType.OBJECT, fb) else Mask.create(MaskType.OBJECT), cov)
         }
     }
 
@@ -3010,6 +3016,47 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setClipSpeed(id: String, speed: Float) = updateClip(id) { it.copy(speed = speed.coerceIn(0.25f, 4f)) }
+
+    fun setRampPreset(id: String, preset: Int) = updateClip(id) { it.copy(rampPreset = preset) }
+
+    // ---- Cinematic focus: AI background blur (the "Cinematic focus" mask)
+    private var pendingFocusBlur: Float? = null
+
+    /** Keeps [target] (Subject / People; Object = tap) sharp and blurs the rest like a big-sensor lens. */
+    fun cinematicFocus(target: MaskType, blur: Float) {
+        val g = params
+        val rest = g.masks.filterNot { it.name == FOCUS_NAME }
+        if (rest.size >= MAX_MASKS) { message = "Remove a mask first (up to $MAX_MASKS)"; return }
+        lastGradeUndoAt = 0L
+        update(g.copy(masks = rest))
+        if (target == MaskType.OBJECT) { pendingFocusBlur = blur; pickingObject = true; return }
+        if (project?.isPhoto == true) {
+            val uri = project?.clips?.firstOrNull()?.uri ?: return
+            runAi("Finding the ${target.label.lowercase()}…") {
+                val cov = if (target == MaskType.PEOPLE) com.cineforge.app.engine.AiMasks.people(guideBitmap(uri)) else subjectsOf(uri).all
+                addRasterMask(focusMask(target, blur), cov)
+            }
+        } else {
+            val m = focusMask(target, blur)
+            update(params.copy(masks = params.masks + m))
+            selectMask(m.id)
+        }
+    }
+
+    private fun focusMask(t: MaskType, blur: Float) =
+        Mask.create(t).copy(invert = true, name = FOCUS_NAME, exposure = 0f, sharpness = -blur.coerceIn(0.05f, 1f), feather = 0.12f)
+
+    fun setFocusBlur(blur: Float) {
+        val m = params.masks.firstOrNull { it.name == FOCUS_NAME } ?: return
+        updateMask(m.id) { it.copy(sharpness = -blur.coerceIn(0.05f, 1f)) }
+    }
+
+    fun clearCinematicFocus() {
+        lastGradeUndoAt = 0L
+        update(params.copy(masks = params.masks.filterNot { it.name == FOCUS_NAME }))
+    }
+
+    val focusMask: Mask? get() = params.masks.firstOrNull { it.name == FOCUS_NAME }
 
     fun setSmoothSlowMo(id: String, on: Boolean) = updateClip(id) { it.copy(smoothSlowMo = on) }
 

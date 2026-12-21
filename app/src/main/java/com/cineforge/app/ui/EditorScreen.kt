@@ -464,6 +464,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             },
         ) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
+            if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -644,6 +645,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     )),
                     Sec("Look", Glyph.FILTERS, listOf(
                         ToolItem("Templates", Glyph.EFFECTS) { onTool(Tool.TEMPLATES) },
+                        ToolItem("Focus", Glyph.LENS) { onTool(Tool.FOCUS) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
                         ToolItem("Effects", Glyph.LENS) { onTool(Tool.EFFECTS) },
                         ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
@@ -702,6 +704,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         )),
                         Sec("Cinematic", Glyph.CINEMA, listOf(
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
+                            ToolItem("Focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FOCUS) },
                             ToolItem("Effects", Glyph.LENS) { gradeTool(Tool.EFFECTS) },
                             ToolItem("Cinema", Glyph.CINEMA) { gradeTool(Tool.CINEMA) },
                             ToolItem("Lens", Glyph.LENS) { gradeTool(Tool.LENS) },
@@ -858,6 +861,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         }
         Tool.LENS -> PanelShell(title, reset, onDone) { ParamStrip(vm, LENS_PARAMS) }
         Tool.CINEMA -> PanelShell(title, reset, onDone) { CinemaPanel(vm) }
+        Tool.FOCUS -> PanelShell(title, null, onDone) { FocusPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
         Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }
         Tool.PRESETS -> PanelShell(title, reset, onDone) { PresetsPanel(vm, thumb) }

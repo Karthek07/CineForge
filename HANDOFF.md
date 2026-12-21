@@ -365,3 +365,9 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Shader: uLiveTex (unit 8) + uLiveSel vec4 → R = mix(R, live, sel). ensureRasters ignores AI masks without a file.
 - ParamsHolder.appContext (copied in snapshot) + onLiveMask.
 - Video UI: AI row ("AI · follows motion") in MaskChooser; Object = tap on the video preview (PhotoTouchLayer reused, now internal); Brush on video (no auto edge: no guide picture).
+
+## v6.2 (versionCode 55): Cinematic focus + Hollywood speed ramps
+- Cinematic focus (Tool.FOCUS, FocusPanel; in Cinematic / Look / photo Effects): a mask named FOCUS_NAME = inverted SUBJECT/PEOPLE/OBJECT with sharpness = -blur (uses the existing masked lens-blur pyramid). Videos: live AI mask follows the subject. f/2.8 / f/1.8 / f/1.2 presets. Object = tap (pendingFocusBlur).
+- Speed ramps: VideoClip.rampPreset (1-based in TransitionPlanner.RAMP_PRESETS: Hero, Impact, Dramatic, Bullet time, Slow finish). presetSegments: equal timeline slices, factors normalised to mean 1 → clip length unchanged; goes through existing rampSegments/rampSpeedProvider/ClipTiming.withRamp.
+- Smooth motion now also runs with ramps (factor from min speed) and inserts per-pair steps = ceil(gap/16.7 ms) (none where the ramp runs fast).
+- TODO: rack focus (focus pull between two subjects over time), halo-free masked blur.
