@@ -371,3 +371,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Speed ramps: VideoClip.rampPreset (1-based in TransitionPlanner.RAMP_PRESETS: Hero, Impact, Dramatic, Bullet time, Slow finish). presetSegments: equal timeline slices, factors normalised to mean 1 → clip length unchanged; goes through existing rampSegments/rampSpeedProvider/ClipTiming.withRamp.
 - Smooth motion now also runs with ramps (factor from min speed) and inserts per-pair steps = ceil(gap/16.7 ms) (none where the ramp runs fast).
 - TODO: rack focus (focus pull between two subjects over time), halo-free masked blur.
+
+## v6.2.1 (versionCode 56): quiet player shutdown errors
+- Owner report (from 5.3): "error from player 0" when moving a clip (CompositionPlayer.setComposition releases old sequence players, which emit an error) → auto-recover / error dialog; and "InternalPlayer release timeout" in onCleared.
+- Fix: flags `settingComposition` (errors during setComposition are swallowed; prepare() again if the player ended in error) and `releasing` (onCleared: no reports; stop()+release() in runCatching).

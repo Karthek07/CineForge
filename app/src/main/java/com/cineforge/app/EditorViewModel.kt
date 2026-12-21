@@ -351,6 +351,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
             override fun onPlayerError(error: PlaybackException) {
                 CrashLog.log("player", error)
+                // Errors the old internal players report while being shut down (a rebuild after an
+                // edit, or leaving the app) are not playback failures: never show them.
+                if (releasing) return
+                if (settingComposition) { errorDuringRebuild = true; return }
                 // A file vanished while the project was open (deleted in the gallery): re-check, skip it.
                 if (generateSequence(error as Throwable) { it.cause }.any { it is java.io.FileNotFoundException }) {
                     val p = project
@@ -738,8 +742,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val pos = (seekTo ?: positionMs).coerceIn(0L, max(0L, total - 1))
         lastRebuildAt = System.currentTimeMillis()
         try {
-            player.setComposition(comp, pos)
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            settingComposition = true
+            errorDuringRebuild = false
+            try {
+                player.setComposition(comp, pos)
+            } finally {
+                settingComposition = false
+            }
+            if (player.playbackState == Player.STATE_IDLE || (errorDuringRebuild && player.playerError != null)) player.prepare()
             compositionSet = true
         } catch (e: Exception) {
             message = "Couldn't build the preview: ${e.message}"
@@ -3564,10 +3574,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        releasing = true
         if (isRecording) runCatching { recorder.stop() }
         project?.let { p -> Thread { runCatching { store.save(p) } }.start() }
-        previewPlayer?.release()
-        player.release()
+        runCatching { previewPlayer?.release() }
+        // A slow shutdown of the preview (Media3 "release timeout") is harmless when leaving the app.
+        runCatching { player.stop(); player.release() }
         super.onCleared()
     }
+
+    @Volatile private var releasing = false
+    @Volatile private var settingComposition = false
+    @Volatile private var errorDuringRebuild = false
 }
