@@ -201,6 +201,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
             p.copy(shadowHue = d.shadowHue, shadowAmt = 0f, midHue = d.midHue, midAmt = 0f, highHue = d.highHue, highAmt = 0f)
         )
         Tool.CINEMA -> vm.update(p.copy(bars = 0f))
+        Tool.FOCUS -> vm.clearCinematicFocus()
         Tool.CURVES -> vm.update(p.copy(curves = d.curves))
         Tool.MASKS -> { vm.update(p.copy(masks = emptyList())); vm.selectMask(null) }
         Tool.PRESETS -> vm.resetAll()
