@@ -44,7 +44,10 @@ object PhotoRenderer {
 
     private var display: EGLDisplay? = null
     private var context: EGLContext? = null
+    private var config: android.opengl.EGLConfig? = null
+    private var pbuffer: android.opengl.EGLSurface? = null
     private var flip: GlProgram? = null
+    private var copy: GlProgram? = null
     private var maxTex = 4096
 
     class Decoded(val bitmap: Bitmap, val gainmap: Any?, val fullW: Int, val fullH: Int, val mime: String?)
@@ -67,17 +70,36 @@ object PhotoRenderer {
     }
 
     private fun ensureGl() {
-        if (context != null) return
-        val d = GlUtil.getDefaultEglDisplay()
-        val c = GlUtil.createEglContext(EGL14.EGL_NO_CONTEXT, d, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
-        GlUtil.createFocusedPlaceholderEglSurface(c, d)
-        display = d; context = c
+        if (context != null) { makeOffscreenCurrent(); return }
+        val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val ver = IntArray(2)
+        EGL14.eglInitialize(d, ver, 0, ver, 1)
+        val attrs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_RENDERABLE_TYPE, 0x40 /* EGL_OPENGL_ES3_BIT_KHR */,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE,
+        )
+        val cfgs = arrayOfNulls<android.opengl.EGLConfig>(1)
+        val n = IntArray(1)
+        EGL14.eglChooseConfig(d, attrs, 0, cfgs, 0, 1, n, 0)
+        val cfg = cfgs[0] ?: error("No GL config")
+        val c = EGL14.eglCreateContext(d, cfg, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+        val pb = EGL14.eglCreatePbufferSurface(d, cfg, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+        display = d; context = c; config = cfg; pbuffer = pb
+        makeOffscreenCurrent()
         val v = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, v, 0)
         maxTex = v[0].coerceAtLeast(2048)
         flip = GlProgram(FLIP_VS, FLIP_FS).also {
             it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
         }
+        copy = GlProgram(COPY_VS, FLIP_FS).also {
+            it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+        }
+    }
+
+    private fun makeOffscreenCurrent() {
+        EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)
     }
 
     private fun texFrom(b: Bitmap): Int {
@@ -152,6 +174,121 @@ object PhotoRenderer {
     suspend fun render(holder: ParamsHolder, clipId: String, src: Bitmap, maxSide: Int): Bitmap =
         withContext(dispatcher) { renderBlocking(holder, clipId, src, maxSide) }
 
+    // ---------------------------------------------------------------- live preview (straight to the screen)
+
+    /**
+     * The editor's live preview: the photo is uploaded once, the grading program stays alive (LUTs,
+     * blur pyramids kept), and each change draws the latest grade straight into a TextureView -
+     * no read-back, no bitmaps. Requests are coalesced: while one frame renders, newer edits
+     * replace older ones, so dragging a slider stays fluid.
+     */
+    object Live {
+        private var window: android.opengl.EGLSurface? = null
+        private var vw = 1
+        private var vh = 1
+        private var holder: ParamsHolder? = null
+        private var clipId: String? = null
+        private var prog: CineGradeShaderProgram? = null
+        private var glTex = 0
+        private var glFbo = 0
+        private var outTex = 0
+        private var outFbo = 0
+        private var sw = 0
+        private var sh = 0
+        @Volatile var showOriginal = false
+        private val pending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun attach(surface: android.graphics.SurfaceTexture, w: Int, h: Int) = thread.execute {
+            runCatching {
+                ensureGl()
+                window?.let { EGL14.eglDestroySurface(display, it) }
+                window = EGL14.eglCreateWindowSurface(display, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
+                vw = w; vh = h
+                drawNow()
+            }.onFailure { com.cineforge.app.CrashLog.error("photo-live", it) }
+        }
+
+        fun resize(w: Int, h: Int) = thread.execute { vw = w; vh = h; runCatching { drawNow() } }
+
+        fun detach(st: android.graphics.SurfaceTexture) = thread.execute {
+            runCatching {
+                window?.let { makeOffscreenCurrent(); EGL14.eglDestroySurface(display, it) }
+                window = null
+            }
+            runCatching { st.release() }
+        }
+
+        /** New photo (already decoded at preview size). */
+        fun setSource(bmp: Bitmap, h: ParamsHolder, id: String) = thread.execute {
+            runCatching {
+                ensureGl()
+                freeSource()
+                val inTex = texFrom(bmp)
+                sw = bmp.width; sh = bmp.height
+                glTex = GlUtil.createTexture(sw, sh, false); glFbo = GlUtil.createFboForTexture(glTex)
+                outTex = GlUtil.createTexture(sw, sh, false); outFbo = GlUtil.createFboForTexture(outTex)
+                drawFlip(inTex, glFbo, sw, sh)
+                GlUtil.deleteTexture(inTex)
+                if (prog == null || holder !== h || clipId != id) {
+                    runCatching { prog?.release() }
+                    prog = CineGradeShaderProgram(false, h, id, drawBars = true)
+                    holder = h; clipId = id
+                }
+                prog!!.configure(sw, sh)
+                drawNow()
+            }.onFailure { com.cineforge.app.CrashLog.error("photo-live", it) }
+        }
+
+        fun requestRender() {
+            if (pending.compareAndSet(false, true)) thread.execute {
+                pending.set(false)
+                runCatching { drawNow() }.onFailure { com.cineforge.app.CrashLog.error("photo-live", it) }
+            }
+        }
+
+        private fun drawNow() {
+            val win = window ?: return
+            val p = prog
+            if (glTex == 0 || p == null) return
+            EGL14.eglMakeCurrent(display, win, win, context)
+            val show = if (showOriginal) glTex else {
+                GlUtil.focusFramebufferUsingCurrentContext(outFbo, sw, sh)
+                p.drawFrame(glTex, 0L)
+                outTex
+            }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glViewport(0, 0, vw, vh)
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            // Fit the photo in the view.
+            val sc = min(vw.toFloat() / sw, vh.toFloat() / sh)
+            val dw = (sw * sc).roundToInt(); val dh = (sh * sc).roundToInt()
+            GLES20.glViewport((vw - dw) / 2, (vh - dh) / 2, dw, dh)
+            val c = copy!!
+            c.use()
+            c.setSamplerTexIdUniform("uTex", show, 0)
+            c.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            EGL14.eglSwapBuffers(display, win)
+        }
+
+        private fun freeSource() {
+            runCatching {
+                if (glFbo != 0) GlUtil.deleteFbo(glFbo)
+                if (glTex != 0) GlUtil.deleteTexture(glTex)
+                if (outFbo != 0) GlUtil.deleteFbo(outFbo)
+                if (outTex != 0) GlUtil.deleteTexture(outTex)
+            }
+            glTex = 0; glFbo = 0; outTex = 0; outFbo = 0
+        }
+
+        /** Leaving the photo editor. */
+        fun close() = thread.execute {
+            runCatching { makeOffscreenCurrent(); freeSource(); prog?.release() }
+            prog = null; holder = null; clipId = null
+        }
+    }
+
     enum class Format(val label: String, val mime: String, val ext: String) {
         JPEG("JPEG", "image/jpeg", "jpg"), PNG("PNG (lossless)", "image/png", "png"), WEBP("WebP (lossless)", "image/webp", "webp")
     }
@@ -186,6 +323,14 @@ varying vec2 vTexCoords;
 void main() {
   gl_Position = aFramePosition;
   vTexCoords = vec2(aFramePosition.x * 0.5 + 0.5, 0.5 - aFramePosition.y * 0.5);
+}
+"""
+    private const val COPY_VS = """
+attribute vec4 aFramePosition;
+varying vec2 vTexCoords;
+void main() {
+  gl_Position = aFramePosition;
+  vTexCoords = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
 }
 """
     private const val FLIP_FS = """

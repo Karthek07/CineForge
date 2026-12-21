@@ -346,3 +346,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Photo projects never build a Media3 player: rebuild() just syncs the holder and bumps `photoDirty`; commit() always calls rebuild for photos; redraw() bumps photoDirty. Preview re-renders at 2048 px on photoDirty. Hold photo = original.
 - Photo dock: Looks (film looks from TEMPLATES grades via applyPhotoLook, Film & LUTs, Presets), Light (Adjust, Curves), Colour (Wheels, HSL), Effects (Effects, Lens, Bars). Masks/crop not in photo mode yet.
 - FloatingDock/Sec/ToolItem/DOCK_H made internal for reuse.
+
+## v5.9.1 (versionCode 52): fast photo preview
+- Owner: photo editor too slow. Cause: every edit created a new CineGradeShaderProgram (huge shader compile), re-uploaded, read back 2048² pixels into a Bitmap and re-uploaded it to Compose; requests queued.
+- Now `PhotoRenderer.Live`: own EGL (ES3, config kept) with a TextureView window surface; photo uploaded once (1600 px), program kept alive with the LIVE vm.holder; each edit → coalesced requestRender() → grade into FBO → fitted blit to the window → swap. Hold = showOriginal. Save still uses renderBlocking (full res, snapshot holder) on the same GL thread.

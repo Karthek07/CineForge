@@ -50,7 +50,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Preview size the photo is graded at while editing (the save uses the full photo). */
-private const val PREVIEW_SIDE = 2048
+private const val PREVIEW_SIDE = 1600
 
 /**
  * Photo editing: the photo large on top (hold it to see the original), the floating dock below
@@ -64,7 +64,6 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
     var looks by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     var src by remember(clip?.uri) { mutableStateOf<PhotoRenderer.Decoded?>(null) }
-    var shown by remember { mutableStateOf<ImageBitmap?>(null) }
     var original by remember { mutableStateOf<ImageBitmap?>(null) }
     var thumb by remember { mutableStateOf<ImageBitmap?>(null) }
     var holdOriginal by remember { mutableStateOf(false) }
@@ -79,15 +78,15 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
         val sc = 360f / maxOf(b8.width, b8.height)
         thumb = android.graphics.Bitmap.createScaledBitmap(b8, (b8.width * sc).toInt().coerceAtLeast(1), (b8.height * sc).toInt().coerceAtLeast(1), true).asImageBitmap()
     }
-    // Re-grade the preview whenever the grade changes (coalesced: the latest edit wins).
-    LaunchedEffect(src, vm.photoDirty) {
-        val s = src ?: return@LaunchedEffect
+    // The live preview draws straight to the screen; each grade change just asks for a new frame.
+    LaunchedEffect(src, clip?.id) {
+        val d = src ?: return@LaunchedEffect
         val id = clip?.id ?: return@LaunchedEffect
-        delay(16)
-        val out = runCatching { PhotoRenderer.render(vm.holder.snapshot(), id, s.bitmap, PREVIEW_SIDE) }
-            .onFailure { com.cineforge.app.CrashLog.error("photo-preview", it) }.getOrNull()
-        if (out != null) shown = out.asImageBitmap()
+        PhotoRenderer.Live.setSource(d.bitmap, vm.holder, id)
     }
+    LaunchedEffect(vm.photoDirty) { PhotoRenderer.Live.requestRender() }
+    LaunchedEffect(holdOriginal) { PhotoRenderer.Live.showOriginal = holdOriginal; PhotoRenderer.Live.requestRender() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { PhotoRenderer.Live.close() } }
 
     BackHandler {
         when {
@@ -134,9 +133,21 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
             },
             contentAlignment = Alignment.Center,
         ) {
-            val img = if (holdOriginal) original else (shown ?: original)
-            if (img != null) Image(img, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-            else Text("Opening photo…", fontSize = 13.sp, color = Muted)
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { c ->
+                    android.view.TextureView(c).apply {
+                        isOpaque = true
+                        surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) = PhotoRenderer.Live.attach(st, w, h)
+                            override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) = PhotoRenderer.Live.resize(w, h)
+                            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { PhotoRenderer.Live.detach(st); return false }
+                            override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (src == null) Text("Opening photo…", fontSize = 13.sp, color = Muted)
             if (holdOriginal) {
                 Box(Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xAA000000)).padding(horizontal = 10.dp, vertical = 4.dp)) {
                     Text("Original", fontSize = 11.sp, color = White)
