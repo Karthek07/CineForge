@@ -68,7 +68,7 @@ object PhotoRenderer {
 
     private fun ensureGl() {
         if (context != null) return
-        val d = GlUtil.createEglDisplay()
+        val d = GlUtil.getDefaultEglDisplay()
         val c = GlUtil.createEglContext(EGL14.EGL_NO_CONTEXT, d, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
         GlUtil.createFocusedPlaceholderEglSurface(c, d)
         display = d; context = c
