@@ -84,6 +84,7 @@ import com.cineforge.app.engine.CubeLut
 import com.cineforge.app.engine.GradeParams
 import com.cineforge.app.engine.MAX_MASKS
 import com.cineforge.app.engine.Mask
+import com.cineforge.app.engine.RASTER_SIZE
 import com.cineforge.app.engine.ParamsHolder
 import com.cineforge.app.engine.ScopeMode
 import com.cineforge.app.engine.Scopes
@@ -1883,6 +1884,239 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         lastGradeUndoAt = 0L
         update(g.copy(masks = g.masks + m))
         selectMask(m.id)
+    }
+
+    // ---------------------------------------------------------------- AI masks & brush (photos)
+
+    var aiBusy by mutableStateOf<String?>(null)
+        private set
+    /** Waiting for a tap on the photo to choose the object to mask. */
+    var pickingObject by mutableStateOf(false)
+        private set
+    private var aiCache: Pair<String, com.cineforge.app.engine.AiMasks.Subjects>? = null
+    private var guide: Pair<String, Bitmap>? = null
+
+    private fun maskFile(id: String, part: Boolean = false) = java.io.File(ctx.filesDir, "masks/${id}${if (part) "_p" else ""}.png")
+
+    /** The photo at mask resolution (for AI and the brush's auto edge). */
+    private fun guideBitmap(uri: String): Bitmap {
+        guide?.takeIf { it.first == uri }?.let { return it.second }
+        val d = com.cineforge.app.engine.PhotoRenderer.decode(ctx, Uri.parse(uri), 1024)
+        val b = if (d.bitmap.config == Bitmap.Config.ARGB_8888) d.bitmap else d.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        guide = uri to b
+        return b
+    }
+
+    private fun subjectsOf(uri: String): com.cineforge.app.engine.AiMasks.Subjects {
+        aiCache?.takeIf { it.first == uri }?.let { return it.second }
+        val r = com.cineforge.app.engine.AiMasks.subjects(ctx, guideBitmap(uri))
+        aiCache = uri to r
+        return r
+    }
+
+    /** AI mask on the photo: Subject, Background (inverted subject), People, Sky; Object waits for a tap. */
+    fun addAiMask(type: MaskType, invert: Boolean = false, name: String? = null) {
+        val p = project ?: return
+        if (!p.isPhoto) { message = "AI masks in videos (following motion) come in the next update. Brush, colour range and shapes work now."; return }
+        if (params.masks.size >= MAX_MASKS) { message = "Up to $MAX_MASKS masks (each can have a second part with Add / Subtract)"; return }
+        if (type == MaskType.OBJECT) { pickingObject = true; return }
+        val uri = p.clips.firstOrNull()?.uri ?: return
+        runAi(if (type == MaskType.AISKY) "Finding the sky…" else "Finding ${name ?: type.label.lowercase()}…") {
+            val cov = when (type) {
+                MaskType.PEOPLE -> com.cineforge.app.engine.AiMasks.people(guideBitmap(uri))
+                MaskType.AISKY -> com.cineforge.app.engine.AiMasks.sky(guideBitmap(uri), runCatching { subjectsOf(uri).all }.getOrNull())
+                else -> subjectsOf(uri).all
+            }
+            addRasterMask(Mask.create(type).copy(invert = invert, name = name), cov)
+        }
+    }
+
+    /** The tap for "Object": [x], [y] in frame fractions (0..1, y down). */
+    fun pickObjectAt(x: Float, y: Float) {
+        pickingObject = false
+        val uri = project?.clips?.firstOrNull()?.uri ?: return
+        runAi("Selecting the object…") {
+            val s = subjectsOf(uri)
+            val cov = com.cineforge.app.engine.AiMasks.objectAt(s, (x * s.all.w).toInt(), (y * s.all.h).toInt())
+                ?: run { message = "No object found there. Try tapping right on it."; return@runAi }
+            addRasterMask(Mask.create(MaskType.OBJECT), cov)
+        }
+    }
+
+    fun cancelObjectPick() { pickingObject = false }
+
+    /** Decodes the photo at mask size in the background, so the first brush stroke doesn't wait. */
+    fun preloadGuide() {
+        val uri = project?.takeIf { it.isPhoto }?.clips?.firstOrNull()?.uri ?: return
+        viewModelScope.launch(Dispatchers.IO) { runCatching { guideBitmap(uri) } }
+    }
+
+    private fun runAi(label: String, block: suspend () -> Unit) {
+        if (aiBusy != null) return
+        aiBusy = label
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.Default) { org.opencv.android.OpenCVLoader.initLocal() }
+                block()
+            } catch (e: Throwable) {
+                CrashLog.error("ai-mask", e)
+                message = "The AI mask didn't work: ${e.message ?: e.javaClass.simpleName}. The first time, Google Play services may need a minute to download the free model."
+            } finally {
+                aiBusy = null
+            }
+        }
+    }
+
+    private suspend fun addRasterMask(m0: Mask, cov: com.cineforge.app.engine.AiMasks.Coverage) {
+        val f = maskFile(m0.id)
+        withContext(Dispatchers.IO) { com.cineforge.app.engine.AiMasks.save(cov, f) }
+        val m = m0.copy(raster = f.absolutePath, rasterVer = 1)
+        lastGradeUndoAt = 0L
+        update(params.copy(masks = params.masks + m))
+        selectMask(m.id)
+        if (!maskOverlay) setMaskOverlayEnabled(true)
+    }
+
+    /** A second part on a mask from AI (add / subtract the subject, people, sky …). */
+    fun setAiPart(maskId: String, type: MaskType, mode: Int, invert: Boolean = false) {
+        val uri = project?.clips?.firstOrNull()?.uri ?: return
+        if (project?.isPhoto != true) return
+        runAi("Finding ${type.label.lowercase()}…") {
+            val cov = when (type) {
+                MaskType.PEOPLE -> com.cineforge.app.engine.AiMasks.people(guideBitmap(uri))
+                MaskType.AISKY -> com.cineforge.app.engine.AiMasks.sky(guideBitmap(uri), runCatching { subjectsOf(uri).all }.getOrNull())
+                else -> subjectsOf(uri).all
+            }
+            val f = maskFile(maskId, part = true)
+            withContext(Dispatchers.IO) { com.cineforge.app.engine.AiMasks.save(cov, f) }
+            updateMask(maskId) { it.copy(partMode = mode, partType = type.id, partInvert = invert, partRaster = f.absolutePath, partRasterVer = it.partRasterVer + 1) }
+        }
+    }
+
+    // ---- brush
+    var brushErase by mutableStateOf(false)
+    var brushAuto by mutableStateOf(true)
+    var brushSize by mutableStateOf(0.05f)
+    var brushFlow by mutableStateOf(1f)
+    /** Paint the selected mask's second part instead of the mask. */
+    var brushOnPart by mutableStateOf(false)
+    /** Mask whose colour range is picked by tapping the photo. */
+    var colorPickMask by mutableStateOf<String?>(null)
+    private var brushMask: String? = null
+    private var brushPart = false
+    private var brushBuf: FloatArray? = null
+    private var brushGuide: FloatArray? = null
+    private var brushLastSave = 0L
+    private var brushSaving = false
+
+    /** Starts painting the selected brush mask (or its second part when [part]). */
+    fun brushBegin(maskId: String, part: Boolean = false) {
+        val n = RASTER_SIZE
+        val m = masks.firstOrNull { it.id == maskId } ?: return
+        if (brushMask == maskId && brushPart == part && brushBuf != null) return
+        brushMask = maskId; brushPart = part
+        val path = if (part) m.partRaster else m.raster
+        val buf = FloatArray(n * n)
+        path?.let { f ->
+            runCatching {
+                val b = android.graphics.BitmapFactory.decodeFile(f)
+                val sc = Bitmap.createScaledBitmap(b, n, n, true)
+                val px = IntArray(n * n); sc.getPixels(px, 0, n, 0, 0, n, n)
+                for (i in px.indices) buf[i] = ((px[i] shr 16) and 255) / 255f
+            }
+        }
+        brushBuf = buf
+        brushGuide = null
+        project?.takeIf { it.isPhoto }?.clips?.firstOrNull()?.uri?.let { u ->
+            runCatching {
+                val g = Bitmap.createScaledBitmap(guideBitmap(u), n, n, true)
+                val px = IntArray(n * n); g.getPixels(px, 0, n, 0, 0, n, n)
+                brushGuide = FloatArray(n * n * 3).also { a ->
+                    for (i in px.indices) { a[i * 3] = ((px[i] shr 16) and 255) / 255f; a[i * 3 + 1] = ((px[i] shr 8) and 255) / 255f; a[i * 3 + 2] = (px[i] and 255) / 255f }
+                }
+            }
+        }
+    }
+
+    /**
+     * One brush dab at ([x], [y]) frame fractions. [size] = radius in frame heights, [aspect] =
+     * frame width / height. Auto edge keeps the stroke on colours like the one under the brush centre.
+     */
+    fun brushDab(x: Float, y: Float, size: Float, feather: Float, flow: Float, erase: Boolean, autoEdge: Boolean, aspect: Float) {
+        val buf = brushBuf ?: return
+        val n = RASTER_SIZE
+        val ry = size * n
+        val rx = ry / aspect
+        val cx = x * n; val cy = y * n
+        val g = brushGuide
+        val ci = (cy.toInt().coerceIn(0, n - 1) * n + cx.toInt().coerceIn(0, n - 1)) * 3
+        val c0r = g?.get(ci) ?: 0f; val c0g = g?.get(ci + 1) ?: 0f; val c0b = g?.get(ci + 2) ?: 0f
+        val x0 = (cx - rx).toInt().coerceAtLeast(0); val x1 = (cx + rx).toInt().coerceAtMost(n - 1)
+        val y0 = (cy - ry).toInt().coerceAtLeast(0); val y1 = (cy + ry).toInt().coerceAtMost(n - 1)
+        val inner = (1f - feather).coerceIn(0f, 0.98f)
+        for (py in y0..y1) for (px in x0..x1) {
+            val dx = (px - cx) / rx; val dy = (py - cy) / ry
+            val d = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (d > 1f) continue
+            var a = if (d <= inner) 1f else 1f - (d - inner) / (1f - inner)
+            a = a * a * (3f - 2f * a) * flow
+            if (autoEdge && g != null) {
+                val i = (py * n + px) * 3
+                val dr = g[i] - c0r; val dg = g[i + 1] - c0g; val db = g[i + 2] - c0b
+                a *= kotlin.math.exp(-(dr * dr + dg * dg + db * db) / 0.012f)
+            }
+            val k = py * n + px
+            buf[k] = if (erase) buf[k] * (1f - a) else buf[k] + (1f - buf[k]) * a
+        }
+        val now = System.currentTimeMillis()
+        if (now - brushLastSave > 140) brushCommit()
+    }
+
+    /** Writes the brush raster and shows it (called during a stroke and when it ends). */
+    fun brushCommit() {
+        val id = brushMask ?: return
+        val buf = brushBuf?.copyOf() ?: return
+        if (brushSaving) return
+        brushSaving = true
+        brushLastSave = System.currentTimeMillis()
+        val part = brushPart
+        val f = maskFile(id, part)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { com.cineforge.app.engine.AiMasks.save(com.cineforge.app.engine.AiMasks.Coverage(RASTER_SIZE, RASTER_SIZE, buf), f) }
+                updateMask(id) {
+                    if (part) it.copy(partRaster = f.absolutePath, partRasterVer = it.partRasterVer + 1, partMode = if (it.partMode == 0) 1 else it.partMode, partType = MaskType.BRUSH.id)
+                    else it.copy(raster = f.absolutePath, rasterVer = it.rasterVer + 1)
+                }
+            } finally {
+                brushSaving = false
+            }
+        }
+    }
+
+    fun brushEnd() { brushCommit(); brushMask = null; brushBuf = null }
+
+    /** Colour range eyedropper: the colour of the photo at ([x], [y]). */
+    fun pickColor(maskId: String, x: Float, y: Float) {
+        val uri = project?.clips?.firstOrNull()?.uri ?: return
+        viewModelScope.launch {
+            val c = withContext(Dispatchers.IO) {
+                runCatching {
+                    val g = guideBitmap(uri)
+                    // Average a small patch so noise doesn't decide the colour.
+                    var r = 0; var gg = 0; var b = 0; var n = 0
+                    val px = (x * g.width).toInt(); val py = (y * g.height).toInt()
+                    for (yy in py - 3..py + 3) for (xx in px - 3..px + 3) {
+                        if (xx !in 0 until g.width || yy !in 0 until g.height) continue
+                        val v = g.getPixel(xx, yy); r += (v shr 16) and 255; gg += (v shr 8) and 255; b += v and 255; n++
+                    }
+                    val hsv = FloatArray(3)
+                    android.graphics.Color.RGBToHSV(r / n, gg / n, b / n, hsv)
+                    hsv
+                }.getOrNull()
+            } ?: return@launch
+            updateMask(maskId) { it.copy(colorHue = c[0] / 360f, colorSat = c[1], colorTol = if (it.colorTol < 0.02f) 0.3f else it.colorTol) }
+        }
     }
 
     fun updateMask(id: String, f: (Mask) -> Mask) {

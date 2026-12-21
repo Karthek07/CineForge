@@ -100,6 +100,55 @@ internal class CineGradeShaderProgram(
         return Size(inputWidth, inputHeight)
     }
 
+    // ---- raster masks (AI subject / object / people / sky, brush): one RGBA texture per layer,
+    // one channel per mask slot, 1024² in frame space.
+    private val rasterTex = intArrayOf(0, 0)
+    private var rasterKey = ""
+
+    private fun loadGrey(path: String?, n: Int): ByteArray? {
+        path ?: return null
+        val b = runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull() ?: return null
+        val sc = if (b.width != n || b.height != n) android.graphics.Bitmap.createScaledBitmap(b, n, n, true) else b
+        val px = IntArray(n * n)
+        sc.getPixels(px, 0, n, 0, 0, n, n)
+        if (sc !== b) sc.recycle()
+        b.recycle()
+        return ByteArray(n * n) { i -> ((px[i] shr 16) and 255).toByte() }
+    }
+
+    /** Uploads the rasters of [masks] when they changed. True if any mask uses one. */
+    private fun ensureRasters(masks: List<Mask>): Boolean {
+        val uses = masks.any { it.kind.isRaster || (it.partMode != 0 && MaskType.of(it.partType).isRaster) }
+        if (!uses) return false
+        val key = masks.joinToString("|") { "${it.raster}:${it.rasterVer}/${it.partRaster}:${it.partRasterVer}" }
+        if (key == rasterKey && rasterTex[0] != 0) return true
+        rasterKey = key
+        val n = RASTER_SIZE
+        for (layer in 0..1) {
+            val buf = java.nio.ByteBuffer.allocateDirect(n * n * 4)
+            val ch = Array(4) { i ->
+                val m = masks.getOrNull(i)
+                if (layer == 0) m?.takeIf { it.kind.isRaster }?.let { loadGrey(it.raster, n) }
+                else m?.takeIf { it.partMode != 0 && MaskType.of(it.partType).isRaster }?.let { loadGrey(it.partRaster, n) }
+            }
+            for (i in 0 until n * n) for (c in 0..3) buf.put(ch[c]?.get(i) ?: 0)
+            buf.rewind()
+            if (rasterTex[layer] == 0) {
+                val ids = IntArray(1)
+                GLES20.glGenTextures(1, ids, 0)
+                rasterTex[layer] = ids[0]
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, rasterTex[layer])
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        }
+        return true
+    }
+
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             val p = holder.paramsAt(clipId, presentationTimeUs)
@@ -128,6 +177,10 @@ internal class CineGradeShaderProgram(
             f("uBlurOn", if (blurTex != 0) 1f else 0f)
             f("uAspect", width.toFloat() / height)
             f("uMaskN", masks.size.toFloat())
+            val raster = ensureRasters(masks)
+            f("uRasterOn", if (raster) 1f else 0f)
+            program.setSamplerTexIdUniform("uMaskTex", if (raster) rasterTex[0] else curveTex, 6)
+            program.setSamplerTexIdUniform("uMaskTex2", if (raster) rasterTex[1] else curveTex, 7)
             f("uOverlay", masks.indexOfFirst { it.id == holder.overlayMaskId }.toFloat())
             val sharp = FloatArray(4)
             val blur = FloatArray(4)
@@ -135,6 +188,8 @@ internal class CineGradeShaderProgram(
                 val m = masks.getOrNull(i)
                 if (m == null) {
                     vec("uMC$i", 0f, 0f, 0f, 1f)
+                    vec("uMF$i", 0f, 0f, 0f, 0f)
+                    vec("uMPC$i", 0f, 0f, 0f, 0f)
                     continue
                 }
                 // Shader works in GL texture space (y up): flip the centre's y.
@@ -143,6 +198,10 @@ internal class CineGradeShaderProgram(
                 vec("uMC$i", m.type.toFloat(), m.opacity, m.lumaLo, m.lumaHi)
                 vec("uMD$i", m.exposure, m.contrast, m.temperature, m.tint)
                 vec("uME$i", m.saturation, m.highlights, m.shadows, 0f)
+                vec("uMF$i", if (m.type == MaskType.COLOR.id) m.colorTol.coerceAtLeast(0.02f) else m.colorTol, m.colorHue, m.colorSat, 0f)
+                vec("uMPA$i", m.partCx, 1f - m.partCy, m.partRx, m.partRy)
+                vec("uMPB$i", Math.toRadians(m.partRotation.toDouble()).toFloat(), m.partFeather, m.partType.toFloat(), if (m.partInvert) 1f else 0f)
+                vec("uMPC$i", m.partMode.toFloat(), 0f, 0f, 0f)
                 sharp[i] = m.sharpness.coerceAtLeast(0f)
                 blur[i] = if (maxBlur > 0.002f) (-m.sharpness).coerceAtLeast(0f) / maxBlur else 0f
             }
@@ -475,6 +534,7 @@ internal class CineGradeShaderProgram(
 
     override fun release() {
         super.release()
+        runCatching { for (t in rasterTex) if (t != 0) GlUtil.deleteTexture(t) }
         try {
             program.delete()
             downProgram.delete()
@@ -689,6 +749,14 @@ uniform vec4 uMA0; uniform vec4 uMB0; uniform vec4 uMC0; uniform vec4 uMD0; unif
 uniform vec4 uMA1; uniform vec4 uMB1; uniform vec4 uMC1; uniform vec4 uMD1; uniform vec4 uME1;
 uniform vec4 uMA2; uniform vec4 uMB2; uniform vec4 uMC2; uniform vec4 uMD2; uniform vec4 uME2;
 uniform vec4 uMA3; uniform vec4 uMB3; uniform vec4 uMC3; uniform vec4 uMD3; uniform vec4 uME3;
+uniform vec4 uMF0; uniform vec4 uMF1; uniform vec4 uMF2; uniform vec4 uMF3;
+uniform vec4 uMPA0; uniform vec4 uMPB0; uniform vec4 uMPC0;
+uniform vec4 uMPA1; uniform vec4 uMPB1; uniform vec4 uMPC1;
+uniform vec4 uMPA2; uniform vec4 uMPB2; uniform vec4 uMPC2;
+uniform vec4 uMPA3; uniform vec4 uMPB3; uniform vec4 uMPC3;
+uniform sampler2D uMaskTex;   // raster masks, one channel per mask slot (frame space, top row first)
+uniform sampler2D uMaskTex2;  // rasters of the second parts
+uniform float uRasterOn;
 uniform vec4 uMSharp;
 uniform vec4 uMBlur;
 
@@ -806,19 +874,16 @@ float hueNear(float h, float c, float w) {
   return exp(-(d * d) / w);
 }
 
-// A = (cx, cy, rx, ry)  B = (rotation, feather, roundness, invert)  C = (type, opacity, lumaLo, lumaHi)
-// Geometry is measured in frame heights, so shapes keep their size at any resolution.
-float maskW(vec4 A, vec4 B, vec4 C, vec2 uv, vec3 d) {
-  if (C.y <= 0.0) return 0.0;
+// One shape's coverage (0..1) before invert / qualifiers. Geometry in frame heights.
+// [r] = this shape's raster value (AI / brush masks), already sampled.
+float shapeW(vec4 A, float rot, float f, float round, float t, vec2 uv, vec3 d, float r) {
   float aa = uTexelY * 1.5;
-  vec2 q = rotv((uv - A.xy) * vec2(uAspect, 1.0), B.x);
-  float f = B.y;
-  float t = C.x;
+  vec2 q = rotv((uv - A.xy) * vec2(uAspect, 1.0), rot);
   float w = 1.0;
   if (t < 0.5) { // radial (ellipse)
-    vec2 r = max(A.zw, vec2(0.002));
-    float e = aa / min(r.x, r.y);
-    w = 1.0 - smoothstep(1.0 - f * 0.98 - e, 1.0 + e, length(q / r));
+    vec2 rr = max(A.zw, vec2(0.002));
+    float e = aa / min(rr.x, rr.y);
+    w = 1.0 - smoothstep(1.0 - f * 0.98 - e, 1.0 + e, length(q / rr));
   } else if (t < 1.5) { // linear (graduated): full on the top side of the line
     float len = max(f * 0.5, aa);
     w = smoothstep(-len, len, q.y);
@@ -826,27 +891,58 @@ float maskW(vec4 A, vec4 B, vec4 C, vec2 uv, vec3 d) {
     float len = max(f * 0.5, aa);
     w = 1.0 - smoothstep(A.w, A.w + len, abs(q.y));
   } else if (t < 3.5) { // rounded rectangle (signed distance)
-    vec2 r = max(A.zw, vec2(0.002));
-    float rad = clamp(B.z, 0.0, 1.0) * min(r.x, r.y);
-    vec2 k = abs(q) - r + rad;
+    vec2 rr = max(A.zw, vec2(0.002));
+    float rad = clamp(round, 0.0, 1.0) * min(rr.x, rr.y);
+    vec2 k = abs(q) - rr + rad;
     float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - rad;
-    w = 1.0 - smoothstep(-f * min(r.x, r.y) - aa, aa, sd);
-  } else if (t < 4.5) { // luma range: whole frame, the qualifier below shapes it
+    w = 1.0 - smoothstep(-f * min(rr.x, rr.y) - aa, aa, sd);
+  } else if (t < 4.5 || (t > 5.5 && t < 6.5)) { // luma / colour range: whole frame, the qualifier shapes it
     w = 1.0;
-  } else { // sky: above the horizon line, keyed on blue sky or bright overcast
+  } else if (t < 5.5) { // sky: above the horizon line, keyed on blue sky or bright overcast
     float len = max(f * 0.5, aa);
     vec3 hsv = rgb2hsv(clamp(d, 0.0, 1.0));
     float blue = hueNear(hsv.x, 0.585, 0.010) * smoothstep(0.05, 0.22, hsv.y) * smoothstep(0.12, 0.40, hsv.z);
     float grey = smoothstep(0.50, 0.82, hsv.z) * (1.0 - smoothstep(0.12, 0.32, hsv.y));
     w = smoothstep(-len, len, q.y) * max(blue, grey);
+  } else { // raster (AI subject / object / people / sky, brush): feather widens the soft edge
+    float k = 0.5 - f * 0.45;
+    w = smoothstep(clamp(k - 0.05 - f * 0.4, 0.0, 1.0), clamp(k + 0.05 + f * 0.4, 0.0, 1.0), r);
   }
+  return w;
+}
+
+// Colour range: F = (tolerance (0 = off), hue, saturation, -)
+float colorQ(vec4 F, vec3 d, float f) {
+  vec3 hsv = rgb2hsv(clamp(d, 0.0, 1.0));
+  float dh = abs(hsv.x - F.y); dh = min(dh, 1.0 - dh);
+  float tol = F.x * 0.25 + 0.02;
+  float soft = 0.02 + f * 0.12;
+  float hw = 1.0 - smoothstep(tol, tol + soft, dh);
+  // Grey pixels have no reliable hue: fade them out, more so the more saturated the picked colour.
+  float sw = smoothstep(F.z * 0.35 - 0.05, F.z * 0.35 + 0.08, hsv.y);
+  return hw * mix(1.0, sw, smoothstep(0.08, 0.3, F.z));
+}
+
+// A = (cx, cy, rx, ry)  B = (rotation, feather, roundness, invert)  C = (type, opacity, lumaLo, lumaHi)
+// F = colour range  r = raster value.  Part: PA geometry, PB = (rotation, feather, type, invert), PC = (mode 1 add / 2 sub, -, -, -), pr = its raster.
+float maskW(vec4 A, vec4 B, vec4 C, vec4 F, float r, vec4 PA, vec4 PB, vec4 PC, float pr, vec2 uv, vec3 d) {
+  if (C.y <= 0.0) return 0.0;
+  float f = B.y;
+  float t = C.x;
+  float w = shapeW(A, B.x, f, B.z, t, uv, d, r);
   if (C.z > 0.001 || C.w < 0.999) {
     float l = clamp(luma(d), 0.0, 1.0);
     float s = t > 3.5 && t < 4.5 ? 0.02 + f * 0.15 : 0.05;
     if (C.z > 0.001) w *= smoothstep(C.z - s, C.z + s, l);
     if (C.w < 0.999) w *= 1.0 - smoothstep(C.w - s, C.w + s, l);
   }
+  if (F.x > 0.001) w *= colorQ(F, d, f);
   if (B.w > 0.5) w = 1.0 - w;
+  if (PC.x > 0.5) {
+    float pw = shapeW(PA, PB.x, PB.y, 0.2, PB.z, uv, d, pr);
+    if (PB.w > 0.5) pw = 1.0 - pw;
+    w = PC.x < 1.5 ? max(w, pw) : w * (1.0 - pw);
+  }
   return clamp(w * C.y, 0.0, 1.0);
 }
 
@@ -1032,10 +1128,17 @@ void main() {
   // Mask weights (shape x luma qualifier), measured on the exposed, white-balanced image
   vec4 W = vec4(0.0);
   if (uMaskN > 0.5) {
-    W.x = maskW(uMA0, uMB0, uMC0, uv, d);
-    if (uMaskN > 1.5) W.y = maskW(uMA1, uMB1, uMC1, uv, d);
-    if (uMaskN > 2.5) W.z = maskW(uMA2, uMB2, uMC2, uv, d);
-    if (uMaskN > 3.5) W.w = maskW(uMA3, uMB3, uMC3, uv, d);
+    vec4 R = vec4(0.0);
+    vec4 R2 = vec4(0.0);
+    if (uRasterOn > 0.5) {
+      vec2 st = vec2(uv.x, 1.0 - uv.y);
+      R = texture2D(uMaskTex, st);
+      R2 = texture2D(uMaskTex2, st);
+    }
+    W.x = maskW(uMA0, uMB0, uMC0, uMF0, R.x, uMPA0, uMPB0, uMPC0, R2.x, uv, d);
+    if (uMaskN > 1.5) W.y = maskW(uMA1, uMB1, uMC1, uMF1, R.y, uMPA1, uMPB1, uMPC1, R2.y, uv, d);
+    if (uMaskN > 2.5) W.z = maskW(uMA2, uMB2, uMC2, uMF2, R.z, uMPA2, uMPB2, uMPC2, R2.z, uv, d);
+    if (uMaskN > 3.5) W.w = maskW(uMA3, uMB3, uMC3, uMF3, R.w, uMPA3, uMPB3, uMPC3, R2.w, uv, d);
   }
 
   // Masked lens blur (blended in linear light, like a real defocus)

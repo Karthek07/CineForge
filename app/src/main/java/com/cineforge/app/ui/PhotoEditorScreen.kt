@@ -85,6 +85,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
         PhotoRenderer.Live.setSource(d.bitmap, vm.holder, id)
     }
     LaunchedEffect(vm.photoDirty) { PhotoRenderer.Live.requestRender() }
+    LaunchedEffect(tool) { if (tool == Tool.MASKS) vm.preloadGuide() }
     LaunchedEffect(holdOriginal) { PhotoRenderer.Live.showOriginal = holdOriginal; PhotoRenderer.Live.requestRender() }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { PhotoRenderer.Live.close() } }
 
@@ -123,7 +124,8 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
 
         // ---- the photo (hold to compare with the original)
         Box(
-            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).pointerInput(Unit) {
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).pointerInput(tool) {
+                if (tool == Tool.MASKS) return@pointerInput
                 awaitEachGesture {
                     awaitFirstDown()
                     holdOriginal = true
@@ -148,6 +150,16 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                 modifier = Modifier.fillMaxSize(),
             )
             if (src == null) Text("Opening photo…", fontSize = 13.sp, color = Muted)
+            val aspect = src?.let { it.bitmap.width.toFloat() / it.bitmap.height } ?: 1.5f
+            if (tool == Tool.MASKS) {
+                val sel = vm.selectedMask
+                val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
+                    (vm.brushOnPart && sel.partMode != 0 && com.cineforge.app.engine.MaskType.of(sel.partType) == com.cineforge.app.engine.MaskType.BRUSH))
+                when {
+                    vm.pickingObject || vm.colorPickMask != null || painting -> PhotoTouchLayer(vm, aspect, painting)
+                    sel != null && sel.kind.hasShape -> MaskOverlay(vm, Modifier.fillMaxSize(), frameAspect = aspect)
+                }
+            }
             if (holdOriginal) {
                 Box(Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xAA000000)).padding(horizontal = 10.dp, vertical = 4.dp)) {
                     Text("Original", fontSize = 11.sp, color = White)
@@ -157,7 +169,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
         Text("Hold the photo to compare with the original", fontSize = 10.sp, color = Dim, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp))
 
         // ---- tools
-        Box(Modifier.fillMaxWidth().height(if (tool == null && !looks && !showSave) DOCK_H.dp else 300.dp)) {
+        Box(Modifier.fillMaxWidth().height(if (tool == null && !looks && !showSave) DOCK_H.dp else if (tool == Tool.MASKS) 330.dp else 300.dp)) {
             val t = tool
             when {
                 showSave -> SavePanel(vm, src) { showSave = false }
@@ -175,6 +187,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Tool.EFFECTS -> PanelShell("Effects", reset, done) { ParamStrip(vm, EFFECT_PARAMS) }
                         Tool.LENS -> PanelShell("Lens", reset, done) { ParamStrip(vm, LENS_PARAMS) }
                         Tool.CINEMA -> PanelShell("Cinema bars", reset, done) { PhotoBarsPanel(vm) }
+                        Tool.MASKS -> PanelShell("Masks", null, { vm.brushEnd(); vm.colorPickMask = null; vm.cancelObjectPick(); tool = null }) { MasksPanel(vm) }
                         else -> tool = null
                     }
                 }
@@ -189,6 +202,12 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Sec("Light", Glyph.ADJUST, listOf(
                             ToolItem("Light", Glyph.ADJUST) { tool = Tool.ADJUST },
                             ToolItem("Curves", Glyph.CURVES) { tool = Tool.CURVES },
+                        )),
+                        Sec("Masks", Glyph.MASK, listOf(
+                            ToolItem("Masks", Glyph.MASK) { tool = Tool.MASKS },
+                            ToolItem("Subject", Glyph.MASK) { tool = Tool.MASKS; vm.addAiMask(com.cineforge.app.engine.MaskType.SUBJECT) },
+                            ToolItem("Sky", Glyph.MASK) { tool = Tool.MASKS; vm.addAiMask(com.cineforge.app.engine.MaskType.AISKY) },
+                            ToolItem("Brush", Glyph.MASK) { tool = Tool.MASKS; vm.addMask(com.cineforge.app.engine.MaskType.BRUSH) },
                         )),
                         Sec("Colour", Glyph.WHEELS, listOf(
                             ToolItem("Wheels", Glyph.WHEELS) { tool = Tool.WHEELS },
@@ -272,5 +291,73 @@ private fun SavePanel(vm: EditorViewModel, src: PhotoRenderer.Decoded?, onClose:
                 contentAlignment = Alignment.Center,
             ) { Text("Save to gallery", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Bg) }
         }
+    }
+}
+
+
+/**
+ * Touches on the photo while masking: paint the brush (auto edge, erase), tap an object for the
+ * AI object mask, or tap a colour for the colour range.
+ */
+@Composable
+private fun PhotoTouchLayer(vm: EditorViewModel, aspect: Float, painting: Boolean) {
+    var cursor by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    androidx.compose.foundation.Canvas(
+        Modifier.fillMaxSize().pointerInput(aspect, painting, vm.pickingObject, vm.colorPickMask) {
+            fun frame(): androidx.compose.ui.geometry.Rect {
+                val bw = size.width.toFloat(); val bh = size.height.toFloat()
+                val (fw, fh) = if (bw / bh > aspect) bh * aspect to bh else bw to bw / aspect
+                return androidx.compose.ui.geometry.Rect((bw - fw) / 2f, (bh - fh) / 2f, (bw + fw) / 2f, (bh + fh) / 2f)
+            }
+            fun toFrame(o: androidx.compose.ui.geometry.Offset): Pair<Float, Float> {
+                val r = frame()
+                return ((o.x - r.left) / r.width).coerceIn(0f, 1f) to ((o.y - r.top) / r.height).coerceIn(0f, 1f)
+            }
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                val sel = vm.selectedMask
+                val (fx, fy) = toFrame(down.position)
+                when {
+                    vm.pickingObject -> vm.pickObjectAt(fx, fy)
+                    vm.colorPickMask != null -> { vm.pickColor(vm.colorPickMask!!, fx, fy); vm.colorPickMask = null }
+                    painting && sel != null -> {
+                        val part = sel.kind != com.cineforge.app.engine.MaskType.BRUSH
+                        vm.brushBegin(sel.id, part)
+                        var last = down.position
+                        cursor = last
+                        vm.brushDab(fx, fy, vm.brushSize, 0.6f, vm.brushFlow, vm.brushErase, vm.brushAuto, aspect)
+                        val step = (frame().height * vm.brushSize * 0.3f).coerceAtLeast(2f)
+                        do {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull() ?: break
+                            if (!ch.pressed) break
+                            ch.consume()
+                            val p = ch.position
+                            val d = (p - last).getDistance()
+                            if (d >= step) {
+                                val n = (d / step).toInt()
+                                for (k in 1..n) {
+                                    val q = last + (p - last) * (k.toFloat() / n)
+                                    val (qx, qy) = toFrame(q)
+                                    vm.brushDab(qx, qy, vm.brushSize, 0.6f, vm.brushFlow, vm.brushErase, vm.brushAuto, aspect)
+                                }
+                                last = p
+                            }
+                            cursor = p
+                        } while (true)
+                        cursor = null
+                        vm.brushCommit()
+                    }
+                }
+            }
+        },
+    ) {
+        val c = cursor ?: return@Canvas
+        val bw = size.width; val bh = size.height
+        val fh = if (bw / bh > aspect) bh else bw / aspect
+        val r = vm.brushSize * fh
+        drawCircle(Color.White, r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+        drawCircle(Color.White, r * 0.4f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
     }
 }

@@ -14,8 +14,8 @@ android {
         applicationId = "com.cineforge.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 52
-        versionName = "5.9.1"
+        versionCode = 53
+        versionName = "6.0"
         // The phone is arm64 (Snapdragon 8 Elite): ship only arm64 native code (keeps OpenCV small).
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -84,4 +84,8 @@ dependencies {
 
     // Computer vision (feature tracking for stabilization), Maven Central, Apache-2.0
     implementation("org.opencv:opencv:4.14.0")
+
+    // On-device AI masks (free, no key, nothing uploaded): subjects / objects and people
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
 }

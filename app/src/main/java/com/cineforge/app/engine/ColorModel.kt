@@ -17,7 +17,18 @@ enum class MaskType(val id: Int, val label: String) {
     RECT(3, "Rectangle"),
     LUMA(4, "Luma range"),
     SKY(5, "Sky"),
+    COLOR(6, "Color range"),
+    /** AI masks and the brush are pictures (rasters) of the mask, made on the phone. */
+    SUBJECT(7, "Subject"),
+    OBJECT(8, "Object"),
+    PEOPLE(9, "People"),
+    BRUSH(10, "Brush"),
+    AISKY(11, "AI Sky"),
     ;
+
+    val isRaster: Boolean get() = id >= 7
+    /** Has a shape to drag on the picture (and can follow a tracked subject). */
+    val hasShape: Boolean get() = this == RADIAL || this == LINEAR || this == MIRROR || this == RECT || this == SKY
 
     companion object {
         fun of(id: Int) = entries.firstOrNull { it.id == id } ?: RADIAL
@@ -25,6 +36,9 @@ enum class MaskType(val id: Int, val label: String) {
 }
 
 const val MAX_MASKS = 4
+
+/** Side of the square raster an AI / brush mask is stored and sampled at (frame space). */
+const val RASTER_SIZE = 1024
 
 /**
  * A local adjustment ("power window"). Geometry is in frame space with y pointing DOWN
@@ -62,8 +76,30 @@ data class Mask(
     val saturation: Float = 0f,   // -1..1
     /** -1..1. Positive = sharpen, negative = lens blur (defocus) inside the mask. */
     val sharpness: Float = 0f,
+    /** Raster masks: grey PNG of the mask (frame space, white = inside) and its version (bumped on every change). */
+    val raster: String? = null,
+    val rasterVer: Int = 0,
+    /** Shown name ("Background" = inverted subject, "Object" …); null = the type's name. */
+    val name: String? = null,
+    /** Colour range (a qualifier on any mask; the whole mask for COLOR): hue 0..1, saturation 0..1, tolerance 0 = off. */
+    val colorHue: Float = 0f,
+    val colorSat: Float = 0.5f,
+    val colorTol: Float = 0f,
+    /** A second part combined with this one: 0 none, 1 add, 2 subtract. */
+    val partMode: Int = 0,
+    val partType: Int = MaskType.RADIAL.id,
+    val partInvert: Boolean = false,
+    val partCx: Float = 0.5f,
+    val partCy: Float = 0.5f,
+    val partRx: Float = 0.2f,
+    val partRy: Float = 0.2f,
+    val partRotation: Float = 0f,
+    val partFeather: Float = 0.4f,
+    val partRaster: String? = null,
+    val partRasterVer: Int = 0,
 ) {
     val kind: MaskType get() = MaskType.of(type)
+    val label: String get() = name ?: kind.label
     val active: Boolean get() = enabled && opacity > 0.001f
 
     companion object {
@@ -74,6 +110,10 @@ data class Mask(
             MaskType.RECT -> Mask(type = type.id, rx = 0.45f, ry = 0.28f, feather = 0.3f, roundness = 0.25f, exposure = 0.3f)
             MaskType.LUMA -> Mask(type = type.id, lumaLo = 0.65f, lumaHi = 1f, feather = 0.3f, highlights = -0.3f)
             MaskType.SKY -> Mask(type = type.id, cy = 0.55f, feather = 0.25f, saturation = 0.2f, exposure = -0.3f)
+            MaskType.COLOR -> Mask(type = type.id, colorHue = 0.58f, colorSat = 0.5f, colorTol = 0.35f, feather = 0.3f, saturation = 0.25f)
+            MaskType.SUBJECT, MaskType.OBJECT, MaskType.PEOPLE -> Mask(type = type.id, feather = 0.1f, exposure = 0.3f)
+            MaskType.AISKY -> Mask(type = type.id, feather = 0.1f, exposure = -0.3f, saturation = 0.2f)
+            MaskType.BRUSH -> Mask(type = type.id, feather = 0.1f, exposure = -0.4f)
         }
     }
 }

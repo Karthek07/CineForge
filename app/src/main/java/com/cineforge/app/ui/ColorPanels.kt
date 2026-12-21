@@ -128,6 +128,8 @@ private val MASK_PARAMS = listOf(
     MaskParam("Roundness", 0f..1f, 0.2f, { it.roundness }, { m, v -> m.copy(roundness = v) }, ::plainPct, setOf(MaskType.RECT)),
     MaskParam("Luma min", 0f..1f, 0f, { it.lumaLo }, { m, v -> m.copy(lumaLo = min(v, m.lumaHi - 0.02f)) }, ::plainPct),
     MaskParam("Luma max", 0f..1f, 1f, { it.lumaHi }, { m, v -> m.copy(lumaHi = max(v, m.lumaLo + 0.02f)) }, ::plainPct),
+    MaskParam("Colour range", 0f..1f, 0f, { it.colorTol }, { m, v -> m.copy(colorTol = v) }, ::plainPct),
+    MaskParam("Hue", 0f..1f, 0.58f, { it.colorHue }, { m, v -> m.copy(colorHue = v) }, { "${(it * 360).roundToInt()}°" }),
 )
 
 @Composable
@@ -135,25 +137,25 @@ fun MasksPanel(vm: EditorViewModel) {
     val masks = vm.masks
     val sel = vm.selectedMask
     var adding by remember { mutableStateOf(false) }
+    var partMenu by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
         if (masks.isEmpty() || adding) {
-            Text(
-                if (masks.isEmpty()) "Add a mask, then drag it on the picture. Pinch to resize, twist to rotate. Put it on a person or object and tap Track subject to make it follow them."
-                else "Choose a mask shape",
-                fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
-            )
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(MaskType.entries.toList()) { t ->
-                    MaskTypeCard(t) { adding = false; vm.addMask(t) }
-                }
-            }
+            MaskChooser(vm) { adding = false }
             if (adding) {
                 Text(
                     "Cancel", fontSize = 12.sp, color = Muted,
-                    modifier = Modifier.padding(start = 18.dp, top = 10.dp).clickable { adding = false }.padding(4.dp),
+                    modifier = Modifier.padding(start = 18.dp, top = 6.dp).clickable { adding = false }.padding(4.dp),
                 )
             }
             return@Column
+        }
+        vm.aiBusy?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp)) }
+        if (vm.pickingObject) {
+            Row(Modifier.padding(start = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Tap the object on the photo", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White)
+                Spacer(Modifier.width(10.dp))
+                SmallToggle("Cancel", false) { vm.cancelObjectPick() }
+            }
         }
         // Mask list
         LazyRow(
@@ -164,7 +166,7 @@ fun MasksPanel(vm: EditorViewModel) {
             itemsIndexed(masks) { i, m ->
                 val selected = m.id == sel?.id
                 Text(
-                    "${i + 1}  ${m.kind.label}" + if (!m.enabled) " (off)" else "",
+                    "${i + 1}  ${m.label}" + (if (m.partMode == 1) " +" else if (m.partMode == 2) " −" else "") + if (!m.enabled) " (off)" else "",
                     fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     color = if (selected) Bg else if (m.enabled) White else Dim,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (selected) White else ChipBg)
@@ -190,7 +192,7 @@ fun MasksPanel(vm: EditorViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(top = 6.dp),
         ) {
-            if (sel.kind != MaskType.LUMA) {
+            if (sel.kind.hasShape) {
                 item {
                     // Shape ◆: keys position, size, rotation and feather together (follow a subject).
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -202,7 +204,7 @@ fun MasksPanel(vm: EditorViewModel) {
             // AI subject tracking: the mask follows what it covers at the playhead.
             val progress = vm.trackProgress[sel.id]
             val link = vm.trackLink(sel.id)
-            if (sel.kind != MaskType.LUMA) {
+            if (sel.kind.hasShape) {
                 when {
                     progress != null -> {
                         item {
@@ -222,12 +224,51 @@ fun MasksPanel(vm: EditorViewModel) {
                     else -> item { SmallToggle("Track subject", false) { vm.trackMask(sel.id) } }
                 }
             }
+            val photo = vm.project?.isPhoto == true
+            if (photo && (sel.kind == MaskType.COLOR || sel.colorTol > 0.001f)) {
+                item { SmallToggle("Pick colour", vm.colorPickMask == sel.id) { vm.colorPickMask = if (vm.colorPickMask == sel.id) null else sel.id } }
+            }
+            if (sel.partMode == 0) {
+                item { SmallToggle("Add…", partMenu == 1) { partMenu = if (partMenu == 1) 0 else 1 } }
+                item { SmallToggle("Subtract…", partMenu == 2) { partMenu = if (partMenu == 2) 0 else 2 } }
+            } else {
+                if (MaskType.of(sel.partType) == MaskType.BRUSH) item { SmallToggle("Paint part", vm.brushOnPart) { vm.brushOnPart = !vm.brushOnPart } }
+                item { SmallToggle("Invert part", sel.partInvert) { vm.updateMask(sel.id) { it.copy(partInvert = !it.partInvert) } } }
+                item { SmallToggle("Remove ${if (sel.partMode == 1) "added" else "subtracted"} part", false) { vm.updateMask(sel.id) { it.copy(partMode = 0) }; vm.brushOnPart = false } }
+            }
             item { SmallToggle("Show mask", vm.maskOverlay) { vm.setMaskOverlayEnabled(!vm.maskOverlay) } }
             item { SmallToggle("Invert", sel.invert) { vm.updateMask(sel.id) { it.copy(invert = !it.invert) } } }
             item { SmallToggle(if (sel.enabled) "On" else "Off", sel.enabled) { vm.updateMask(sel.id) { it.copy(enabled = !it.enabled) } } }
             item { SmallToggle("Centre", false) { vm.updateMask(sel.id) { it.copy(cx = 0.5f, cy = 0.5f, rotation = 0f) } } }
             item { SmallToggle("Duplicate", false) { vm.duplicateMask(sel.id) } }
             item { SmallToggle("Delete", false) { vm.deleteMask(sel.id) } }
+        }
+        if (partMenu != 0) {
+            val mode = partMenu
+            val photo = vm.project?.isPhoto == true
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                item { Text(if (mode == 1) "Add:" else "Subtract:", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
+                if (photo) {
+                    item { SmallToggle("Subject", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.SUBJECT, mode) } }
+                    item { SmallToggle("People", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.PEOPLE, mode) } }
+                    item { SmallToggle("Sky", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.AISKY, mode) } }
+                    item { SmallToggle("Brush", false) { partMenu = 0; vm.updateMask(sel.id) { it.copy(partMode = mode, partType = MaskType.BRUSH.id, partRaster = null) }; vm.brushOnPart = true } }
+                }
+                item { SmallToggle("Radial", false) { partMenu = 0; vm.updateMask(sel.id) { it.copy(partMode = mode, partType = MaskType.RADIAL.id, partCx = 0.5f, partCy = 0.5f, partRx = 0.18f, partRy = 0.18f, partFeather = 0.4f) } } }
+                item { SmallToggle("Linear", false) { partMenu = 0; vm.updateMask(sel.id) { it.copy(partMode = mode, partType = MaskType.LINEAR.id, partCx = 0.5f, partCy = 0.6f, partFeather = 0.3f) } } }
+            }
+        }
+        val painting = sel.kind == MaskType.BRUSH || (vm.brushOnPart && MaskType.of(sel.partType) == MaskType.BRUSH && sel.partMode != 0)
+        if (painting && vm.project?.isPhoto == true) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                item { SmallToggle("Paint", !vm.brushErase) { vm.brushErase = false } }
+                item { SmallToggle("Erase", vm.brushErase) { vm.brushErase = true } }
+                item { SmallToggle("Auto edge", vm.brushAuto) { vm.brushAuto = !vm.brushAuto } }
+                listOf(0.02f to "S", 0.05f to "M", 0.1f to "L", 0.18f to "XL").forEach { (v, l) ->
+                    item { SmallToggle("Size $l", vm.brushSize == v) { vm.brushSize = v } }
+                }
+                listOf(0.25f to "Soft", 1f to "Full").forEach { (v, l) -> item { SmallToggle(l, vm.brushFlow == v) { vm.brushFlow = v } } }
+            }
         }
         // One slider + parameter chips
         val defs = MASK_PARAMS.filter { it.only == null || sel.kind in it.only }
@@ -252,6 +293,35 @@ fun MasksPanel(vm: EditorViewModel) {
     }
 }
 
+/** "Create new mask": AI one-tap masks (photos), then shapes, brush and ranges. */
+@Composable
+private fun MaskChooser(vm: EditorViewModel, onPicked: () -> Unit) {
+    val photo = vm.project?.isPhoto == true
+    Column {
+        if (photo) {
+            Text("AI · ONE TAP", fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { MaskTypeCard(MaskType.SUBJECT) { onPicked(); vm.addAiMask(MaskType.SUBJECT) } }
+                item { MaskTypeCard(MaskType.OBJECT) { onPicked(); vm.addAiMask(MaskType.OBJECT) } }
+                item { MaskTypeCard(MaskType.PEOPLE) { onPicked(); vm.addAiMask(MaskType.PEOPLE) } }
+                item { MaskTypeCard(MaskType.AISKY, "Sky") { onPicked(); vm.addAiMask(MaskType.AISKY) } }
+                item { MaskTypeCard(MaskType.SUBJECT, "Background") { onPicked(); vm.addAiMask(MaskType.SUBJECT, invert = true, name = "Background") } }
+            }
+            Text("DRAW & RANGE", fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, top = 10.dp, bottom = 6.dp))
+        } else {
+            Text(
+                "Add a mask, then drag it on the picture. Pinch to resize, twist to rotate. Put it on a person or object and tap Track subject to make it follow them.",
+                fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
+            )
+        }
+        val manual = if (photo) listOf(MaskType.BRUSH, MaskType.RADIAL, MaskType.LINEAR, MaskType.COLOR, MaskType.LUMA, MaskType.RECT, MaskType.MIRROR)
+        else listOf(MaskType.RADIAL, MaskType.LINEAR, MaskType.MIRROR, MaskType.RECT, MaskType.COLOR, MaskType.LUMA, MaskType.SKY)
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(manual) { t -> MaskTypeCard(t) { onPicked(); vm.addMask(t) } }
+        }
+    }
+}
+
 @Composable
 private fun SmallToggle(text: String, on: Boolean, onClick: () -> Unit) {
     Text(
@@ -264,7 +334,7 @@ private fun SmallToggle(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MaskTypeCard(t: MaskType, onClick: () -> Unit) {
+private fun MaskTypeCard(t: MaskType, label: String = t.label, onClick: () -> Unit) {
     Column(Modifier.width(74.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.size(74.dp, 56.dp).clip(RoundedCornerShape(10.dp)).background(ChipBg)) {
             val c = center
@@ -297,13 +367,30 @@ private fun MaskTypeCard(t: MaskType, onClick: () -> Unit) {
                     }
                     drawRect(White, Offset(size.width * 4 / n, 2f), Size(size.width * 2 / n - 2f, size.height - 4f), style = st)
                 }
-                MaskType.SKY -> {
+                MaskType.SKY, MaskType.AISKY -> {
                     drawRect(Color(0xFF3B5B85), Offset.Zero, Size(size.width, size.height * 0.55f))
                     drawLine(White, Offset(0f, size.height * 0.55f), Offset(size.width, size.height * 0.55f), st.width)
                 }
+                MaskType.COLOR -> {
+                    val n = 7
+                    for (i in 0 until n) drawRect(Color.hsv(i * 360f / n, 0.6f, 0.85f), Offset(size.width * i / n, 0f), Size(size.width / n + 1f, size.height))
+                    drawCircle(White, size.height * 0.16f, c, style = st)
+                }
+                MaskType.SUBJECT, MaskType.OBJECT, MaskType.PEOPLE -> {
+                    drawCircle(Color(0xFFCC3333), size.height * 0.14f, Offset(c.x, c.y - size.height * 0.16f))
+                    drawRoundRect(Color(0xFFCC3333), Offset(c.x - size.height * 0.2f, c.y + 1f), Size(size.height * 0.4f, size.height * 0.34f), CornerRadius(8f))
+                    if (t == MaskType.OBJECT) drawCircle(White, size.height * 0.42f, c, style = dash)
+                }
+                MaskType.BRUSH -> {
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(size.width * 0.15f, size.height * 0.7f)
+                        cubicTo(size.width * 0.35f, size.height * 0.2f, size.width * 0.6f, size.height * 0.9f, size.width * 0.85f, size.height * 0.3f)
+                    }
+                    drawPath(path, Color(0xFFCC3333), style = Stroke(9.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                }
             }
         }
-        Text(t.label, fontSize = 11.sp, color = White, modifier = Modifier.padding(top = 5.dp), maxLines = 1)
+        Text(label, fontSize = 11.sp, color = White, modifier = Modifier.padding(top = 5.dp), maxLines = 1)
     }
 }
 
@@ -347,7 +434,7 @@ private fun handlesOf(m: Mask, r: Rect, rotGap: Float): List<Pair<Handle, Offset
             Handle.BAND to a.c + a.up * (m.ry * a.fh),
             Handle.FEATHER to a.c + a.up * ((m.ry + max(m.feather * 0.5f, 0.012f)) * a.fh),
         )
-        MaskType.LUMA -> emptyList()
+        else -> emptyList()
     }
 }
 
@@ -361,10 +448,10 @@ private fun snapAngle(deg: Float): Float {
 
 /** Draws the selected mask over the preview and handles drag / pinch / twist on it. */
 @Composable
-fun MaskOverlay(vm: EditorViewModel, modifier: Modifier) {
+fun MaskOverlay(vm: EditorViewModel, modifier: Modifier, frameAspect: Float? = null) {
     val p = vm.project ?: return
     val (cw, ch) = CompositionFactory.canvasSize(p.aspect, 1080)
-    val aspect = cw.toFloat() / ch
+    val aspect = frameAspect ?: (cw.toFloat() / ch)
     val mask = vm.selectedMask
     val maskNow by rememberUpdatedState(mask)
     val allNow by rememberUpdatedState(vm.masks)
@@ -388,7 +475,7 @@ fun MaskOverlay(vm: EditorViewModel, modifier: Modifier) {
                     val pressed = event.changes.filter { it.pressed }
                     if (pressed.isEmpty()) break
                     val m = cur ?: continue
-                    if (m.kind == MaskType.LUMA) continue
+                    if (!m.kind.hasShape) continue
                     travel += event.changes.first().positionChange().getDistance()
                     if (!moved && travel < slop && pressed.size < 2) continue
                     if (!moved) { moved = true; vm.setMaskDragging(true) }
@@ -436,7 +523,7 @@ fun MaskOverlay(vm: EditorViewModel, modifier: Modifier) {
                 } else {
                     // A tap: select the mask whose centre is nearest (within reach).
                     val hit = allNow.map { it to (Axes(it, r).c - down.position).getDistance() }
-                        .filter { it.second < 56.dp.toPx() && it.first.kind != MaskType.LUMA }
+                        .filter { it.second < 56.dp.toPx() && it.first.kind.hasShape }
                         .minByOrNull { it.second }?.first
                     if (hit != null) vm.selectMask(hit.id)
                 }
@@ -447,13 +534,13 @@ fun MaskOverlay(vm: EditorViewModel, modifier: Modifier) {
         if (r.width <= 0f) return@Canvas
         // Other masks: small markers
         vm.masks.forEach { m ->
-            if (m.id != mask?.id && m.kind != MaskType.LUMA) {
+            if (m.id != mask?.id && m.kind.hasShape) {
                 val c = Axes(m, r).c
                 drawCircle(Color(0x99000000), 7.dp.toPx(), c)
                 drawCircle(Color(0xCCFFFFFF), 5.dp.toPx(), c, style = Stroke(1.5.dp.toPx()))
             }
         }
-        if (mask != null && mask.kind != MaskType.LUMA) drawMask(mask, r)
+        if (mask != null && mask.kind.hasShape) drawMask(mask, r)
     }
 }
 
@@ -510,7 +597,7 @@ private fun DrawScope.drawMask(m: Mask, r: Rect) {
                     hline(a.c.y - band, false); hline(a.c.y + band, false)
                     hline(a.c.y - band - len, true); hline(a.c.y + band + len, true)
                 }
-                MaskType.LUMA -> Unit
+                else -> Unit
             }
         }
     }
