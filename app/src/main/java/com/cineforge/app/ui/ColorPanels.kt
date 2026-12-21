@@ -149,7 +149,7 @@ fun MasksPanel(vm: EditorViewModel) {
             }
             return@Column
         }
-        vm.aiBusy?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp)) }
+        vm.maskAiBusy?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp)) }
         if (vm.pickingObject) {
             Row(Modifier.padding(start = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Tap the object on the photo", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White)

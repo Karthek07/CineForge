@@ -1888,22 +1888,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- AI masks & brush (photos)
 
-    var aiBusy by mutableStateOf<String?>(null)
+    var maskAiBusy by mutableStateOf<String?>(null)
         private set
     /** Waiting for a tap on the photo to choose the object to mask. */
     var pickingObject by mutableStateOf(false)
         private set
     private var aiCache: Pair<String, com.cineforge.app.engine.AiMasks.Subjects>? = null
-    private var guide: Pair<String, Bitmap>? = null
+    private var maskGuide: Pair<String, Bitmap>? = null
 
     private fun maskFile(id: String, part: Boolean = false) = java.io.File(ctx.filesDir, "masks/${id}${if (part) "_p" else ""}.png")
 
     /** The photo at mask resolution (for AI and the brush's auto edge). */
     private fun guideBitmap(uri: String): Bitmap {
-        guide?.takeIf { it.first == uri }?.let { return it.second }
+        maskGuide?.takeIf { it.first == uri }?.let { return it.second }
         val d = com.cineforge.app.engine.PhotoRenderer.decode(ctx, Uri.parse(uri), 1024)
         val b = if (d.bitmap.config == Bitmap.Config.ARGB_8888) d.bitmap else d.bitmap.copy(Bitmap.Config.ARGB_8888, false)
-        guide = uri to b
+        maskGuide = uri to b
         return b
     }
 
@@ -1952,8 +1952,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun runAi(label: String, block: suspend () -> Unit) {
-        if (aiBusy != null) return
-        aiBusy = label
+        if (maskAiBusy != null) return
+        maskAiBusy = label
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.Default) { org.opencv.android.OpenCVLoader.initLocal() }
@@ -1962,7 +1962,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 CrashLog.error("ai-mask", e)
                 message = "The AI mask didn't work: ${e.message ?: e.javaClass.simpleName}. The first time, Google Play services may need a minute to download the free model."
             } finally {
-                aiBusy = null
+                maskAiBusy = null
             }
         }
     }
