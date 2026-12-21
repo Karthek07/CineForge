@@ -675,6 +675,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
             val hasClips = vm.project?.clips?.isNotEmpty() == true
             // Clip tools act on the clip under the playhead.
             fun clipTool(t: Tool) { if (vm.selectClipAtPlayhead()) onTool(t) }
+            fun gradeTool(t: Tool) { vm.selectGradeTargetAtPlayhead(); onTool(t) }
             Column(Modifier.fillMaxSize()) {
                 FloatingDock(
                     "main",
@@ -697,18 +698,18 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         )),
                         Sec("Cinematic", Glyph.CINEMA, listOf(
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
-                            ToolItem("Effects", Glyph.LENS) { onTool(Tool.EFFECTS) },
-                            ToolItem("Cinema", Glyph.CINEMA) { onTool(Tool.CINEMA) },
-                            ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
-                            ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
+                            ToolItem("Effects", Glyph.LENS) { gradeTool(Tool.EFFECTS) },
+                            ToolItem("Cinema", Glyph.CINEMA) { gradeTool(Tool.CINEMA) },
+                            ToolItem("Lens", Glyph.LENS) { gradeTool(Tool.LENS) },
+                            ToolItem("Filters", Glyph.FILTERS) { gradeTool(Tool.FILTERS) },
                         )),
                         Sec("Colour", Glyph.WHEELS, listOf(
-                            ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
-                            ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
-                            ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
-                            ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
-                            ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
-                            ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
+                            ToolItem("Adjust", Glyph.ADJUST) { gradeTool(Tool.ADJUST) },
+                            ToolItem("Wheels", Glyph.WHEELS) { gradeTool(Tool.WHEELS) },
+                            ToolItem("Curves", Glyph.CURVES) { gradeTool(Tool.CURVES) },
+                            ToolItem("HSL", Glyph.HSL) { gradeTool(Tool.HSL) },
+                            ToolItem("Masks", Glyph.MASK) { gradeTool(Tool.MASKS) },
+                            ToolItem("Presets", Glyph.PRESET) { gradeTool(Tool.PRESETS) },
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),

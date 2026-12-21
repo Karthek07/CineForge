@@ -2333,6 +2333,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Selects the main-track clip under the playhead (for tools opened from the main toolbar). */
+    /**
+     * Before opening a colour tool from the main toolbar: if the clip under the playhead has its own
+     * grade (a template was applied to it), edit that clip - editing "All clips" would not show on it.
+     */
+    fun selectGradeTargetAtPlayhead() {
+        val p = project ?: return
+        val c = p.clips.firstOrNull { playheadInside(it) } ?: return
+        if (c.grade != null) selection = Selection.Clip(c.id)
+    }
+
     fun selectClipAtPlayhead(): Boolean {
         val p = project ?: return false
         val c = p.clips.firstOrNull { playheadInside(it) } ?: p.clips.lastOrNull() ?: return false

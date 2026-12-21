@@ -335,3 +335,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Main sections: Edit / Frame / Cinematic / Colour / Audio. Clip sections: Edit / Frame / Look / Colour (clip header + Done inside the card).
 - Toolbar area height DOCK_H = 246dp (was 152), black background so the card/dock float. Overlay and audio toolbars still use the old ToolRow.
 - Mockups: /tmp/ui/gen.py, gen2.py (playwright screenshots).
+
+## v5.8 (versionCode 50): colour tools edit the right clip; wheel taps
+- Owner: "wheels are not working". Cause: templates (default "This clip") give the clip its own grade; main-toolbar colour tools edited the project ("All clips") grade, which a clip with its own grade ignores. Fix: `selectGradeTargetAtPlayhead()` — main-toolbar Cinematic/Colour tools select the playhead clip first when it has its own grade.
+- ColorWheel: tap now moves the puck (awaitEachGesture), not only drag after touch slop.

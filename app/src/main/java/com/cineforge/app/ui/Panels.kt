@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -544,9 +546,15 @@ private fun ColorWheel(label: String, hue: Float, amount: Float, onChange: (Floa
                     if (a < 0f) a += 1f
                     callback(a, dist)
                 }
-                detectDragGestures(onDragStart = { handle(it) }) { change, _ ->
-                    change.consume()
-                    handle(change.position)
+                awaitEachGesture {
+                    // A tap moves the puck too, not only a drag.
+                    val down = awaitFirstDown()
+                    down.consume()
+                    handle(down.position)
+                    do {
+                        val ev = awaitPointerEvent()
+                        ev.changes.forEach { ch -> if (ch.pressed) { ch.consume(); handle(ch.position) } }
+                    } while (ev.changes.any { it.pressed })
                 }
             },
         ) {
