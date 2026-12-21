@@ -2676,6 +2676,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setClipSpeed(id: String, speed: Float) = updateClip(id) { it.copy(speed = speed.coerceIn(0.25f, 4f)) }
 
+    fun setSmoothSlowMo(id: String, on: Boolean) = updateClip(id) { it.copy(smoothSlowMo = on) }
+
     fun setClipVolume(id: String, v: Float) = updateClip(id) { it.copy(volume = v.coerceIn(0f, 1f)) }
 
     // ---------------------------------------------------------------- transitions

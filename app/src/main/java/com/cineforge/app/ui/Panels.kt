@@ -636,10 +636,23 @@ fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
                 Pill("${if (s % 1f == 0f) s.toInt().toString() else s.toString()}×", v == s) { v = s; vm.setClipSpeed(c.id, s) }
             }
         }
-        Text(
-            "Below 1× = slow motion (best from 60/120 fps footage). Pitch is kept natural.",
-            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
-        )
+        if (!c.isImage && v < 0.999f) {
+            val k = com.cineforge.app.engine.SmoothMotionEffect.factorFor(c.fps, v)
+            Row(Modifier.padding(horizontal = 18.dp).padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Smooth slow motion", c.smoothSlowMo) { vm.setSmoothSlowMo(c.id, !c.smoothSlowMo) }
+            }
+            Text(
+                if (k <= 1) "This footage already has enough frames for smooth slow motion at this speed."
+                else if (c.smoothSlowMo) "On: the app creates ${k - 1} new frame${if (k > 2) "s" else ""} between each real frame, so it plays fluidly (~${(c.fps * v * k).roundToInt()} fps)."
+                else "Off: each frame is shown ${k}× (stutters). Turn on for fluid slow motion.",
+                fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+            )
+        } else {
+            Text(
+                "Below 1× = slow motion. Pitch is kept natural.",
+                fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+            )
+        }
     }
 }
 

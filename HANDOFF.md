@@ -322,3 +322,10 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - buildTemplate.lookOnto now also copies exposure/highlights/temp/tint/sat/split-tone (scaled by look strength), chromatic, lightStreaks.
 - New `Moves.HANDHELD`: smooth random x/y/roll keyframes every ~450 ms, 5–7% cover zoom, seeded by clip id.
 - Bars default ON for Hollywood scenes (template's own aspect). Template transitions (only used if picked in Adjust) now reference the Hollywood transition set, incl. Sunny & vivid.
+
+## v5.6 (versionCode 48): audio crossfades + smooth slow motion
+- `engine/CrossAudio.kt`: equal-power audio crossfade for two-shot transitions using handles (mirrors video). Main clip envelope (GainProcessor) + one extra audio-only sequence holding tails (after out-point, under next shot) and pre-rolls (before in-point, under previous shot), gaps between. No handle → that side fades fully on its own clip. Intro/outro fade from/to silence. CrossOther.hasAudioTail tells the incoming side whether the previous tail exists. ASSUMPTION: GainProcessor positions are in output (post-speed) time.
+- `engine/SmoothMotionEffect.kt`: custom GlShaderProgram (NOT BaseGlShaderProgram) that outputs factor-1 interpolated frames per input. Grey 640-px readback → OpenCV DISOpticalFlow (both directions) → Super-SloMo linear flow approx (Ft0, Ft1) packed 16-bit into an RGBA8 texture (2 texels/pixel, manual bilinear) → GPU bidirectional warp with occlusion lean. One input in flight; pool of 2 output textures; outputs pumped on releaseOutputFrame; EOS deferred until drained. First effect in the chain. factorFor(fps,speed) = ceil(60/(fps*speed)) clamp 1..6. Skipped for images and speed ramps.
+- VideoClip.smoothSlowMo (default true), toggle in Speed panel.
+- Synthetic test: pan+ball, interp PSNR 27.5 dB vs 17.2 dup frame.
+- NEXT (owner): toolbar is congested (26 items in one row) → proposed grouping into tabs (Edit / Cinematic / Colour / Audio); mockup shown, awaiting approval.

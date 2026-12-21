@@ -38,6 +38,8 @@ data class VideoClip(
     val maskTracks: List<MaskTrackLink> = emptyList(),
     /** False when the file has no sound (overlays then get no audio layer). */
     val hasAudio: Boolean = true,
+    /** Slow motion gets generated in-between frames (optical flow) so it plays fluidly. */
+    val smoothSlowMo: Boolean = true,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
     fun sourceUsAt(localMs: Long): Long =

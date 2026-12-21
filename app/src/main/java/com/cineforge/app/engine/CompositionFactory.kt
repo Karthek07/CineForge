@@ -55,6 +55,8 @@ object CompositionFactory {
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
+        // Sound overlaps like the picture: the outgoing shot's sound runs on under the incoming one.
+        CrossAudio.handleSequence(project, cross, total * 1000L) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }?.let { sequences.add(it) }
         project.audio.forEach { a -> audioSequence(a, total)?.let { sequences.add(it) } }
         // Overlay videos keep their sound (an audio-only sequence placed at the overlay's start).
         project.overlays.filter { !it.clip.isImage && it.clip.hasAudio && it.clip.volume > 0.001f }.forEach { o ->
@@ -76,7 +78,11 @@ object CompositionFactory {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
+        val ramp0 = TransitionPlanner.rampSpeedProvider(c, tr)
+        val smooth = if (c.isImage || !c.smoothSlowMo || ramp0 != null) 1 else SmoothMotionEffect.factorFor(c.fps, c.speed)
         val video = buildList<Effect> {
+            // Smooth slow motion first, so everything downstream sees the new frames like real ones.
+            if (smooth > 1) add(SmoothMotionEffect(smooth))
             add(ClipTransformEffect(holder, c.id, w, h))
             if (!tr.isEmpty) add(CineTransitionEffect(tr, holder))
             add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h))
@@ -103,7 +109,9 @@ object CompositionFactory {
         // Preview plays the light editing proxy when there is one; export always reads the original.
         val mi = MediaItem.Builder().setUri(proxy ?: c.uri).setClippingConfiguration(clip).build()
         val audio = mutableListOf<AudioProcessor>()
-        if (c.volume < 0.999f) {
+        val env = CrossAudio.mainEnvelope(c, cross)
+        if (env != null) audio.add(GainProcessor(env))
+        else if (c.volume < 0.999f) {
             audio.add(GainProcessor(DefaultGainProvider.Builder(c.volume.coerceIn(0f, 1f)).build()))
         }
         val b = EditedMediaItem.Builder(mi)

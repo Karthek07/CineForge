@@ -99,6 +99,8 @@ data class CrossOther(
     val srcAtCutUs: Long,
     val speed: Double,
     val sourceDurationUs: Long,
+    /** The other shot (the previous one, seen from the incoming side) has sound after its out-point to overlap with. */
+    val hasAudioTail: Boolean = false,
 )
 
 /** One side of a two-shot transition as one clip sees it. [other] null = blend with black. */
@@ -210,7 +212,8 @@ object TransitionPlanner {
                 val type = TransitionType.of(t.type)?.takeIf { it.cross } ?: return null
                 val h = if (cutIndex < 0) min(t.durationMs.coerceIn(TRANSITION_MIN_MS, TRANSITION_MAX_MS) * 1000L, (len * 0.45).toLong()).coerceAtLeast(20_000L)
                 else halfUs(p, cutIndex, t)
-                return CrossSide(type.shader, side, h, t.direction, t.intensity.coerceIn(0.1f, 1.5f), t.easing, seedOf(t.clipId), other(o, srcAtCutUs), edge = cutIndex < 0)
+                return CrossSide(type.shader, side, h, t.direction, t.intensity.coerceIn(0.1f, 1.5f), t.easing, seedOf(t.clipId),
+                    other(o, srcAtCutUs)?.copy(hasAudioTail = side > 0 && o != null && CrossAudio.hasTail(o, h)), edge = cutIndex < 0)
             }
             val prev = p.clips.getOrNull(i - 1)
             val next = p.clips.getOrNull(i + 1)
