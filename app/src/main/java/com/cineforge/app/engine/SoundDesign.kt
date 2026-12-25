@@ -183,7 +183,7 @@ object SoundDesign {
     private val beatCache = ConcurrentHashMap<String, Beats>()
 
     /** Mono samples of [uri] at ~11 kHz (first [maxSec] seconds). */
-    private fun decodeMono(ctx: Context, uri: String, maxSec: Int = 600): Pair<FloatArray, Int>? {
+    fun decodeMono(ctx: Context, uri: String, maxSec: Int = 600): Pair<FloatArray, Int>? {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(ctx, Uri.parse(uri), null)

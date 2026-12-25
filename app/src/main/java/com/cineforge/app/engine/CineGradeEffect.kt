@@ -431,6 +431,9 @@ internal class CineGradeShaderProgram(
             v4("uHslS0", p.hslSat, 0); v4("uHslS1", p.hslSat, 4)
             v4("uHslL0", p.hslLum, 0); v4("uHslL1", p.hslLum, 4)
 
+            vec("uAtmo", p.rain, p.snow, p.dust, p.embers)
+            vec2("uAtmo2", p.fog, p.leak)
+            f("uTime", ((presentationTimeUs / 1000L) % 600_000L) / 1000f)
             // Primaries, printer lights, luma-vs-saturation
             val primOn = (p.lift + p.gamma + p.gain + p.offset).any { it != 0f }
             f("uPrimOn", if (primOn) 1f else 0f)
@@ -997,6 +1000,9 @@ uniform float uRasterOn;
 uniform sampler2D uLiveTex;   // live AI masks in videos (one channel per slot)
 uniform vec4 uLiveSel;
 uniform float uPrimOn;
+uniform vec4 uAtmo;    // rain, snow, dust, embers
+uniform vec2 uAtmo2;   // fog, light leak
+uniform float uTime;
 uniform vec4 uLift;
 uniform vec4 uGammaW;
 uniform vec4 uGainW;
@@ -1028,6 +1034,92 @@ float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
+}
+
+// ---- atmosphere (procedural, animated by uTime; aspect-correct, frame-size independent)
+float vnoiseA(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbmA(vec2 p) {
+  float v = 0.0; float a = 0.5;
+  for (int i = 0; i < 4; i++) { v += a * vnoiseA(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
+  return v;
+}
+// One layer of rain streaks: cells of falling drops, slanted, motion-blurred.
+float rainLayer(vec2 q, float t, float scale, float speed, float dens) {
+  vec2 p = vec2(q.x * scale, q.y * scale * 0.16);
+  p.x += p.y * 0.9;
+  p.y += t * speed;
+  vec2 id = floor(p); vec2 f = fract(p);
+  float h = hash12(id);
+  float on = step(1.0 - dens, fract(h * 17.31));
+  float x = 0.2 + 0.6 * fract(h * 7.7);
+  float w = 0.035 + 0.02 * fract(h * 3.1);
+  float d = abs(f.x - x);
+  float len = 0.45 + 0.4 * fract(h * 5.3);
+  float y = fract(f.y + h);
+  float s = smoothstep(w, 0.0, d) * smoothstep(0.0, 0.08, y) * (1.0 - smoothstep(len * 0.6, len, y));
+  return s * on;
+}
+// Round particles in cells (snow, dust, embers); returns soft dot intensity.
+float flakeLayer(vec2 q, float t, float scale, vec2 vel, float sway, float size, float dens, float seed) {
+  vec2 p = q * scale + vel * t;
+  vec2 id = floor(p); vec2 f = fract(p);
+  float h = hash12(id + seed);
+  float on = step(1.0 - dens, fract(h * 23.17));
+  vec2 c = vec2(0.2 + 0.6 * fract(h * 7.31), 0.2 + 0.6 * fract(h * 3.97));
+  c.x += sway * sin(t * (0.6 + h) + h * 6.28) * 0.2;
+  float r = size * (0.5 + fract(h * 11.3));
+  float d = length(f - c);
+  return on * smoothstep(r, r * 0.25, d);
+}
+vec3 atmosphere(vec3 d, vec2 uv, float t) {
+  float asp = uTexelY / uTexelX;
+  vec2 q = vec2(uv.x * asp, uv.y);           // y up (GL)
+  if (uAtmo2.x > 0.001) {                     // fog: drifting low-frequency banks, heavier low in frame
+    float n = fbmA(q * 2.2 + vec2(t * 0.025, t * 0.008));
+    float n2 = fbmA(q * 5.0 - vec2(t * 0.04, 0.0));
+    float m = clamp(0.25 + n * 0.9 + n2 * 0.25 - uv.y * 0.35, 0.0, 1.0) * uAtmo2.x;
+    vec3 fogC = vec3(0.78, 0.8, 0.82) * (0.55 + 0.45 * luma(clamp(d, 0.0, 1.0)));
+    d = mix(d, fogC, m * 0.75);
+    d = d * (1.0 - 0.18 * m) + 0.06 * m;       // contrast drop of haze
+  }
+  if (uAtmo.x > 0.001) {                      // rain: three depth layers, far ones finer and dimmer
+    float r = rainLayer(q, t, 90.0, 3.2, 0.35) * 0.35 + rainLayer(q + 0.37, t, 45.0, 2.4, 0.3) * 0.6 + rainLayer(q + 0.71, t, 22.0, 1.7, 0.22);
+    d = d * (1.0 - 0.12 * uAtmo.x) + vec3(0.78, 0.82, 0.88) * r * uAtmo.x * 0.55;
+  }
+  if (uAtmo.y > 0.001) {                      // snow
+    float s = flakeLayer(q, t, 26.0, vec2(0.3, 1.1), 1.0, 0.07, 0.6, 1.0) * 0.5
+            + flakeLayer(q, t, 13.0, vec2(0.2, 0.75), 1.0, 0.085, 0.5, 2.0) * 0.8
+            + flakeLayer(q, t, 6.5, vec2(0.15, 0.45), 1.0, 0.09, 0.35, 3.0);
+    d = mix(d, vec3(0.95), clamp(s, 0.0, 1.0) * uAtmo.y * 0.9);
+  }
+  if (uAtmo.z > 0.001) {                      // dust motes catching light: tiny, slow, twinkling
+    float s = flakeLayer(q, t, 14.0, vec2(0.05, 0.03), 2.0, 0.05, 0.18, 4.0)
+            + flakeLayer(q, t, 7.0, vec2(-0.04, 0.02), 2.0, 0.06, 0.12, 5.0) * 1.2;
+    float tw = 0.6 + 0.4 * sin(t * 2.3 + q.x * 31.0);
+    d += vec3(1.0, 0.95, 0.85) * s * tw * uAtmo.z * 0.35 * (0.4 + 0.6 * (1.0 - luma(clamp(d, 0.0, 1.0))));
+  }
+  if (uAtmo.w > 0.001) {                      // embers: rising, swaying, flickering orange sparks with glow
+    float e = flakeLayer(q, t, 12.0, vec2(0.05, -0.35), 2.5, 0.06, 0.4, 6.0)
+            + flakeLayer(q, t, 6.0, vec2(-0.03, -0.25), 2.5, 0.07, 0.3, 7.0) * 1.3;
+    float g = flakeLayer(q, t, 6.0, vec2(-0.03, -0.25), 2.5, 0.24, 0.3, 7.0) * 0.4;
+    float fl = 0.65 + 0.35 * sin(t * 9.0 + q.y * 40.0);
+    d += vec3(1.0, 0.45, 0.12) * (e * fl + g) * uAtmo.w * 0.9 * (0.5 + 0.5 * uv.y + 0.3);
+  }
+  if (uAtmo2.y > 0.001) {                     // light leaks: warm blobs sliding along the frame edges
+    vec2 a = vec2(0.5 + 0.6 * sin(t * 0.21), 0.7 + 0.35 * sin(t * 0.13 + 1.0));
+    vec2 b = vec2(0.5 + 0.7 * sin(t * 0.17 + 2.5), 0.25 + 0.3 * sin(t * 0.11 + 4.0));
+    float la = exp(-dot((uv - a) * vec2(1.0, 1.6), (uv - a) * vec2(1.0, 1.6)) * 3.0);
+    float lb = exp(-dot((uv - b) * vec2(1.4, 1.0), (uv - b) * vec2(1.4, 1.0)) * 4.0);
+    float edge = smoothstep(0.15, 0.6, max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0 * 0.5 + 0.25);
+    vec3 leak = (vec3(1.0, 0.45, 0.15) * la + vec3(1.0, 0.2, 0.35) * lb) * (0.6 + 0.4 * edge);
+    leak *= uAtmo2.y * (0.75 + 0.25 * sin(t * 1.3));
+    d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(leak, 0.0, 1.0));   // screen
+  }
+  return d;
 }
 
 float vnoise(vec2 p) {
@@ -1408,6 +1500,8 @@ void main() {
     lin = max(mix(lin, fromOk(o * uMatchMul + uMatchAdd), uMatchAmt), 0.0);
   }
   vec3 d = pow(max(lin * gain, 0.0), vec3(1.0 / 2.2));
+
+  if (dot(uAtmo, vec4(1.0)) + uAtmo2.x + uAtmo2.y > 0.001) d = atmosphere(d, uv, uTime);
 
   // Mask weights (shape x luma qualifier), measured on the exposed, white-balanced image
   vec4 W = vec4(0.0);

@@ -64,6 +64,13 @@ data class GradeParams(
     val printer: List<Float> = List(3) { 0f },
     /** Luma vs saturation: saturation change at luma 0, ¼, ½, ¾, 1 (-1..1). */
     val lumSat: List<Float> = List(5) { 0f },
+    /** Atmosphere (0..1): rain, snow, floating dust, rising embers, drifting fog, film light leaks. */
+    val rain: Float = 0f,
+    val snow: Float = 0f,
+    val dust: Float = 0f,
+    val embers: Float = 0f,
+    val fog: Float = 0f,
+    val leak: Float = 0f,
     val hslHue: List<Float> = List(8) { 0f },
     val hslSat: List<Float> = List(8) { 0f },
     val hslLum: List<Float> = List(8) { 0f },

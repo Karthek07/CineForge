@@ -662,6 +662,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     Sec("Look", Glyph.FILTERS, listOf(
                         ToolItem("Templates", Glyph.EFFECTS) { onTool(Tool.TEMPLATES) },
                         ToolItem("Film looks", Glyph.CINEMA) { onTool(Tool.FILM) },
+                        ToolItem("Atmosphere", Glyph.EFFECTS) { onTool(Tool.ATMOSPHERE) },
                         ToolItem("Focus", Glyph.LENS) { onTool(Tool.FOCUS) },
                         ToolItem("Match", Glyph.WHEELS, enabled = v) { onTool(Tool.MATCH) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
@@ -716,6 +717,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         Sec("Edit", Glyph.SPLIT, listOf(
                             ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
                             ToolItem("Auto-edit", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.AUTOEDIT) },
+                            ToolItem("Multicam", Glyph.TRANSFORM, enabled = hasClips) { onTool(Tool.MULTICAM) },
                             ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
                             ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { clipTool(Tool.CLIP_TRIM) },
                             ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { clipTool(Tool.CLIP_SPEED) },
@@ -734,6 +736,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
                             ToolItem("Titles", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TITLES) },
                             ToolItem("Trailer", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRAILER) },
+                            ToolItem("Atmosphere", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.ATMOSPHERE) },
                             ToolItem("Film looks", Glyph.CINEMA, enabled = hasClips) { gradeTool(Tool.FILM) },
                             ToolItem("Focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FOCUS) },
                             ToolItem("Effects", Glyph.LENS) { gradeTool(Tool.EFFECTS) },
@@ -911,6 +914,8 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.FILM -> PanelShell(title, null, onDone) { FilmLooksPanel(vm) }
         Tool.SCOPES -> PanelShell(title, null, onDone) { ScopesPanel(vm) }
         Tool.TITLES -> PanelShell(title, null, onDone) { TitlesPanel(vm) }
+        Tool.ATMOSPHERE -> PanelShell(title, reset, onDone) { AtmospherePanel(vm) }
+        Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }
         Tool.PRIMARIES -> PanelShell(title, reset, onDone) { PrimariesPanel(vm) }

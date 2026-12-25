@@ -774,6 +774,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (!compositionSet) return
         if (player.isPlaying) {
             player.pause()
+            applyPendingCuts()
         } else {
             if (positionMs >= durationMs - 80) seek(0)
             else if (abs(player.currentPosition - positionMs) > 100 || player.playbackState == Player.STATE_IDLE) seek(positionMs)
@@ -783,6 +784,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pause() {
         if (player.isPlaying) player.pause()
+        applyPendingCuts()
     }
 
     fun seek(ms: Long) {
@@ -1231,6 +1233,44 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         syncHolder(next)
         redraw()
         return t
+    }
+
+    /**
+     * Graph editor: moves one key in time and value together (kept between its neighbours).
+     * Returns where it landed in time.
+     */
+    fun editKey(c: VideoClip, trackId: String, fromUs: Long, toUs: Long, v: Float): Long {
+        val tr = c.keyframes.firstOrNull { it.id == trackId } ?: return fromUs
+        val i = tr.keys.indexOfFirst { it.tUs == fromUs }
+        if (i < 0) return fromUs
+        val tol = keyTolerance(c)
+        val lo = (tr.keys.getOrNull(i - 1)?.tUs?.plus(2 * tol)) ?: c.startMs * 1000L
+        val hi = (tr.keys.getOrNull(i + 1)?.tUs?.minus(2 * tol)) ?: c.sourceUsAt(c.lengthMs)
+        val t = if (lo > hi) fromUs else toUs.coerceIn(lo, hi)
+        val nt = tr.copy(keys = tr.keys.mapIndexed { j, k -> if (j == i) k.copy(tUs = t, v = v) else k })
+        val now = System.currentTimeMillis()
+        val pushUndo = now - lastGradeUndoAt > 1500
+        lastGradeUndoAt = now
+        val p = project ?: return fromUs
+        val next = p.mapClip(c.id) { it.copy(keyframes = it.keyframes.map { k -> if (k.id == trackId) nt else k }) }
+        commit(next, rebuild = false, undoable = pushUndo)
+        syncHolder(next)
+        redraw()
+        return t
+    }
+
+    /** Graph editor: live Bézier handles of one key (no undo spam while dragging). */
+    fun setKeyHandlesLive(c: VideoClip, trackId: String, tUs: Long, h: FloatArray) {
+        val p = project ?: return
+        val now = System.currentTimeMillis()
+        val pushUndo = now - lastGradeUndoAt > 1500
+        lastGradeUndoAt = now
+        val next = p.mapClip(c.id) { cl -> cl.copy(keyframes = cl.keyframes.map { tr ->
+            if (tr.id != trackId) tr else tr.copy(keys = tr.keys.map { k -> if (k.tUs != tUs) k else k.copy(ease = Ease.CUSTOM, x1 = h[0], y1 = h[1], x2 = h[2], y2 = h[3]) })
+        }) }
+        commit(next, rebuild = false, undoable = pushUndo)
+        syncHolder(next)
+        redraw()
     }
 
     /** Sets the easing (and custom Bézier handles) of one key. */
@@ -3361,6 +3401,139 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 trailerBusy = null
             }
         }
+    }
+
+    // ---------------------------------------------------------------- multicam
+    var mcBusy by mutableStateOf<String?>(null)
+        private set
+    /** Angle cuts tapped during playback (timeline ms, angle), applied when playback stops. */
+    private val pendingCuts = ArrayList<Pair<Long, Int>>()
+    var pendingCutCount by mutableIntStateOf(0)
+        private set
+
+    /** Syncs the chosen recordings by their sound and opens a new multicam project. */
+    fun createMulticam(uris: List<String>, audioUri: String) {
+        val p = project ?: return
+        if (uris.size < 2) { message = "Pick at least two camera recordings."; return }
+        if (mcBusy != null) return
+        val templ = uris.mapNotNull { u -> p.clips.firstOrNull { it.uri == u } }
+        mcBusy = "Listening to the cameras…"
+        viewModelScope.launch {
+            try {
+                val env = templ.mapIndexed { i, c ->
+                    mcBusy = "Listening to the cameras… ${i + 1}/${templ.size}"
+                    withContext(Dispatchers.Default) { com.cineforge.app.engine.Multicam.envelope(ctx, c.uri) }
+                }
+                val ref = templ.indexOfFirst { it.uri == audioUri }.coerceAtLeast(0)
+                val re = env[ref] ?: run { message = "The audio camera has no usable sound."; return@launch }
+                mcBusy = "Lining up the angles…"
+                val offs = LongArray(templ.size); val conf = FloatArray(templ.size) { 1f }
+                val failed = ArrayList<String>()
+                for (i in templ.indices) {
+                    if (i == ref) continue
+                    val e = env[i]
+                    if (e == null) { failed += templ[i].name; continue }
+                    val r = withContext(Dispatchers.Default) { com.cineforge.app.engine.Multicam.offset(re, e) }
+                    offs[i] = r.offsetMs; conf[i] = r.confidence
+                    if (r.confidence < 0.08f) failed += templ[i].name
+                }
+                val minOff = offs.minOrNull() ?: 0L
+                val angles = templ.mapIndexed { i, c ->
+                    com.cineforge.app.model.McAngle(uri = c.uri, name = c.name.ifBlank { "Camera ${i + 1}" }, durationMs = c.sourceDurationMs,
+                        offsetMs = offs[i] - minOff, width = c.width, height = c.height, fps = c.fps, colorTransfer = c.colorTransfer, hasAudio = c.hasAudio)
+                }
+                val master = angles[ref]
+                val end = angles.maxOf { it.offsetMs + it.durationMs }
+                // Main track: the audio camera where it has footage, other angles to fill before / after it.
+                val clips = ArrayList<com.cineforge.app.model.VideoClip>()
+                var t = 0L
+                while (t < end - 100) {
+                    val cover = angles.withIndex().filter { (_, a) -> t >= a.offsetMs && t < a.offsetMs + a.durationMs - 100 }
+                    if (cover.isEmpty()) {
+                        val next = angles.filter { it.offsetMs > t }.minOfOrNull { it.offsetMs } ?: break
+                        t = next; continue
+                    }
+                    val pick = cover.firstOrNull { it.index == ref } ?: cover.maxBy { it.value.offsetMs + it.value.durationMs }
+                    val a = pick.value
+                    val segEnd = if (pick.index == ref) a.offsetMs + a.durationMs
+                        else minOf(a.offsetMs + a.durationMs, if (master.offsetMs > t) master.offsetMs else Long.MAX_VALUE)
+                    clips += mcClip(templ[pick.index], a, t, segEnd)
+                    t = segEnd
+                }
+                val audio = listOf(AudioClip(uri = master.uri, name = "${master.name} (sound)", kind = AudioClip.KIND_VIDEO,
+                    sourceDurationMs = master.durationMs, startMs = maxOf(0L, -master.offsetMs), endMs = master.durationMs, offsetMs = master.offsetMs, volume = 1f))
+                val np = p.copy(id = com.cineforge.app.model.newId(), name = "${p.name} · Multicam", createdAt = System.currentTimeMillis(),
+                    clips = clips, transitions = emptyList(), overlays = emptyList(), audio = audio, intro = null, outro = null, multicam = angles)
+                withContext(Dispatchers.IO) { store.save(np) }
+                open(np)
+                message = "Multicam ready: ${angles.size} angles synced by sound." +
+                    (if (failed.isNotEmpty()) " Check ${failed.joinToString()}: its sound didn't match well." else "") +
+                    " Play and tap an angle to cut to it."
+            } catch (e: Throwable) {
+                CrashLog.error("multicam", e)
+                message = "Multicam sync didn't work: ${e.message ?: e.javaClass.simpleName}"
+            } finally { mcBusy = null }
+        }
+    }
+
+    private fun mcClip(t: com.cineforge.app.model.VideoClip, a: com.cineforge.app.model.McAngle, from: Long, to: Long) =
+        t.copy(id = com.cineforge.app.model.newId(), startMs = from - a.offsetMs, endMs = to - a.offsetMs, speed = 1f, volume = 0f,
+            rampPreset = 0, rampCurve = null, keyframes = emptyList(), stab = null, maskTracks = emptyList())
+
+    /** Which angle is on screen at the playhead (-1 = none). */
+    fun angleAtPlayhead(): Int {
+        val p = project ?: return -1
+        val i = p.clipIndexAt(positionMs)
+        val c = p.clips.getOrNull(i) ?: return -1
+        return p.multicam.indexOfFirst { it.uri == c.uri }
+    }
+
+    /** Cut to angle [k] at the playhead (or queue it while playing: cuts land when you stop). */
+    fun cutToAngle(k: Int) {
+        val p = project ?: return
+        if (player.isPlaying) {
+            pendingCuts += positionMs to k
+            pendingCutCount = pendingCuts.size
+            return
+        }
+        val next = cutAt(p, positionMs, k) ?: return
+        commit(next)
+    }
+
+    private fun applyPendingCuts() {
+        if (pendingCuts.isEmpty()) return
+        var p = project ?: return
+        for ((t, k) in pendingCuts.sortedBy { it.first }) p = cutAt(p, t, k, quiet = true) ?: p
+        pendingCuts.clear(); pendingCutCount = 0
+        commit(p)
+    }
+
+    private fun cutAt(p: Project, t: Long, k: Int, quiet: Boolean = false): Project? {
+        val a = p.multicam.getOrNull(k) ?: return null
+        if (t < a.offsetMs || t >= a.offsetMs + a.durationMs - 100) { if (!quiet) message = "${a.name} has no footage here."; return null }
+        val i = p.clipIndexAt(t)
+        if (i < 0) return null
+        val c = p.clips[i]
+        if (c.uri == a.uri) return null
+        val s = p.clipStartMs(i)
+        val local = t - s
+        val tail = c.lengthMs - local
+        val e = minOf(t + tail, a.offsetMs + a.durationMs)
+        val templ = p.clips.firstOrNull { it.uri == a.uri } ?: c.copy(uri = a.uri, name = a.name, width = a.width, height = a.height,
+            fps = a.fps, colorTransfer = a.colorTransfer, sourceDurationMs = a.durationMs, grade = null, transform = com.cineforge.app.engine.ClipTransform())
+        val out = ArrayList<com.cineforge.app.model.VideoClip>()
+        if (local >= 100) out += c.copy(endMs = c.startMs + local)
+        out += mcClip(templ, a, t, e)
+        if (e < t + tail - 100) out += c.copy(id = newId(), startMs = c.startMs + (e - s))
+        val list = p.clips.toMutableList(); list.removeAt(i); list.addAll(i, out)
+        // Merge neighbours that are the same angle and continuous.
+        val merged = ArrayList<com.cineforge.app.model.VideoClip>()
+        for (cl in list) {
+            val last = merged.lastOrNull()
+            if (last != null && last.uri == cl.uri && last.endMs == cl.startMs && last.speed == cl.speed) merged[merged.lastIndex] = last.copy(endMs = cl.endMs)
+            else merged += cl
+        }
+        return p.copy(clips = merged)
     }
 
     // ---- colour match

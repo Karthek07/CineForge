@@ -192,6 +192,20 @@ data class OverlayClip(
     }
 }
 
+/** One camera angle of a multicam edit; [offsetMs] = where its first frame sits on the timeline. */
+@Serializable
+data class McAngle(
+    val uri: String,
+    val name: String,
+    val durationMs: Long,
+    val offsetMs: Long,
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Float = 30f,
+    val colorTransfer: Int = 0,
+    val hasAudio: Boolean = true,
+)
+
 @Serializable
 data class Project(
     val id: String = newId(),
@@ -217,6 +231,8 @@ data class Project(
     val duckDb: Float = -12f,
     /** Synthesised transition sounds: 0 off, 1 whoosh, 2 whoosh + low hit. */
     val transitionSfx: Int = 0,
+    /** Multicam: the synced camera angles (offsets on this project's timeline). Empty = not a multicam edit. */
+    val multicam: List<McAngle> = emptyList(),
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 

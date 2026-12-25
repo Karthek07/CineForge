@@ -64,6 +64,7 @@ fun KeyframesPanel(vm: EditorViewModel, c: VideoClip) {
     var selTrack by remember(c.id) { mutableStateOf<String?>(null) }
     var selT by remember(c.id) { mutableLongStateOf(-1L) }
     var curveFor by remember { mutableStateOf<Pair<String, Keyframe>?>(null) }
+    var graph by remember { mutableStateOf(false) }
     val selKey: Keyframe? = lanes.firstOrNull { it.id == selTrack }?.keys?.firstOrNull { it.tUs == selT }
     val total = lanes.sumOf { it.keys.size }
 
@@ -76,6 +77,8 @@ fun KeyframesPanel(vm: EditorViewModel, c: VideoClip) {
             )
             NavButton(Glyph.RIGHT) { vm.jumpKey(1) }
             Spacer(Modifier.weight(1f))
+            if (lanes.isNotEmpty()) Text(if (graph) "Lanes" else "Graph", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White,
+                modifier = Modifier.padding(end = 10.dp).pointerInput(Unit) { detectTapGestures { graph = !graph } }.padding(horizontal = 8.dp, vertical = 6.dp))
             Text(fmtTime(vm.positionMs - clipStart), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White)
         }
         HorizontalDivider(color = LineColor)
@@ -85,6 +88,10 @@ fun KeyframesPanel(vm: EditorViewModel, c: VideoClip) {
                     "Its lane appears here, where you can retime keys and shape the motion.",
                 fontSize = 12.sp, color = Muted, modifier = Modifier.padding(18.dp),
             )
+            return@Column
+        }
+        if (graph) {
+            GraphEditor(vm, c, lanes, selTrack ?: lanes.first().id, clipStart) { selTrack = it }
             return@Column
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
