@@ -44,7 +44,7 @@ object CompositionFactory {
         else Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
     }
 
-    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, proxyOf: (VideoClip) -> String? = { null }): Composition? {
+    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, proxyOf: (VideoClip) -> String? = { null }, targetFps: Int = 0): Composition? {
         if (project.clips.isEmpty()) return null
         val (w, h) = canvasSize(project.aspect, shortSide)
         val plan = TransitionPlanner.plan(project)
@@ -68,7 +68,10 @@ object CompositionFactory {
             )
             audioSequence(a, total)?.let { sequences.add(it) }
         }
-        return Composition.Builder(sequences).setHdrMode(hdrMode).build()
+        val b = Composition.Builder(sequences).setHdrMode(hdrMode)
+        // Export frame rate (e.g. 24 for film): frames are dropped evenly to the target rate.
+        if (targetFps > 0) b.setEffects(Effects(emptyList(), listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(targetFps.toFloat()))))
+        return b.build()
     }
 
     private fun constantSpeed(speed: Float) = object : SpeedProvider {

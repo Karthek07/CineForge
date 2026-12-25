@@ -3727,9 +3727,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val h264 = exportH264
         val hdr = keepHdr && !h264
         val fps = exportFpsChoice
-        val comp0 = CompositionFactory.build(playable(p), snapshot, exportShortSide, CompositionFactory.hdrMode(playable(p), hdr)) ?: return
-        val comp = if (fps > 0) comp0.buildUpon().setEffects(androidx.media3.transformer.Effects(emptyList(),
-            listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat())))).build() else comp0
+        val comp = CompositionFactory.build(playable(p), snapshot, exportShortSide, CompositionFactory.hdrMode(playable(p), hdr), targetFps = fps) ?: return
         val bitrate = estimatedBitrate()
         val job = { runExport(p, comp, bitrate, h264) }
         if (exporting) {
