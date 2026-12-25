@@ -356,11 +356,12 @@ private fun scene(
     shHue: Float = 0.55f, shAmt: Float = 0f, hiHue: Float = 0.1f, hiAmt: Float = 0f,
     grain: Float = 0.03f, grainSize: Float = 1.6f, halation: Float = 0f, bloom: Float = 0f, mist: Float = 0f,
     fade: Float = 0f, vignette: Float = 0.15f, clarity: Float = 0.05f, ca: Float = 0f, streaks: Float = 0f, bars: Float = 2.39f,
+    weave: Float = 0f, flicker: Float = 0f,
 ) = GradeParams(
     lutId = lut, lutAmount = lutAmount, exposure = exposure, highlights = highlights, contrast = contrast,
     temperature = temp, tint = tint, saturation = sat, shadowHue = shHue, shadowAmt = shAmt, highHue = hiHue, highAmt = hiAmt,
     grain = grain, grainSize = grainSize, halation = halation, bloom = bloom, mist = mist, fade = fade, vignette = vignette,
-    clarity = clarity, sharpen = 0.03f, chromatic = ca, lightStreaks = streaks, bars = bars,
+    clarity = clarity, sharpen = 0.03f, chromatic = ca, lightStreaks = streaks, bars = bars, weave = weave, flicker = flicker,
 )
 
 /** Bright looks: no grain, light clarity, a touch of glow for shine. */
@@ -403,10 +404,10 @@ val TEMPLATES = listOf(
         scene("cine.arctic", lutAmount = 0.85f, exposure = -0.3f, highlights = -0.3f, contrast = 0.12f, temp = -0.25f, sat = -0.25f, shHue = 0.55f, shAmt = 0.12f, bloom = 0.05f, vignette = 0.2f, clarity = 0.06f, ca = 0.08f),
         0L, Moves.PUSH_IN, listOf(tr(TT.LUMA_DISSOLVE, 1200L)), HOLLYWOOD),
     Template("Period Classic", "Kodachrome colour, faded blacks, coarse grain, heavy vignette. 1.85 frame.",
-        scene("film.kodachrome64", highlights = -0.3f, temp = 0.08f, sat = -0.1f, fade = 0.12f, grain = 0.09f, grainSize = 2.6f, vignette = 0.3f, halation = 0.05f, clarity = 0.04f, bars = 1.85f),
+        scene("film.kodachrome64", highlights = -0.3f, temp = 0.08f, sat = -0.1f, fade = 0.12f, grain = 0.09f, grainSize = 2.6f, vignette = 0.3f, halation = 0.05f, clarity = 0.04f, bars = 1.85f, weave = 0.5f, flicker = 0.4f),
         0L, Moves.DRIFT, listOf(tr(TT.DIP, 1400L)), HOLLYWOOD),
     Template("Noir", "Tri-X black & white, hard light, deep vignette. Slow push-in.",
-        scene("film.trix", exposure = -0.15f, highlights = -0.3f, contrast = 0.25f, grain = 0.08f, grainSize = 2f, vignette = 0.38f, clarity = 0.08f),
+        scene("film.trix", exposure = -0.15f, highlights = -0.3f, contrast = 0.25f, grain = 0.08f, grainSize = 2f, vignette = 0.38f, clarity = 0.08f, weave = 0.4f, flicker = 0.3f),
         0L, Moves.PUSH_IN, listOf(tr(TT.DIP, 1200L)), HOLLYWOOD),
     Template("Moonlight", "Day-for-night: turns daylight into cool blue moonlight. Slow pan.",
         scene("pro.moonlight", exposure = -1.0f, contrast = 0.1f, temp = -0.3f, sat = -0.35f, bloom = 0.05f, grain = 0.05f, vignette = 0.28f),

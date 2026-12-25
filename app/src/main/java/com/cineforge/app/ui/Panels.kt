@@ -138,6 +138,8 @@ val ADJUST_PARAMS = listOf(
 val EFFECT_PARAMS = listOf(
     ParamDef("Film grain", 0f..1f, 0f, { it.grain }, { p, v -> p.copy(grain = v) }, ::plainPct),
     ParamDef("Grain size", 0.6f..4f, 1.6f, { it.grainSize }, { p, v -> p.copy(grainSize = v) }, { "%.1f".format(it) }),
+    ParamDef("Gate weave", 0f..1f, 0f, { it.weave }, { p, v -> p.copy(weave = v) }, ::plainPct),
+    ParamDef("Film flicker", 0f..1f, 0f, { it.flicker }, { p, v -> p.copy(flicker = v) }, ::plainPct),
     ParamDef("Halation", 0f..1f, 0f, { it.halation }, { p, v -> p.copy(halation = v) }, ::plainPct),
     ParamDef("Bloom", 0f..1f, 0f, { it.bloom }, { p, v -> p.copy(bloom = v) }, ::plainPct),
     ParamDef("Anamorphic flare", 0f..1f, 0f, { it.anamorphic }, { p, v -> p.copy(anamorphic = v) }, ::plainPct),
@@ -838,6 +840,17 @@ fun FocusPanel(vm: EditorViewModel) {
             ValueSlider("Background blur", "${(blur * 100).roundToInt()}", blur, 0.05f..1f, onFinished = { vm.setFocusBlur(blur) }) { blur = it }
             Row(Modifier.padding(start = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0.3f to "f/2.8", 0.6f to "f/1.8", 0.9f to "f/1.2").forEach { (v, l) -> Pill(l, kotlin.math.abs(blur - v) < 0.02f) { blur = v; vm.setFocusBlur(v) } }
+            }
+            if (vm.project?.isPhoto != true) {
+                Text(
+                    if (vm.hasRack) "Rack focus is set around the playhead. Pick again to move it here." else "Rack focus: move the playhead to where the focus should shift, then pick the second subject.",
+                    fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp),
+                )
+                Row(Modifier.padding(start = 14.dp, top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Rack to People", false) { vm.rackFocus(com.cineforge.app.engine.MaskType.PEOPLE) }
+                    Pill("Rack to tapped object", false) { vm.rackFocus(com.cineforge.app.engine.MaskType.OBJECT) }
+                    Pill("Rack to subject", false) { vm.rackFocus(com.cineforge.app.engine.MaskType.SUBJECT) }
+                }
             }
         }
     }

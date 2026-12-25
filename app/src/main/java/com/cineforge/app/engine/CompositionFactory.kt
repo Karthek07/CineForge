@@ -57,7 +57,9 @@ object CompositionFactory {
         val sequences = mutableListOf(main)
         // Sound overlaps like the picture: the outgoing shot's sound runs on under the incoming one.
         CrossAudio.handleSequence(project, cross, total * 1000L) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }?.let { sequences.add(it) }
-        project.audio.forEach { a -> audioSequence(a, total)?.let { sequences.add(it) } }
+        val act = if (project.duckMusic) SoundDesign.activity(project, total) else null
+        project.audio.forEach { a -> audioSequence(a, total, if (a.kind == AudioClip.KIND_MUSIC) act else null, project.duckDb)?.let { sequences.add(it) } }
+        if (project.transitionSfx > 0) sfxSequence(project, total)?.let { sequences.add(it) }
         // Overlay videos keep their sound (an audio-only sequence placed at the overlay's start).
         project.overlays.filter { !it.clip.isImage && it.clip.hasAudio && it.clip.volume > 0.001f }.forEach { o ->
             val a = AudioClip(
@@ -112,8 +114,15 @@ object CompositionFactory {
         val audio = mutableListOf<AudioProcessor>()
         val env = CrossAudio.mainEnvelope(c, cross)
         if (env != null) audio.add(GainProcessor(env))
-        else if (c.volume < 0.999f) {
-            audio.add(GainProcessor(DefaultGainProvider.Builder(c.volume.coerceIn(0f, 1f)).build()))
+        else if (!c.isImage && c.hasAudio) {
+            // Click-free cuts: 12 ms fades at both ends of every clip.
+            val vol = c.volume.coerceIn(0f, 1f)
+            val lenUs = c.lengthMs * 1000L
+            val f = 12_000L.coerceAtMost(lenUs / 4)
+            audio.add(GainProcessor(DefaultGainProvider.Builder(vol)
+                .addFadeAt(0L, f, DefaultGainProvider.FadeProvider { i, d -> vol * i.toFloat() / d.toFloat() })
+                .addFadeAt(lenUs - f, f, DefaultGainProvider.FadeProvider { i, d -> vol * (1f - i.toFloat() / d.toFloat()) })
+                .build()))
         }
         val b = EditedMediaItem.Builder(mi)
             .setDurationUs(c.sourceDurationMs * 1000L)
@@ -124,7 +133,48 @@ object CompositionFactory {
         return b.build()
     }
 
-    private fun audioSequence(a: AudioClip, totalMs: Long): EditedMediaItemSequence? {
+    /** Synthesised whoosh (and low hit) centred on every transition's cut. */
+    private fun sfxSequence(p: Project, totalMs: Long): EditedMediaItemSequence? {
+        val ctx = appContext ?: return null
+        val byClip = p.prunedTransitions().associateBy { it.clipId }
+        val cuts = mutableListOf<Pair<Long, Boolean>>()
+        var start = 0L
+        p.clips.forEachIndexed { i, c ->
+            if (i > 0) byClip[c.id]?.let { t ->
+                val ty = TransitionType.of(t.type)
+                val heavy = ty == TransitionType.DIP || ty == TransitionType.SEAMLESS_PUSH || ty == TransitionType.FLARE_WIPE
+                cuts += (start * 1000L) to heavy
+            }
+            start += c.lengthMs
+        }
+        if (cuts.isEmpty()) return null
+        val whoosh = SoundDesign.sfx(ctx, "whoosh")
+        val hit = SoundDesign.sfx(ctx, "hit")
+        val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+        var at = 0L
+        val totalUs = totalMs * 1000L
+        for ((cut, heavy) in cuts) {
+            val s0 = cut - SoundDesign.SFX_PEAK_US
+            if (s0 < at || s0 + SoundDesign.SFX_LEN_US > totalUs) continue
+            if (s0 - at > 1_000L) seq.addGap(s0 - at)
+            val f = if (p.transitionSfx >= 2 && heavy) hit else whoosh
+            seq.addItem(
+                EditedMediaItem.Builder(MediaItem.fromUri(android.net.Uri.fromFile(f)))
+                    .setDurationUs(SoundDesign.SFX_LEN_US)
+                    .setEffects(Effects(listOf<AudioProcessor>(GainProcessor(DefaultGainProvider.Builder(0.55f).build())), emptyList()))
+                    .build(),
+            )
+            at = s0 + SoundDesign.SFX_LEN_US
+        }
+        if (at == 0L) return null
+        if (totalUs - at > 1_000L) seq.addGap(totalUs - at)
+        return seq.build()
+    }
+
+    /** Set once by the app (synthesised sounds live in its cache). */
+    @Volatile var appContext: android.content.Context? = null
+
+    private fun audioSequence(a: AudioClip, totalMs: Long, act: BooleanArray? = null, duckDb: Float = -12f): EditedMediaItemSequence? {
         val offset = a.offsetMs.coerceIn(0L, totalMs)
         val available = totalMs - offset
         if (available < 100L) return null
@@ -148,9 +198,12 @@ object CompositionFactory {
             .setStartPositionMs(a.startMs)
             .setEndPositionMs(end)
             .build()
+        val provider: GainProcessor.GainProvider = if (act != null)
+            SoundDesign.DuckGain(vol, len * 1000L, if (fadeIn > 50L) fadeIn * 1000L else 0L, if (fadeOut > 50L) fadeOut * 1000L else 0L, act, offset, duckDb)
+        else gain.build()
         val item = EditedMediaItem.Builder(MediaItem.Builder().setUri(a.uri).setClippingConfiguration(clip).build())
             .setDurationUs(a.sourceDurationMs * 1000L)
-            .setEffects(Effects(listOf<AudioProcessor>(GainProcessor(gain.build())), emptyList()))
+            .setEffects(Effects(listOf<AudioProcessor>(GainProcessor(provider)), emptyList()))
             .build()
 
         val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))

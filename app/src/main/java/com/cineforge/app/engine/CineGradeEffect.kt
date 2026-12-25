@@ -239,7 +239,16 @@ internal class CineGradeShaderProgram(
             ensureCurves(p.curves)
             val masks = p.masks.filter { it.active }.take(MAX_MASKS)
             val maxBlur = masks.maxOfOrNull { (-it.sharpness).coerceAtLeast(0f) } ?: 0f
-            val blurTex = if (maxBlur > 0.002f) renderBlur(inputTexId, maxBlur) else 0
+            val liveSlots = ensureLive(masks, inputTexId)
+            val raster = ensureRasters(masks)
+            // A blurred-outside AI mask (Cinematic focus): blur only the background, so the sharp
+            // subject never bleeds into it as a halo.
+            val pmSlot = if (maxBlur > 0.002f) masks.indices.firstOrNull { i ->
+                val m = masks[i]
+                m.sharpness < -0.002f && m.kind.isRaster && ((liveSlots[i] && liveTex != 0) || (m.raster != null && raster))
+            } else null
+            val pm = pmSlot?.let { i -> Triple(if (liveSlots[i]) liveTex else rasterTex[0], i, masks[i].invert) }
+            val blurTex = if (maxBlur > 0.002f) renderBlur(inputTexId, maxBlur, pm) else 0
             val streakTex = if (p.lightStreaks > 0.001f) renderStreak(inputTexId) else 0
 
             program.use()
@@ -259,10 +268,9 @@ internal class CineGradeShaderProgram(
             f("uBlurOn", if (blurTex != 0) 1f else 0f)
             f("uAspect", width.toFloat() / height)
             f("uMaskN", masks.size.toFloat())
-            val liveSlots = ensureLive(masks, inputTexId)
             program.use()
             val anyLive = liveSlots.any { it } && liveTex != 0
-            val raster = ensureRasters(masks)
+            f("uBlurPm", if (pm != null && blurTex != 0) 1f else 0f)
             f("uRasterOn", if (raster || anyLive) 1f else 0f)
             program.setSamplerTexIdUniform("uMaskTex", if (raster) rasterTex[0] else curveTex, 6)
             program.setSamplerTexIdUniform("uMaskTex2", if (raster) rasterTex[1] else curveTex, 7)
@@ -317,6 +325,12 @@ internal class CineGradeShaderProgram(
             f("uLutAmt", if (!hasLut) 0f else p.lutAmount)
             f("uLutSize", lutSize.toFloat())
             f("uGrain", p.grain)
+            // Film projection: smooth, never-repeating drift and flicker from layered sines of the frame time.
+            val ts = presentationTimeUs / 1_000_000.0
+            fun wob(a: Double, b: Double, c: Double) = (kotlin.math.sin(ts * a) * 0.5 + kotlin.math.sin(ts * b + 1.7) * 0.3 + kotlin.math.sin(ts * c + 4.1) * 0.2).toFloat()
+            val wv = p.weave.coerceIn(0f, 1f)
+            vec2("uWeave", wv * 0.0016f * wob(5.1, 13.7, 31.3), wv * 0.0024f * wob(4.3, 11.9, 27.1))
+            f("uFlicker", 1f + p.flicker.coerceIn(0f, 1f) * 0.06f * wob(17.0, 23.3, 41.9))
             f("uGrainSize", p.grainSize)
             f("uHalation", p.halation)
             f("uBloom", p.bloom)
@@ -346,6 +360,10 @@ internal class CineGradeShaderProgram(
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e, presentationTimeUs)
         }
+    }
+
+    private fun vec2(name: String, a: Float, b: Float) {
+        try { program.setFloatsUniform(name, floatArrayOf(a, b)) } catch (e: Exception) { /* optimised away */ }
     }
 
     private fun vec(name: String, a: Float, b: Float, c: Float, d: Float, pr: GlProgram = program) {
@@ -440,7 +458,8 @@ internal class CineGradeShaderProgram(
      * identical in the 1080p preview and the 4K/8K export, and is smooth when upsampled.
      * Returns the blurred texture (linear light) or 0.
      */
-    private fun renderBlur(inputTexId: Int, amount: Float): Int {
+    /** [pm] = (texture, slot, invert) of the mask whose outside is blurred background-only, or null. */
+    private fun renderBlur(inputTexId: Int, amount: Float, pm: Triple<Int, Int, Boolean>? = null): Int {
         val saved = IntArray(1)
         val vp = IntArray(4)
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
@@ -466,6 +485,11 @@ internal class CineGradeShaderProgram(
             f("uEnc", if (level == 2 && !useHdr) 1f else 0f, downProgram)
             f("uHdr", if (useHdr) 1f else 0f, downProgram)
             f("uHdrWhite", holder.hdrWhite, downProgram)
+            val usePm = pm != null && level == 2
+            f("uPm", if (usePm) 1f else 0f, downProgram)
+            downProgram.setSamplerTexIdUniform("uPmTex", if (pm != null) pm.first else srcTex, 1)
+            downProgram.setFloatsUniform("uPmSel", FloatArray(4) { if (pm != null && it == pm.second) 1f else 0f })
+            f("uPmInv", if (pm?.third == true) 1f else 0f, downProgram)
             quad(downProgram)
             srcTex = pyrTex[level]; srcW = pyrW[level]; srcH = pyrH[level]
             level++
@@ -654,17 +678,31 @@ uniform float uLin;
 uniform float uEnc;
 uniform float uHdr;
 uniform float uHdrWhite;
+// Background-only blur (no halo around a kept-sharp subject): each tap weighted by the mask.
+uniform float uPm;
+uniform sampler2D uPmTex;
+uniform vec4 uPmSel;
+uniform float uPmInv;
 varying vec2 vTexCoords;
 vec3 lin(vec3 c) { return uHdr > 0.5 ? max(c, 0.0) / uHdrWhite : pow(max(c, 0.0), vec3(2.2)); }
+float pmW(vec2 uv) {
+  float r = smoothstep(0.35, 0.65, dot(texture2D(uPmTex, vec2(uv.x, 1.0 - uv.y)), uPmSel));
+  return uPmInv > 0.5 ? 1.0 - r : r;
+}
+vec4 tap(vec2 uv) {
+  vec4 c = texture2D(uTex, uv);
+  if (uLin > 0.5) {
+    c.rgb = lin(c.rgb);
+    c.a = 1.0;
+    if (uPm > 0.5) { float w = pmW(uv); c = vec4(c.rgb * w, w); }
+  }
+  return c;
+}
 void main() {
-  vec3 a = texture2D(uTex, vTexCoords + vec2(-uTexel.x, -uTexel.y)).rgb;
-  vec3 b = texture2D(uTex, vTexCoords + vec2( uTexel.x, -uTexel.y)).rgb;
-  vec3 c = texture2D(uTex, vTexCoords + vec2(-uTexel.x,  uTexel.y)).rgb;
-  vec3 d = texture2D(uTex, vTexCoords + vec2( uTexel.x,  uTexel.y)).rgb;
-  if (uLin > 0.5) { a = lin(a); b = lin(b); c = lin(c); d = lin(d); }
-  vec3 o = (a + b + c + d) * 0.25;
-  if (uEnc > 0.5) o = pow(max(o, 0.0), vec3(1.0 / 2.2));
-  gl_FragColor = vec4(o, 1.0);
+  vec4 o = (tap(vTexCoords + vec2(-uTexel.x, -uTexel.y)) + tap(vTexCoords + vec2(uTexel.x, -uTexel.y))
+          + tap(vTexCoords + vec2(-uTexel.x, uTexel.y)) + tap(vTexCoords + vec2(uTexel.x, uTexel.y))) * 0.25;
+  if (uEnc > 0.5) o.rgb = pow(max(o.rgb, 0.0), vec3(1.0 / 2.2));
+  gl_FragColor = o;
 }
 """
 
@@ -675,16 +713,16 @@ uniform vec2 uStep;
 uniform float uSigma;
 varying vec2 vTexCoords;
 void main() {
-  vec3 acc = vec3(0.0);
+  vec4 acc = vec4(0.0);
   float ws = 0.0;
   float k = 1.0 / (2.0 * uSigma * uSigma);
   for (int i = -12; i <= 12; i++) {
     float x = float(i);
     float w = exp(-x * x * k);
-    acc += texture2D(uTex, vTexCoords + uStep * x).rgb * w;
+    acc += texture2D(uTex, vTexCoords + uStep * x) * w;
     ws += w;
   }
-  gl_FragColor = vec4(acc / ws, 1.0);
+  gl_FragColor = acc / ws;
 }
 """
 
@@ -863,6 +901,9 @@ uniform sampler2D uLiveTex;   // live AI masks in videos (one channel per slot)
 uniform vec4 uLiveSel;
 uniform vec4 uMSharp;
 uniform vec4 uMBlur;
+uniform float uBlurPm;
+uniform vec2 uWeave;      // gate weave offset this frame
+uniform float uFlicker;   // exposure gain this frame (1 = none)
 
 const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
 
@@ -1206,14 +1247,14 @@ vec3 lut3d(vec3 c) {
 }
 
 void main() {
-  vec2 uv = vTexCoords;
+  vec2 uv = clamp(vTexCoords + uWeave, vec2(0.0), vec2(1.0));
   if (uBypass > 0.5) {
     gl_FragColor = vec4(texture2D(uTexSampler, uv).rgb, 1.0);
     return;
   }
 
   vec3 wb = vec3(1.0 + uTemp * 0.2, 1.0 - uTint * 0.15, 1.0 - uTemp * 0.2);
-  vec3 gain = wb / dot(wb, LW) * exp2(uExposure);
+  vec3 gain = wb / dot(wb, LW) * exp2(uExposure) * uFlicker;
 
   // Sample (with optional lens chromatic aberration)
   vec3 c;
@@ -1251,8 +1292,10 @@ void main() {
   if (uBlurOn > 0.5) {
     bw = clamp(dot(W, uMBlur), 0.0, 1.0);
     if (bw > 0.001) {
-      vec3 bl = texture2D(uBlur, uv).rgb;
+      vec4 b4 = texture2D(uBlur, uv);
+      vec3 bl = b4.rgb;
       if (uHdr < 0.5) bl = pow(max(bl, 0.0), vec3(2.2));  // SDR blur is stored gamma-encoded (8-bit)
+      if (uBlurPm > 0.5) bl = bl / max(b4.a, 0.03);         // background-only (premultiplied) blur
       d = pow(max(mix(lin, bl, bw) * gain, 0.0), vec3(1.0 / 2.2));
     }
   }

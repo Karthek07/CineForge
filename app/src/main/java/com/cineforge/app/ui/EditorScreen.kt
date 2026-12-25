@@ -722,6 +722,12 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
                             ToolItem("Clip volume", Glyph.VOLUME, enabled = hasClips) { clipTool(Tool.CLIP_VOLUME) },
                             ToolItem("AI Sound", Glyph.AI, onClick = onAi),
+                            ToolItem(if (vm.project?.duckMusic == true) "Duck: on" else "Duck: off", Glyph.VOLUME, enabled = hasClips) {
+                                vm.setDuckMusic(vm.project?.duckMusic != true)
+                            },
+                            ToolItem(when (vm.project?.transitionSfx ?: 0) { 1 -> "Whoosh"; 2 -> "Whoosh+hit"; else -> "Sfx: off" }, Glyph.MUSIC, enabled = hasClips) {
+                                vm.cycleTransitionSfx()
+                            },
                         )),
                     ),
                 )

@@ -380,3 +380,10 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Owner: app closes on open. Crash happens before the report dialog can show.
 - `AmaruduApp` (manifest android:name) installs CrashLog in attachBaseContext (before content providers / library init). MainActivity: if a CRASH report is pending, shows `SafeReport` (Share / Open Amarudu) WITHOUT creating the ViewModel; onStop only saves if the VM was used.
 - BuildConfigInfo.VERSION is now read from the package (was hard-coded "5.3" — earlier "5.3" reports were really newer builds).
+
+## v6.3 (versionCode 58): rack focus, halo-free focus blur, sound design, film texture
+- Halo-free: renderBlur(…, pm) — DOWN_SHADER level 2 weights taps by the focus mask (raster/live texture channel, inverted per mask.invert) and stores alpha; BLUR_SHADER blurs vec4; main shader divides rgb/alpha when uBlurPm. ensureLive/ensureRasters now run before the blur.
+- Rack focus: VM.rackFocus(target) adds mask FOCUS_NAME_2 and opacity keyframes (A 1→0, B 0→1) on the playhead clip over 1.2 s; Object via tap (pendingRackMs). FocusPanel buttons (videos).
+- Film texture: GradeParams.weave / flicker; shader uWeave uv offset + uFlicker gain from layered sines of time. Effects sliders "Gate weave", "Film flicker"; Period Classic + Noir use them; lookOnto copies them.
+- Sound: `engine/SoundDesign.kt` — analyze() decodes clip audio → RMS/50 ms (cache by uri); activity() → timeline voice activity (−38 dBFS & 2× floor, gaps ≤ 0.5 s bridged); DuckGain provider (look-ahead 250 ms, release ~600 ms) on music items when Project.duckMusic (duckDb −12). Synthesised whoosh / hit WAVs (cache/sfx) placed with the peak on each transition cut (Project.transitionSfx 0/1/2). Every clip without a cross transition gets 12 ms declick fades. Toggles in the Audio dock section.
+- NEXT: cut to the beat; restyle remaining old panels.

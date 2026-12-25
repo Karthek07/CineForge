@@ -204,6 +204,11 @@ data class Project(
     val outro: Transition? = null,
     /** A photo edit (one still, graded and saved as a photo) instead of a video. */
     val isPhoto: Boolean = false,
+    /** Music ducks (gets quieter) while the video's own sound — voices — plays. */
+    val duckMusic: Boolean = false,
+    val duckDb: Float = -12f,
+    /** Synthesised transition sounds: 0 off, 1 whoosh, 2 whoosh + low hit. */
+    val transitionSfx: Int = 0,
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 

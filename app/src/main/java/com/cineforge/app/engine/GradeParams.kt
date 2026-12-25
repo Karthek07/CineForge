@@ -43,6 +43,9 @@ data class GradeParams(
     val flareY: Float = 0.35f,
     /** Automatic streaks from every point light (night scenes), 0..1. */
     val lightStreaks: Float = 0f,
+    /** Film projection: gate weave (the frame drifts a hair, 0..1) and exposure flicker (0..1). */
+    val weave: Float = 0f,
+    val flicker: Float = 0f,
     val mist: Float = 0f,         // 0..1  (Black Pro-Mist style diffusion)
     val fade: Float = 0f,         // 0..1  (matte blacks)
     val vignette: Float = 0f,     // 0..1

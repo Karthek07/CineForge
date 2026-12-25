@@ -145,6 +145,7 @@ sealed interface Selection {
 }
 
 const val FOCUS_NAME = "Cinematic focus"
+const val FOCUS_NAME_2 = "Cinematic focus 2"
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -155,6 +156,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val holder = ParamsHolder()
     init {
         holder.appContext = app.applicationContext
+        CompositionFactory.appContext = app.applicationContext
         // A live AI mask (videos) finished in the background: show it on the paused frame.
         holder.onLiveMask = { viewModelScope.launch(Dispatchers.Main) { redraw() } }
         LutLibrary.assets = app.assets
@@ -715,6 +717,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun rebuild(seekTo: Long? = null) {
         val p0 = project ?: return
         if (p0.isPhoto) { syncHolder(p0); photoDirty++; return }  // photos render themselves (PhotoRenderer)
+        if (p0.duckMusic) analyzeClipSound()
         val p = playable(p0)
         syncHolder(p)
         holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
@@ -1620,7 +1623,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             exposure = look.exposure * k.colour, highlights = look.highlights * k.colour,
             temperature = look.temperature * k.colour, tint = look.tint * k.colour, saturation = look.saturation * k.colour,
             shadowHue = look.shadowHue, shadowAmt = look.shadowAmt * k.colour, highHue = look.highHue, highAmt = look.highAmt * k.colour,
-            chromatic = look.chromatic, lightStreaks = look.lightStreaks,
+            chromatic = look.chromatic, lightStreaks = look.lightStreaks, weave = look.weave, flicker = look.flicker,
         )).copy(bloom = k.glow, halation = k.halation, mist = k.mist, vignette = k.vignette, grain = k.grain,
             bars = if (k.bars) (if (look.bars > 0f) look.bars else 2.39f) else 0f,
             anamorphic = look.anamorphic, anaTint = look.anaTint)
@@ -1959,6 +1962,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         pickingObject = false
         if (project?.isPhoto != true) {
             // Videos: the tap seeds the tracker; the object is then followed from frame to frame.
+            pendingRackMs?.let { dur ->
+                pendingRackMs = null
+                val a = params.masks.firstOrNull { it.name == FOCUS_NAME }
+                if (a != null) { makeRack(a, focusMask(MaskType.OBJECT, -a.sharpness).copy(name = FOCUS_NAME_2, cx = x, cy = y), dur); return }
+            }
             val fb = pendingFocusBlur
             pendingFocusBlur = null
             val m = if (fb != null) focusMask(MaskType.OBJECT, fb).copy(cx = x, cy = y) else Mask.create(MaskType.OBJECT).copy(cx = x, cy = y)
@@ -3027,6 +3035,29 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setClipSpeed(id: String, speed: Float) = updateClip(id) { it.copy(speed = speed.coerceIn(0.25f, 4f)) }
 
+    // ---- sound design
+    fun setDuckMusic(on: Boolean) {
+        val p = project ?: return
+        commit(p.copy(duckMusic = on), rebuild = true)
+        if (on) analyzeClipSound()
+    }
+
+    fun cycleTransitionSfx() {
+        val p = project ?: return
+        commit(p.copy(transitionSfx = (p.transitionSfx + 1) % 3), rebuild = true)
+    }
+
+    /** Measures every clip's own sound in the background (for ducking), then rebuilds the preview. */
+    fun analyzeClipSound() {
+        val p = project ?: return
+        val todo = p.clips.filter { !it.isImage && it.hasAudio && com.cineforge.app.engine.SoundDesign.levels[it.uri] == null }.map { it.uri }.distinct()
+        if (todo.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { todo.forEach { com.cineforge.app.engine.SoundDesign.analyze(ctx, it) } }
+            rebuild()
+        }
+    }
+
     fun setRampPreset(id: String, preset: Int) = updateClip(id) { it.copy(rampPreset = preset) }
 
     // ---- Cinematic focus: AI background blur (the "Cinematic focus" mask)
@@ -3057,14 +3088,49 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         Mask.create(t).copy(invert = true, name = FOCUS_NAME, exposure = 0f, sharpness = -blur.coerceIn(0.05f, 1f), feather = 0.12f)
 
     fun setFocusBlur(blur: Float) {
-        val m = params.masks.firstOrNull { it.name == FOCUS_NAME } ?: return
-        updateMask(m.id) { it.copy(sharpness = -blur.coerceIn(0.05f, 1f)) }
+        params.masks.filter { it.name == FOCUS_NAME || it.name == FOCUS_NAME_2 }.forEach { m ->
+            updateMask(m.id) { it.copy(sharpness = -blur.coerceIn(0.05f, 1f)) }
+        }
     }
 
     fun clearCinematicFocus() {
         lastGradeUndoAt = 0L
-        update(params.copy(masks = params.masks.filterNot { it.name == FOCUS_NAME }))
+        update(params.copy(masks = params.masks.filterNot { it.name == FOCUS_NAME || it.name == FOCUS_NAME_2 }))
     }
+
+    // ---- Rack focus: the focus moves from the current subject to a second one around the playhead
+    private var pendingRackMs: Long? = null
+
+    /** Moves the focus from the Cinematic focus subject to [target] over [durationMs], centred on the playhead. */
+    fun rackFocus(target: MaskType, durationMs: Long = 1200L) {
+        val p = project ?: return
+        if (p.isPhoto) return
+        val a = params.masks.firstOrNull { it.name == FOCUS_NAME } ?: run { message = "Set the first focus (Subject, People or an object) first."; return }
+        val others = params.masks.filterNot { it.name == FOCUS_NAME_2 }
+        if (others.size >= MAX_MASKS) { message = "Remove a mask first (up to $MAX_MASKS)"; return }
+        if (target == MaskType.OBJECT) { pendingRackMs = durationMs; pickingObject = true; return }
+        makeRack(a, focusMask(target, -a.sharpness).copy(name = FOCUS_NAME_2), durationMs)
+    }
+
+    private fun makeRack(a: Mask, b: Mask, durationMs: Long) {
+        val p = project ?: return
+        val c = p.clips.firstOrNull { playheadInside(it) } ?: return
+        val start = p.startMsOf(c.id) ?: return
+        val local = (positionMs - start).coerceIn(0L, c.lengthMs)
+        val t0 = c.sourceUsAt((local - durationMs / 2).coerceIn(0L, c.lengthMs))
+        val t1 = c.sourceUsAt((local + durationMs / 2).coerceIn(0L, c.lengthMs))
+        lastGradeUndoAt = 0L
+        update(params.copy(masks = params.masks.filterNot { it.name == FOCUS_NAME_2 } + b))
+        val ids = setOf(maskTrackId(a.id, "opacity"), maskTrackId(b.id, "opacity"))
+        updateClip(c.id) { cc ->
+            cc.copy(keyframes = cc.keyframes.filterNot { it.id in ids } +
+                KeyTrack(maskTrackId(a.id, "opacity"), listOf(Keyframe(t0, 1f, Ease.SMOOTH), Keyframe(t1, 0f, Ease.SMOOTH))) +
+                KeyTrack(maskTrackId(b.id, "opacity"), listOf(Keyframe(t0, 0f, Ease.SMOOTH), Keyframe(t1, 1f, Ease.SMOOTH))))
+        }
+        message = "Rack focus set: the focus moves to the second subject over ${"%.1f".format(durationMs / 1000f)} s around the playhead."
+    }
+
+    val hasRack: Boolean get() = params.masks.any { it.name == FOCUS_NAME_2 }
 
     val focusMask: Mask? get() = params.masks.firstOrNull { it.name == FOCUS_NAME }
 
