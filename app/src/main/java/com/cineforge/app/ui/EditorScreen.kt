@@ -726,6 +726,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     listOf(
                         Sec("Edit", Glyph.SPLIT, listOf(
                             ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
+                            ToolItem("Make it a movie", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.MOVIE) },
                             ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
                             ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { clipTool(Tool.CLIP_TRIM) },
                             ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { clipTool(Tool.CLIP_SPEED) },
@@ -745,6 +746,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Freeze frame", Glyph.PAUSE, enabled = hasClips) { onTool(Tool.FREEZE) },
                         )),
                         Sec("Story", Glyph.CINEMA, listOf(
+                            ToolItem("Make it a movie", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.MOVIE) },
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
                             ToolItem("Titles", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TITLES) },
                             ToolItem("Trailer", Glyph.PLAY, enabled = hasClips) { onTool(Tool.TRAILER) },
@@ -947,6 +949,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.LOOK_STILL -> PanelShell(title, reset, onDone) { LookStillPanel(vm) }
         Tool.FREEZE -> PanelShell(title, null, onDone) { FreezePanel(vm) }
         Tool.AUTOGRADE -> PanelShell(title, null, onDone) { AutoGradePanel(vm) }
+        Tool.MOVIE -> PanelShell(title, null, onDone) { MoviePanel(vm) }
         Tool.DENOISE -> PanelShell(title, reset, onDone) { DenoisePanel(vm) }
         Tool.RELIGHT -> PanelShell(title, reset, onDone) { RelightPanel(vm) }
         Tool.SKIN -> PanelShell(title, reset, onDone) { SkinPanel(vm) }

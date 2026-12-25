@@ -214,3 +214,57 @@ fun AutoGradePanel(vm: EditorViewModel) {
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
     }
 }
+
+/** Make it a movie: one tap from clips (+ song) to a finished, graded, titled film. */
+@Composable
+fun MoviePanel(vm: EditorViewModel) {
+    val p = vm.project ?: return
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) vm.addAudio(u, com.cineforge.app.model.AudioClip.KIND_MUSIC)
+    }
+    val onAddMusic = { picker.launch(arrayOf("audio/*")) }
+    val hasMusic = p.audio.any { it.kind == com.cineforge.app.model.AudioClip.KIND_MUSIC }
+    var genre by remember { mutableStateOf(com.cineforge.app.engine.AutoGrade.Genre.BLOCKBUSTER) }
+    var len by remember { mutableIntStateOf(0) }
+    var pace by remember { mutableIntStateOf(1) }
+    var title by remember { mutableStateOf(p.name.uppercase()) }
+    var director by remember { mutableStateOf("") }
+    var stab by remember { mutableStateOf(true) }
+    var blur by remember { mutableStateOf(true) }
+    var credits by remember { mutableStateOf(true) }
+    var bars by remember { mutableStateOf(true) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Text("Picks your best moments, cuts them to the music, steadies shaky shots, adds film motion blur, grades everything in the style you choose, and adds an opening title and end credits. It becomes a new project; this one stays as it is.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+        Row(Modifier.padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasMusic) Text("♪ Using your music track", fontSize = 12.sp, color = White, modifier = Modifier.padding(top = 6.dp))
+            else Pill("Add a song (recommended)", false) { onAddMusic() }
+        }
+        Text("Style", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.cineforge.app.engine.AutoGrade.Genre.entries.forEach { g -> Pill(g.label, genre == g) { genre = g } }
+        }
+        Text("Length", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf((if (hasMusic) "Whole song" else "45 s") to 0, "30 s" to 30, "60 s" to 60, "90 s" to 90, "2 min" to 120).forEach { (n, v) -> Pill(n, len == v) { len = v } }
+        }
+        Text("Pace", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Calm" to 0, "Balanced" to 1, "Energetic" to 2).forEach { (n, v) -> Pill(n, pace == v) { pace = v } }
+        }
+        OutlinedTextField(value = title, onValueChange = { title = it }, placeholder = { Text("Film title", fontSize = 13.sp) }, singleLine = true,
+            colors = bwFieldColors(), modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp))
+        OutlinedTextField(value = director, onValueChange = { director = it }, placeholder = { Text("Your name (for the credits)", fontSize = 13.sp) }, singleLine = true,
+            colors = bwFieldColors(), modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Steady shaky shots", stab) { stab = !stab }
+            Pill("Film motion blur", blur) { blur = !blur }
+            Pill("End credits", credits) { credits = !credits }
+            Pill("2.39 bars", bars) { bars = !bars }
+        }
+        Row(Modifier.padding(start = 18.dp, top = 14.dp)) {
+            Pill(vm.movieBusy ?: "Make my movie", false) { if (vm.movieBusy == null) vm.makeMovie(genre, len, pace, title, director, stab, blur, credits, bars) }
+        }
+        Text("Takes about a minute (longer with many clips). Everything stays editable afterwards.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+    }
+}

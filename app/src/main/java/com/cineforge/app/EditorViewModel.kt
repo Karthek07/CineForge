@@ -3748,12 +3748,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         gradeBusy = "Looking at your shots…"
         viewModelScope.launch {
             try {
+                autoGradeNow(genre, strength, bars, finish) { gradeBusy = it }
+            } catch (e: Throwable) {
+                CrashLog.error("autograde", e); message = "Auto grade didn't work: ${e.message ?: e.javaClass.simpleName}"
+            } finally { gradeBusy = null }
+        }
+    }
+
+    private suspend fun autoGradeNow(genre: com.cineforge.app.engine.AutoGrade.Genre, strength: Float, bars: Boolean, finish: Boolean, progress: (String) -> Unit) {
+        val p = project ?: return
+            run {
                 val todo = p.clips.filter { !shotCache.containsKey(shotKey(it)) }
                 todo.forEachIndexed { i, c ->
-                    gradeBusy = "Looking at your shots… ${i + 1}/${todo.size}"
+                    progress("Looking at your shots… ${i + 1}/${todo.size}")
                     shotCache[shotKey(c)] = withContext(Dispatchers.IO) { com.cineforge.app.engine.AutoGrade.analyze(ctx, c) }
                 }
-                val cur = project ?: return@launch
+                val cur = project ?: return
                 val scenes = HashMap<String, com.cineforge.app.engine.AutoGrade.Scene>()
                 val clips = cur.clips.map { c ->
                     val s = shotCache[shotKey(c)] ?: return@map c
@@ -3767,15 +3777,153 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val base = com.cineforge.app.engine.AutoGrade.combine(GradeParams(), com.cineforge.app.engine.AutoGrade.look(genre, com.cineforge.app.engine.AutoGrade.Scene.DAY, finish), strength, bars, cur.grade)
                 lastGradeUndoAt = 0L
                 commit(cur.copy(clips = clips, grade = base, autoGenre = genre.name, autoStrength = strength, autoBars = bars, autoFinish = finish), rebuild = false)
-                syncHolder(project ?: return@launch)
+                syncHolder(project ?: return)
                 redraw()
                 autoScenes = scenes
                 val nNight = scenes.values.count { it == com.cineforge.app.engine.AutoGrade.Scene.NIGHT }
                 val nGold = scenes.values.count { it == com.cineforge.app.engine.AutoGrade.Scene.GOLDEN }
                 message = "${genre.label} grade on ${clips.size} clips" + (if (nNight + nGold > 0) " ($nGold golden hour, $nNight night shots adapted)" else "") + ". Undo to go back."
+            }
+    }
+
+    // ---------------------------------------------------------------- make it a movie
+    var movieBusy by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * One tap from clips (+ the project's song) to a finished film, as a NEW project: best moments cut to the
+     * beat, opening title, end credits, shaky shots stabilised, film motion blur, Auto Grade in [genre],
+     * the song mixed under voices with fades. Your project stays as it is.
+     */
+    fun makeMovie(genre: com.cineforge.app.engine.AutoGrade.Genre, lengthSec: Int, pace: Int, title: String, director: String,
+                  stabilize: Boolean, motionBlur: Boolean, credits: Boolean, bars: Boolean) {
+        val p = project ?: return
+        if (movieBusy != null) return
+        val sources = p.clips.filter { !it.isImage }.distinctBy { it.uri }
+        if (sources.isEmpty()) { message = "Add your video clips first."; return }
+        movieBusy = "Finding the best moments…"
+        viewModelScope.launch {
+            try {
+                val music = p.audio.firstOrNull { it.kind == AudioClip.KIND_MUSIC }
+                val sc = HashMap<String, FloatArray>()
+                sources.forEachIndexed { i, c ->
+                    movieBusy = "Finding the best moments… ${i + 1}/${sources.size}"
+                    sc[c.uri] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AutoEdit.score(ctx, c) }
+                }
+                // ---- the cut: on the beat when there's a song, otherwise at a steady film pace
+                movieBusy = "Cutting…"
+                val creditLen = if (credits) 9000L else 0L
+                val slots = ArrayList<Long>()
+                val beats = music?.let { withContext(Dispatchers.IO) { com.cineforge.app.engine.SoundDesign.beats(ctx, it.uri) } }
+                val songLen = music?.let { it.lengthMs } ?: 0L
+                val want = when {
+                    lengthSec > 0 -> lengthSec * 1000L
+                    music != null -> songLen
+                    else -> 45_000L
+                }
+                val picEnd = (if (music != null) minOf(want, songLen) else want) - creditLen
+                if (beats != null && music != null) {
+                    val bt = beats.timesSec.map { (it * 1000 - music.startMs).toLong() }.filter { it in 0..picEnd }
+                    val pattern = when (pace) { 0 -> intArrayOf(8, 8, 4); 2 -> intArrayOf(2, 2, 1, 2, 4); else -> intArrayOf(4, 4, 2, 4, 8) }
+                    var prev = 0L; var bi = bt.indexOfFirst { it >= 2500 }.coerceAtLeast(0); var k = 0
+                    while (bi in bt.indices) { val b = bt[bi]; if (b - prev >= 450) { slots += b - prev; prev = b }; bi += pattern[k++ % pattern.size] }
+                    if (picEnd - prev > 600) slots += picEnd - prev
+                } else {
+                    val len = when (pace) { 0 -> 3600L; 2 -> 1400L; else -> 2300L }
+                    var t = 0L; var k = 0
+                    while (t < picEnd - 600) { val l = if (k == 0) len + 1500 else len; slots += minOf(l, picEnd - t); t += l; k++ }
+                }
+                val picks = com.cineforge.app.engine.AutoEdit.pick(sources, sc, slots)
+                if (picks.size < 2) { message = "Not enough footage for a movie of that length. Add more clips or pick a shorter length."; return@launch }
+                val hasVoices = sources.any { it.hasAudio }
+                val clips = ArrayList(picks.map { pk ->
+                    pk.clip.copy(id = com.cineforge.app.model.newId(), startMs = pk.startMs, endMs = (pk.startMs + pk.lenMs).coerceAtMost(pk.clip.sourceDurationMs),
+                        speed = 1f, rampPreset = 0, rampCurve = null, keyframes = emptyList(), grade = null, stab = null,
+                        volume = if (music != null) 0.7f else 1f)
+                })
+                val every = when (pace) { 0 -> 3; 2 -> 7; else -> 5 }
+                val trans = clips.mapIndexedNotNull { i, c -> if (i > 0 && i % every == 0) Transition(c.id, "dissolve", if (pace == 0) 1200L else 800L) else null }.toMutableList()
+                val fa = frameAspect(p)
+                val overlays = ArrayList<OverlayClip>()
+                // ---- opening title
+                movieBusy = "Titles…"
+                val picTotal = clips.sumOf { it.lengthMs }
+                val name = title.ifBlank { p.name }
+                run {
+                    val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.render(ctx, com.cineforge.app.engine.Titles.Style.FEATURE, name, "", fa) }
+                    val len = minOf(4800L, picTotal - 800L).coerceAtLeast(1500L)
+                    overlays += OverlayClip(clip = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(f).toString(), name = "Title",
+                        sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS, startMs = 0L, endMs = len, width = com.cineforge.app.engine.Titles.W,
+                        height = (com.cineforge.app.engine.Titles.W / fa).toInt(), isImage = true, hasAudio = false, transform = ClipTransform(autoFill = false),
+                        keyframes = listOf(KeyTrack("tx.scale", listOf(Keyframe(0L, 1f, Ease.LINEAR), Keyframe(len * 1000L, 1.045f, Ease.LINEAR))))),
+                        offsetMs = 700L, layer = 0, anim = com.cineforge.app.model.OverlayAnim(inType = 1, inMs = 1000L, outType = 1, outMs = 900L))
+                }
+                // ---- end credits on black
+                if (credits) {
+                    val text = buildString {
+                        if (director.isNotBlank()) append("Directed by: ${director.trim()}\n")
+                        if (director.isNotBlank()) append("Edited by: ${director.trim()}\n")
+                        if (music != null) append("Music: ${music.name.substringBeforeLast('.').ifBlank { "Score" }}\n")
+                        append("\nShot on\nCamera: Galaxy S25 Ultra\n\nThank you for watching")
+                    }
+                    val (f, hF) = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.crawl(ctx, name, text, fa) }
+                    val blackF = withContext(Dispatchers.IO) { com.cineforge.app.engine.Titles.black(ctx, fa) }
+                    val black = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(blackF).toString(), name = "Black", sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
+                        startMs = 0L, endMs = creditLen, width = 640, height = (640 / fa).toInt(), isImage = true, hasAudio = false, grade = GradeParams())
+                    trans += Transition(black.id, "dip", 1400L)
+                    clips += black
+                    val y0 = 0.5f + hF / 2f; val y1 = -(0.5f + hF / 2f)
+                    overlays += OverlayClip(clip = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(f).toString(), name = "End credits",
+                        sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS, startMs = 0L, endMs = creditLen - 200L,
+                        isImage = true, hasAudio = false, transform = ClipTransform(scale = hF, y = y0, autoFill = false),
+                        keyframes = listOf(KeyTrack("tx.y", listOf(Keyframe(0L, y0, Ease.LINEAR), Keyframe((creditLen - 200L) * 1000L, y1, Ease.LINEAR))))),
+                        offsetMs = picTotal + 100L, layer = 0)
+                }
+                val total = clips.sumOf { it.lengthMs }
+                // ---- sound: the song under everything, fading in and out; ducked under voices
+                val audio = ArrayList<AudioClip>()
+                if (music != null) audio += music.copy(id = com.cineforge.app.model.newId(), offsetMs = 0L,
+                    endMs = minOf(music.endMs, music.startMs + total), volume = 0.85f, fadeInMs = 900L, fadeOutMs = 3000L)
+                val np = p.copy(
+                    id = com.cineforge.app.model.newId(), name = "$name · Movie", createdAt = System.currentTimeMillis(),
+                    clips = clips, transitions = trans, overlays = overlays, audio = audio,
+                    intro = Transition(Transition.INTRO, "dip", 1400L), outro = if (credits) null else Transition(Transition.OUTRO, "dip", 1800L),
+                    duckMusic = music != null && hasVoices, shutterDeg = if (motionBlur) 180 else 0, transitionSfx = 0, multicam = emptyList(),
+                )
+                withContext(Dispatchers.IO) { store.save(np) }
+                open(np)
+                // ---- steady the shaky shots
+                if (stabilize) {
+                    val vids = np.clips.filter { !it.isImage }
+                    vids.forEachIndexed { i, c ->
+                        movieBusy = "Steadying shaky shots… ${i + 1}/${vids.size}"
+                        runCatching {
+                            val data = withContext(Dispatchers.Default) {
+                                StabAnalyzer.analyze(ctx, Uri.parse(c.uri), c.startMs * 1000L, c.endMs * 1000L, onProgress = {}, isCancelled = { false })
+                            }
+                            if (data.size >= 3) {
+                                var jit = 0.0
+                                for (k in 1 until data.size - 1) jit += kotlin.math.abs(data.dx[k] - (data.dx[k - 1] + data.dx[k + 1]) / 2) + kotlin.math.abs(data.dy[k] - (data.dy[k - 1] + data.dy[k + 1]) / 2)
+                                jit /= (data.size - 2)
+                                if (jit > 0.0025) {
+                                    val file = "stab_" + (c.uri + "|" + c.startMs + "|" + c.endMs).hashCode().toUInt().toString(16) + ".bin"
+                                    withContext(Dispatchers.IO) { data.save(File(stabDir, file)) }
+                                    synchronized(stabDataCache) { stabDataCache[file] = data }
+                                    val now = project?.clips?.firstOrNull { it.id == c.id } ?: return@runCatching
+                                    lastGradeUndoAt = 0L
+                                    commitClip(now.copy(stab = StabSettings(mode = StabSettings.MODE_SMOOTH, strength = 0.6f, data = file, rangeStartMs = c.startMs, rangeEndMs = c.endMs)))
+                                }
+                            }
+                        }.onFailure { CrashLog.log("movie-stab", it) }
+                    }
+                }
+                // ---- the grade
+                autoGradeNow(genre, 0.85f, bars, true) { movieBusy = it }
+                message = "Your movie is ready: ${clips.size} shots, ${total / 1000}s, ${genre.label} grade" +
+                    (if (music != null) ", cut to the music" else "") + ". Your original project is unchanged."
             } catch (e: Throwable) {
-                CrashLog.error("autograde", e); message = "Auto grade didn't work: ${e.message ?: e.javaClass.simpleName}"
-            } finally { gradeBusy = null }
+                CrashLog.error("movie", e); message = "Couldn't make the movie: ${e.message ?: e.javaClass.simpleName}"
+            } finally { movieBusy = null }
         }
     }
 
