@@ -3035,6 +3035,54 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setClipSpeed(id: String, speed: Float) = updateClip(id) { it.copy(speed = speed.coerceIn(0.25f, 4f)) }
 
+    // ---- cut to the beat
+    var beatBusy by mutableStateOf(false)
+        private set
+    /** Beat times on the timeline (ms) of the music track, for the timeline markers. */
+    var beatMarks by mutableStateOf<List<Long>>(emptyList())
+        private set
+
+    /**
+     * Trims every clip so each cut lands on a beat of the music (every [every] beats). Clips only
+     * use footage they have; a clip too short for the next beat keeps the last beat it can reach.
+     */
+    fun cutToBeat(every: Int) {
+        val p = project ?: return
+        val music = p.audio.firstOrNull { it.kind == com.cineforge.app.model.AudioClip.KIND_MUSIC } ?: run {
+            message = "Add a music track first (Audio → Music & sound), then cut to its beat."; return
+        }
+        if (p.clips.size < 2) { message = "Cut to the beat needs at least two clips."; return }
+        beatBusy = true
+        viewModelScope.launch {
+            try {
+                val b = withContext(Dispatchers.IO) { com.cineforge.app.engine.SoundDesign.beats(ctx, music.uri) }
+                if (b == null) { message = "Couldn't read the beat of this song."; return@launch }
+                val marks = b.timesSec.map { (music.offsetMs + it * 1000 - music.startMs).toLong() }
+                    .filter { it >= music.offsetMs && it <= music.offsetMs + music.lengthMs }
+                val grid = marks.filterIndexed { i, _ -> i % every.coerceAtLeast(1) == 0 }
+                beatMarks = marks
+                var start = 0L
+                var changed = 0
+                val clips = p.clips.mapIndexed { i, c ->
+                    if (i == p.clips.lastIndex || c.rampPreset > 0) { start += c.lengthMs; return@mapIndexed c }
+                    val maxLen = if (c.isImage) 20_000L else ((c.sourceDurationMs - c.startMs) / c.speed).toLong()
+                    val want = start + c.lengthMs
+                    val cut = grid.filter { it > start + 600 && it <= start + maxLen }.minByOrNull { kotlin.math.abs(it - want) }
+                    if (cut == null) { start += c.lengthMs; return@mapIndexed c }
+                    val len = cut - start
+                    val nc = if (c.isImage) c.copy(endMs = c.startMs + len) else c.copy(endMs = (c.startMs + len * c.speed).toLong().coerceAtMost(c.sourceDurationMs))
+                    changed++
+                    start += nc.lengthMs
+                    nc
+                }
+                commit(p.copy(clips = clips))
+                message = "Cut to the beat: ${changed} cut${if (changed == 1) "" else "s"} moved onto the beat (${b.bpm.toInt()} BPM, every ${every} beat${if (every > 1) "s" else ""})."
+            } finally {
+                beatBusy = false
+            }
+        }
+    }
+
     // ---- sound design
     fun setDuckMusic(on: Boolean) {
         val p = project ?: return

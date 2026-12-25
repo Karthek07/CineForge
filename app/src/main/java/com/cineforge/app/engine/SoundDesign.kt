@@ -177,6 +177,131 @@ object SoundDesign {
         override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = C.TIME_UNSET.let { samplePosition }
     }
 
+    // ---------------------------------------------------------------- beat detection
+
+    class Beats(val bpm: Double, val timesSec: DoubleArray)
+    private val beatCache = ConcurrentHashMap<String, Beats>()
+
+    /** Mono samples of [uri] at ~11 kHz (first [maxSec] seconds). */
+    private fun decodeMono(ctx: Context, uri: String, maxSec: Int = 600): Pair<FloatArray, Int>? {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(ctx, Uri.parse(uri), null)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
+            val fmt = ex.getTrackFormat(track)
+            ex.selectTrack(track)
+            var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+            dec.configure(fmt, null, null, 0); dec.start()
+            val outRate = 11025
+            var buf = FloatArray(outRate * 60); var n = 0
+            var acc = 0f; var accN = 0; var phase = 0.0
+            val info = MediaCodec.BufferInfo()
+            var inDone = false; var outDone = false
+            while (!outDone && n < outRate * maxSec) {
+                if (!inDone) {
+                    val i = dec.dequeueInputBuffer(5_000)
+                    if (i >= 0) {
+                        val b = dec.getInputBuffer(i)!!
+                        val sz = ex.readSampleData(b, 0)
+                        if (sz < 0) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                        else { dec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
+                    }
+                }
+                val o = dec.dequeueOutputBuffer(info, 5_000)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                } else if (o >= 0) {
+                    val b = dec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)
+                    b.position(info.offset); b.limit(info.offset + info.size)
+                    val sh = b.asShortBuffer()
+                    val frames = sh.remaining() / ch.coerceAtLeast(1)
+                    val step = outRate.toDouble() / rate
+                    for (f in 0 until frames) {
+                        var v = 0f
+                        for (c in 0 until ch) v += sh.get(f * ch + c) / 32768f
+                        acc += v / ch; accN++
+                        phase += step
+                        if (phase >= 1.0) {
+                            phase -= 1.0
+                            if (n == buf.size) buf = buf.copyOf(buf.size * 2)
+                            buf[n++] = acc / accN; acc = 0f; accN = 0
+                        }
+                    }
+                    dec.releaseOutputBuffer(o, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
+                }
+            }
+            dec.stop(); dec.release()
+            return buf.copyOf(n) to outRate
+        } catch (e: Exception) {
+            com.cineforge.app.CrashLog.log("beats", e)
+            return null
+        } finally {
+            ex.release()
+        }
+    }
+
+    /**
+     * Beats of a song: onset strength (rises in low / mid / high band energy) → tempo by
+     * autocorrelation (70–180 BPM) → the beat grid phase that lines up with the strongest onsets.
+     */
+    fun beats(ctx: Context, uri: String): Beats? {
+        beatCache[uri]?.let { return it }
+        val (x, rate) = decodeMono(ctx, uri) ?: return null
+        val hop = 256
+        val frames = x.size / hop
+        if (frames < 64) return null
+        val onset = FloatArray(frames)
+        var lp = 0f; var hpPrev = 0f; var hpOut = 0f
+        val aLp = 1f - exp(-2.0 * PI * 150.0 / rate).toFloat()
+        val aHp = exp(-2.0 * PI * 2000.0 / rate).toFloat()
+        var pL = 0f; var pM = 0f; var pH = 0f
+        for (f in 0 until frames) {
+            var eL = 0f; var eM = 0f; var eH = 0f
+            for (k in 0 until hop) {
+                val v = x[f * hop + k]
+                lp += (v - lp) * aLp
+                hpOut = aHp * (hpOut + v - hpPrev); hpPrev = v
+                eL += lp * lp; eH += hpOut * hpOut; val m = v - lp - hpOut; eM += m * m
+            }
+            val l = log10(1e-7f + eL).toFloat(); val m = log10(1e-7f + eM).toFloat(); val h = log10(1e-7f + eH).toFloat()
+            onset[f] = max(0f, l - pL) * 1.4f + max(0f, m - pM) + max(0f, h - pH) * 0.8f
+            pL = l; pM = m; pH = h
+        }
+        // Remove the local average so steady loudness doesn't count.
+        val sm = FloatArray(frames)
+        var run = 0f
+        for (f in 0 until frames) { run += onset[f]; if (f >= 16) run -= onset[f - 16]; sm[f] = max(0f, onset[f] - run / min(16, f + 1)) }
+        val fps = rate.toDouble() / hop
+        val minLag = (fps * 60 / 180).toInt(); val maxLag = (fps * 60 / 70).toInt()
+        var bestLag = minLag; var best = -1.0
+        for (lag in minLag..maxLag) {
+            var a = 0.0
+            for (f in lag until frames) a += sm[f] * sm[f - lag]
+            // Gentle preference for ~120 BPM (avoids picking half / double tempo).
+            val bpm = 60 * fps / lag
+            a *= exp(-0.5 * Math.pow(log2(bpm / 120.0) / 0.9, 2.0))
+            if (a > best) { best = a; bestLag = lag }
+        }
+        // Refine period with parabolic peak, then find the phase.
+        val period = bestLag.toDouble()
+        var bestPh = 0; var bestS = -1.0
+        for (ph in 0 until bestLag) {
+            var sc = 0.0; var t = ph.toDouble()
+            while (t < frames) { sc += sm[t.toInt()]; t += period }
+            if (sc > bestS) { bestS = sc; bestPh = ph }
+        }
+        val times = ArrayList<Double>()
+        var t = bestPh.toDouble()
+        while (t < frames) { times += t / fps; t += period }
+        val r = Beats(60 * fps / period, times.toDoubleArray())
+        beatCache[uri] = r
+        return r
+    }
+
+    private fun log2(v: Double) = Math.log(v) / Math.log(2.0)
+
     // ---------------------------------------------------------------- synthesised transition sounds
 
     /** A transition sound as a WAV in the cache (made once): "whoosh" or "hit". */

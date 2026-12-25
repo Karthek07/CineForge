@@ -469,28 +469,27 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
     var keep by remember { mutableStateOf(false) }
     var bars by remember { mutableStateOf(false) }
     var whole by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
-        Text(
-            "Tap a template to apply it to ${if (whole) "the whole video" else "the selected clip (or the one under the playhead)"}. Your footage is never cut or moved. Undo puts it back.",
-            fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
-        )
+    var cat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(TEMPLATE_CATEGORIES.first()) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp)) {
+        // Category tabs (one category at a time), then one row of options.
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (TEMPLATE_CATEGORIES + "Shots").forEach { c ->
+                Pill(c.replace(" grades", "").replace(" scenes", "").replace("Sunny & vivid", "Sunny"), cat == c) { cat = c }
+            }
+        }
         vm.appliedTemplate?.let { TemplateAdjust(vm, it) }
-        ShotsSection(vm)
-        Text("Looks", fontSize = 15.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 18.dp))
-        Row(Modifier.padding(start = 12.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (cat == "Shots") {
+            ShotsSection(vm)
+            return@Column
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, top = 10.dp, end = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Pill("This clip", !whole) { whole = false }
             Pill("Whole video", whole) { whole = true }
+            Pill("Cinema bars", bars) { bars = !bars }
+            Pill("Keep my colours", keep) { keep = !keep }
         }
-        Row(Modifier.padding(start = 12.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Template colours", !keep) { keep = false }
-            Pill("Keep my colours", keep) { keep = true }
-        }
-        Row(Modifier.padding(start = 12.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Keep my frame (${vm.project?.aspect ?: "16:9"})", !bars) { bars = false }
-            Pill("Cinema bars", bars) { bars = true }
-        }
-        TEMPLATE_CATEGORIES.forEach { cat ->
-            Text(cat, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
+        run {
+            Spacer(Modifier.height(12.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TEMPLATES.filter { it.category == cat }.forEach { t ->
                     Column(

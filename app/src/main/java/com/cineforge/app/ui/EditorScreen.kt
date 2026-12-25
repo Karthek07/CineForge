@@ -594,25 +594,31 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                 meta = "${fmtShort(c.lengthMs)} · track ${overlay.layer + 1} · ${com.cineforge.app.model.OverlayClip.BLEND_NAMES[overlay.blend]}" +
                     (if (overlay.key?.enabled == true) " · keyed" else "") + (if (c.grade != null) " · own grade" else ""),
                 onDone = { vm.clearSelection() },
-                items = listOf(
-                    ToolItem("Overlay", Glyph.TRANSFORM) { onTool(Tool.OVERLAY) },
-                    ToolItem("Green screen", Glyph.MASK) { onTool(Tool.KEY) },
-                    ToolItem("Shape", Glyph.CROP) { onTool(Tool.SHAPE) },
-                    ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
-                    ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
-                    ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
-                    ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
-                    ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
-                    ToolItem("Volume", Glyph.VOLUME, enabled = !c.isImage) { onTool(Tool.CLIP_VOLUME) },
-                    ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
-                    ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
-                    ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
-                    ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
-                    ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
-                    ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
-                    ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
-                    ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
-                    ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+                tabs = listOf(
+                    Sec("Layer", Glyph.TRANSFORM, listOf(
+                        ToolItem("Overlay", Glyph.TRANSFORM) { onTool(Tool.OVERLAY) },
+                        ToolItem("Green screen", Glyph.MASK) { onTool(Tool.KEY) },
+                        ToolItem("Shape", Glyph.CROP) { onTool(Tool.SHAPE) },
+                        ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
+                        ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
+                        ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
+                    )),
+                    Sec("Edit", Glyph.SPLIT, listOf(
+                        ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                        ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
+                        ToolItem("Volume", Glyph.VOLUME, enabled = !c.isImage) { onTool(Tool.CLIP_VOLUME) },
+                        ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                        ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+                    )),
+                    Sec("Colour", Glyph.WHEELS, listOf(
+                        ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                        ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
+                        ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
+                        ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
+                        ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
+                        ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
+                        ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
+                    )),
                 ),
             )
         }
@@ -667,14 +673,20 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
             title = audio.name,
             meta = "starts ${fmtTime(audio.offsetMs)} · ${fmtShort(audio.lengthMs)} · vol ${(audio.volume * 100).toInt()}%",
             onDone = { vm.clearSelection() },
-            items = listOf(
-                ToolItem("Volume", Glyph.VOLUME) { onTool(Tool.AUDIO_VOLUME) },
-                ToolItem("Fade", Glyph.FADE) { onTool(Tool.AUDIO_FADE) },
-                ToolItem("Trim", Glyph.TRIM) { onTool(Tool.AUDIO_TRIM) },
-                ToolItem("Position", Glyph.POSITION) { onTool(Tool.AUDIO_POSITION) },
-                ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
-                ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
-                ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+            tabs = listOf(
+                Sec("Edit", Glyph.SPLIT, listOf(
+                    ToolItem("Trim", Glyph.TRIM) { onTool(Tool.AUDIO_TRIM) },
+                    ToolItem("Position", Glyph.POSITION) { onTool(Tool.AUDIO_POSITION) },
+                    ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                    ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                    ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+                )),
+                Sec("Sound", Glyph.VOLUME, listOf(
+                    ToolItem("Volume", Glyph.VOLUME) { onTool(Tool.AUDIO_VOLUME) },
+                    ToolItem("Fade", Glyph.FADE) { onTool(Tool.AUDIO_FADE) },
+                    ToolItem(if (vm.project?.duckMusic == true) "Duck: on" else "Duck: off", Glyph.VOLUME) { vm.setDuckMusic(vm.project?.duckMusic != true) },
+                    ToolItem(if (vm.beatBusy) "Finding beat…" else "Cut to beat", Glyph.SPLIT, enabled = !vm.beatBusy) { vm.cutToBeat(2) },
+                )),
             ),
         )
         else -> {
@@ -722,6 +734,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
                             ToolItem("Clip volume", Glyph.VOLUME, enabled = hasClips) { clipTool(Tool.CLIP_VOLUME) },
                             ToolItem("AI Sound", Glyph.AI, onClick = onAi),
+                            ToolItem(if (vm.beatBusy) "Finding beat…" else "Cut to beat", Glyph.SPLIT, enabled = hasClips && !vm.beatBusy) { vm.cutToBeat(2) },
+                            ToolItem("Fast beat cuts", Glyph.SPLIT, enabled = hasClips && !vm.beatBusy) { vm.cutToBeat(1) },
                             ToolItem(if (vm.project?.duckMusic == true) "Duck: on" else "Duck: off", Glyph.VOLUME, enabled = hasClips) {
                                 vm.setDuckMusic(vm.project?.duckMusic != true)
                             },

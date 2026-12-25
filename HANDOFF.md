@@ -387,3 +387,9 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Film texture: GradeParams.weave / flicker; shader uWeave uv offset + uFlicker gain from layered sines of time. Effects sliders "Gate weave", "Film flicker"; Period Classic + Noir use them; lookOnto copies them.
 - Sound: `engine/SoundDesign.kt` — analyze() decodes clip audio → RMS/50 ms (cache by uri); activity() → timeline voice activity (−38 dBFS & 2× floor, gaps ≤ 0.5 s bridged); DuckGain provider (look-ahead 250 ms, release ~600 ms) on music items when Project.duckMusic (duckDb −12). Synthesised whoosh / hit WAVs (cache/sfx) placed with the peak on each transition cut (Project.transitionSfx 0/1/2). Every clip without a cross transition gets 12 ms declick fades. Toggles in the Audio dock section.
 - NEXT: cut to the beat; restyle remaining old panels.
+
+## v6.4 (versionCode 59): cut to the beat + matching style
+- Beats: SoundDesign.decodeMono (~11 kHz) → onset strength (3-band log-energy rises, local mean removed) → tempo by autocorrelation 70–180 BPM with a soft 120-BPM prior → grid phase maximising onsets. Cached per uri.
+- VM.cutToBeat(every): music = first KIND_MUSIC track; beat grid on the timeline; each clip except the last (and ramped clips) gets endMs so its cut lands on the grid beat nearest its current cut, within its available footage, ≥0.6 s. One undoable commit. Buttons: Audio dock "Cut to beat" (every 2) / "Fast beat cuts" (every beat); also in the music clip's Sound section. beatMarks stored (timeline markers not drawn yet).
+- Templates panel: category tabs (Hollywood / Premium / Anamorphic / Sunny / Shots), one category at a time, one options row.
+- Overlay and music toolbars → FloatingDock (Layer/Edit/Colour; Edit/Sound). No ToolbarWithHeader(items=…) left.
