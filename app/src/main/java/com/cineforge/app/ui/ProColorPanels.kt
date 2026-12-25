@@ -46,11 +46,11 @@ import kotlin.math.sqrt
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ScopesPanel(vm: EditorViewModel) {
-    LaunchedEffect(Unit) { vm.loadStills(); if (vm.scopeMode == ScopeMode.OFF) vm.setScopeMode(ScopeMode.WAVEFORM) }
+    LaunchedEffect(Unit) { vm.loadStills(); if (vm.scopeMode == ScopeMode.OFF) vm.pickScope(ScopeMode.WAVEFORM) }
     DisposableEffect(Unit) { onDispose { vm.endCompare() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ScopeMode.entries.forEach { m -> Pill(m.label, vm.scopeMode == m) { vm.setScopeMode(m) } }
+            ScopeMode.entries.forEach { m -> Pill(m.label, vm.scopeMode == m) { vm.pickScope(m) } }
             Pill("False colour", vm.falseColor) { vm.setFalseColour(!vm.falseColor) }
         }
         Text(

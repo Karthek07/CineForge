@@ -2506,9 +2506,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         previewSurface = surface?.let { WeakReference(it) }
     }
 
-    fun cycleScope() = setScopeMode(scopeMode.next())
+    fun cycleScope() = pickScope(scopeMode.next())
 
-    fun setScopeMode(m: ScopeMode) {
+    fun pickScope(m: ScopeMode) {
         if (m == scopeMode && m != ScopeMode.OFF) return
         scopeMode = m
         scopeJob?.cancel()
