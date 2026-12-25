@@ -146,7 +146,7 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
             Row(Modifier.horizontalScroll(scroll)) {
                 Spacer(Modifier.width(halfDp))
                 Column {
-                    Ruler(total, pxPerMs, contentW)
+                    Ruler(total, pxPerMs, contentW, vm.beatMarks)
                     Spacer(Modifier.height(6.dp))
                     if (p.overlays.isNotEmpty()) {
                         // Overlay tracks above the main video, top = highest layer.
@@ -236,7 +236,7 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
 }
 
 @Composable
-private fun Ruler(totalMs: Long, pxPerMs: Float, width: Dp) {
+private fun Ruler(totalMs: Long, pxPerMs: Float, width: Dp, beats: List<Long> = emptyList()) {
     val density = LocalDensity.current
     val minGapPx = with(density) { 56.dp.toPx() }
     val textPx = with(density) { 10.sp.toPx() }
@@ -256,6 +256,12 @@ private fun Ruler(totalMs: Long, pxPerMs: Float, width: Dp) {
             val mid = x + step * pxPerMs / 2f
             if (t + step / 2 <= totalMs) drawCircle(Color(0xFF3A3A3A), 1.5f, Offset(mid, size.height - 3f))
             t += step
+        }
+        // Beat markers of the music: every beat a small tick, every 4th (the bar) brighter.
+        beats.forEachIndexed { i, b ->
+            val x = b * pxPerMs
+            val bar = i % 4 == 0
+            drawLine(if (bar) Color(0xFFFFFFFF) else Color(0xFF777777), Offset(x, size.height - if (bar) 9f else 6f), Offset(x, size.height), if (bar) 2.5f else 1.5f)
         }
     }
 }

@@ -401,3 +401,8 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v6.6 (versionCode 61): export upgrades + colour match
 - Export: ExportQuality.MASTER (0.8 bpp, cap 300 Mb/s); frame-rate choice (As shot / 24 / 25 / 30 / 60 via Composition effects FrameDropEffect); codec HEVC or H.264 (H.264 forces SDR); export queue — export() snapshots the project and queues behind a running export (pendingExports / exportQueue, nextExport on complete or error); the sheet can be closed while exporting ("Keep editing"), a progress chip shows under the top bar.
 - Colour match (Colour dock → Match; clip Look → Match; Tool.MATCH, MatchPanel): `engine/ColorMatch.kt` stats = OKLab mean/std from 5 frames (MediaMetadataRetriever 192×108) → transfer mul/add (L ×0.7–1.4, a/b ×0.5–1.8). VideoClip.match (6 floats) + matchAmount → holder.clipMatch → shader uMatchMul/uMatchAdd/uMatchAmt applied to `lin` right after toLin (before WB/exposure/grade).
+
+## v6.7 (versionCode 62): beat markers + snap, horizon lock, video mask gaps
+- Beats: VM.refreshBeats (on every rebuild, keyed by music uri/offset/trim) fills beatMarks; Timeline Ruler draws ticks (bar = every 4th, white). Trim panel: "Snap to beat" (setClipTrimSnapped: out-point moved so the cut lands on the nearest beat within 150 ms; skips ramped clips).
+- Horizon lock: StabSettings.horizonLock; StabSmoother.build cancels the full cumulative roll (oa = −ca) and raises zoom to cos+aspect·sin of the max roll (≤0.35 rad, zoom ≤1.8); translation still smoothed / fitted. Pill in Stabilize.
+- Videos: AI second parts (Subject / People / Sky) live — LiveMasks slots 4..7 → uLiveTex2/uLiveSel2 mixed into R2. Brush Auto edge in videos: guide = frame under the playhead (MediaMetadataRetriever 640×360).

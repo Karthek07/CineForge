@@ -727,6 +727,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p0 = project ?: return
         if (p0.isPhoto) { syncHolder(p0); photoDirty++; return }  // photos render themselves (PhotoRenderer)
         if (p0.duckMusic) analyzeClipSound()
+        refreshBeats(p0)
         val p = playable(p0)
         syncHolder(p)
         holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
@@ -2033,8 +2034,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A second part on a mask from AI (add / subtract the subject, people, sky …). */
     fun setAiPart(maskId: String, type: MaskType, mode: Int, invert: Boolean = false) {
+        if (project?.isPhoto != true) {
+            // Videos: the part is found again on every frame, so it follows the motion.
+            updateMask(maskId) { it.copy(partMode = mode, partType = type.id, partInvert = invert, partRaster = null) }
+            return
+        }
         val uri = project?.clips?.firstOrNull()?.uri ?: return
-        if (project?.isPhoto != true) return
         runAi("Finding ${type.label.lowercase()}…") {
             val cov = when (type) {
                 MaskType.PEOPLE -> com.cineforge.app.engine.AiMasks.people(guideBitmap(uri))
@@ -2081,6 +2086,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         brushBuf = buf
         brushGuide = null
+        if (project?.isPhoto != true) {
+            // Videos: auto edge follows the frame under the playhead.
+            runCatching {
+                val p = project!!
+                val c = p.clips.firstOrNull { playheadInside(it) && !it.isImage }
+                if (c != null) {
+                    val st = p.startMsOf(c.id) ?: 0L
+                    val r = android.media.MediaMetadataRetriever()
+                    try {
+                        r.setDataSource(ctx, Uri.parse(c.uri))
+                        r.getScaledFrameAtTime(c.sourceUsAt((positionMs - st).coerceIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST, 640, 360)
+                    } finally { runCatching { r.release() } }
+                }?.let { f ->
+                    val g = Bitmap.createScaledBitmap(f, n, n, true)
+                    val px = IntArray(n * n); g.getPixels(px, 0, n, 0, 0, n, n)
+                    brushGuide = FloatArray(n * n * 3).also { a ->
+                        for (i in px.indices) { a[i * 3] = ((px[i] shr 16) and 255) / 255f; a[i * 3 + 1] = ((px[i] shr 8) and 255) / 255f; a[i * 3 + 2] = (px[i] and 255) / 255f }
+                    }
+                }
+            }
+        }
         project?.takeIf { it.isPhoto }?.clips?.firstOrNull()?.uri?.let { u ->
             runCatching {
                 val g = Bitmap.createScaledBitmap(guideBitmap(u), n, n, true)
@@ -3209,6 +3235,37 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 beatBusy = false
             }
         }
+    }
+
+    private var beatKey: String? = null
+    /** Snap trims to the beat when beats are known. */
+    var beatSnap by mutableStateOf(true)
+
+    /** Keeps the timeline's beat markers in step with the music track (found in the background). */
+    private fun refreshBeats(p: Project) {
+        val music = p.audio.firstOrNull { it.kind == com.cineforge.app.model.AudioClip.KIND_MUSIC }
+        val key = music?.let { "${it.uri}|${it.offsetMs}|${it.startMs}|${it.endMs}" }
+        if (key == beatKey) return
+        beatKey = key
+        if (music == null) { beatMarks = emptyList(); return }
+        viewModelScope.launch {
+            val b = withContext(Dispatchers.IO) { com.cineforge.app.engine.SoundDesign.beats(ctx, music.uri) } ?: return@launch
+            if (beatKey != key) return@launch
+            beatMarks = b.timesSec.map { (music.offsetMs + it * 1000 - music.startMs).toLong() }
+                .filter { it >= music.offsetMs && it <= music.offsetMs + music.lengthMs }
+        }
+    }
+
+    /** Trim with the cut snapped to the nearest beat (within 150 ms) when beat snap is on. */
+    fun setClipTrimSnapped(id: String, start: Long, end: Long) {
+        val p = project ?: return
+        val c = p.clips.firstOrNull { it.id == id } ?: return setClipTrim(id, start, end)
+        val clipStart = p.startMsOf(id)
+        if (!beatSnap || beatMarks.isEmpty() || clipStart == null || c.rampPreset > 0) return setClipTrim(id, start, end)
+        val cut = clipStart + ((end - start) / c.speed).toLong()
+        val b = beatMarks.minByOrNull { kotlin.math.abs(it - cut) }
+        if (b == null || kotlin.math.abs(b - cut) > 150 || b <= clipStart + 300) return setClipTrim(id, start, end)
+        setClipTrim(id, start, start + ((b - clipStart) * c.speed).toLong())
     }
 
     // ---- sound design

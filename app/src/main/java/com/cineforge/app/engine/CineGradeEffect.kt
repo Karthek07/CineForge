@@ -105,6 +105,7 @@ internal class CineGradeShaderProgram(
     // ---- live AI masks in videos (Subject / Object / People / Sky follow motion)
     private var live: LiveMasks? = null
     private var liveTex = 0
+    private var liveTex2 = 0
     private var liveUploaded = -1
     private var thumbTex = 0
     private var thumbFbo = 0
@@ -151,33 +152,37 @@ internal class CineGradeShaderProgram(
     private fun ensureLive(masks: List<Mask>, inputTexId: Int): BooleanArray {
         val slots = LiveMasks.liveSlots(masks)
         if (slots.none { it }) return slots
-        val ctx = holder.appContext ?: return BooleanArray(4)
+        val ctx = holder.appContext ?: return BooleanArray(8)
         val l = live ?: LiveMasks(ctx).also { live = it }
         val res = runCatching {
             l.frame(masks, { grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() }
         }.onFailure { com.cineforge.app.CrashLog.error("live-mask", it) }.getOrNull()
-        if (res == null) return BooleanArray(4)
+        if (res == null) return BooleanArray(8)
         if (liveUploaded != l.version || liveTex == 0) {
             liveUploaded = l.version
             val n = LiveMasks.N
-            val buf = java.nio.ByteBuffer.allocateDirect(n * n * 4)
-            for (k in 0 until n * n) for (c in 0..3) {
-                val a = res.getOrNull(c)
-                buf.put(if (a == null) 0 else (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte())
+            for (layer in 0..1) {
+                val buf = java.nio.ByteBuffer.allocateDirect(n * n * 4)
+                for (k in 0 until n * n) for (c in 0..3) {
+                    val a = res.getOrNull(layer * 4 + c)
+                    buf.put(if (a == null) 0 else (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte())
+                }
+                buf.rewind()
+                var tex = if (layer == 0) liveTex else liveTex2
+                if (tex == 0) {
+                    val ids = IntArray(1)
+                    GLES20.glGenTextures(1, ids, 0)
+                    tex = ids[0]
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                    if (layer == 0) liveTex = tex else liveTex2 = tex
+                }
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
             }
-            buf.rewind()
-            if (liveTex == 0) {
-                val ids = IntArray(1)
-                GLES20.glGenTextures(1, ids, 0)
-                liveTex = ids[0]
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, liveTex)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-            }
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, liveTex)
-            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         }
         return slots
     }
@@ -275,8 +280,10 @@ internal class CineGradeShaderProgram(
             program.setSamplerTexIdUniform("uMaskTex", if (raster) rasterTex[0] else curveTex, 6)
             program.setSamplerTexIdUniform("uMaskTex2", if (raster) rasterTex[1] else curveTex, 7)
             program.setSamplerTexIdUniform("uLiveTex", if (anyLive) liveTex else curveTex, 8)
-            vec("uLiveSel", if (anyLive && liveSlots[0]) 1f else 0f, if (anyLive && liveSlots[1]) 1f else 0f,
-                if (anyLive && liveSlots[2]) 1f else 0f, if (anyLive && liveSlots[3]) 1f else 0f)
+            program.setSamplerTexIdUniform("uLiveTex2", if (anyLive && liveTex2 != 0) liveTex2 else curveTex, 9)
+            fun sel(i: Int) = if (anyLive && liveSlots[i]) 1f else 0f
+            vec("uLiveSel", sel(0), sel(1), sel(2), sel(3))
+            vec("uLiveSel2", if (liveTex2 != 0) sel(4) else 0f, if (liveTex2 != 0) sel(5) else 0f, if (liveTex2 != 0) sel(6) else 0f, if (liveTex2 != 0) sel(7) else 0f)
             f("uOverlay", masks.indexOfFirst { it.id == holder.overlayMaskId }.toFloat())
             val sharp = FloatArray(4)
             val blur = FloatArray(4)
@@ -653,6 +660,7 @@ internal class CineGradeShaderProgram(
     override fun release() {
         super.release()
         runCatching { for (t in rasterTex) if (t != 0) GlUtil.deleteTexture(t) }
+        runCatching { if (liveTex2 != 0) GlUtil.deleteTexture(liveTex2) }
         runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
         try {
             program.delete()
@@ -905,6 +913,8 @@ uniform sampler2D uMaskTex2;  // rasters of the second parts
 uniform float uRasterOn;
 uniform sampler2D uLiveTex;   // live AI masks in videos (one channel per slot)
 uniform vec4 uLiveSel;
+uniform sampler2D uLiveTex2;  // live AI second parts
+uniform vec4 uLiveSel2;
 uniform vec4 uMSharp;
 uniform vec4 uMBlur;
 uniform float uBlurPm;
@@ -1313,6 +1323,7 @@ void main() {
       R = texture2D(uMaskTex, st);
       R2 = texture2D(uMaskTex2, st);
       if (dot(uLiveSel, uLiveSel) > 0.0) R = mix(R, texture2D(uLiveTex, st), uLiveSel);
+      if (dot(uLiveSel2, uLiveSel2) > 0.0) R2 = mix(R2, texture2D(uLiveTex2, st), uLiveSel2);
     }
     W.x = maskW(uMA0, uMB0, uMC0, uMF0, R.x, uMPA0, uMPB0, uMPC0, R2.x, uv, d);
     if (uMaskN > 1.5) W.y = maskW(uMA1, uMB1, uMC1, uMF1, R.y, uMPA1, uMPB1, uMPC1, R2.y, uv, d);

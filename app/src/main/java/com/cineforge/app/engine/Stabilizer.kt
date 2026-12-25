@@ -52,6 +52,8 @@ data class StabSettings(
     val data: String? = null,
     val rangeStartMs: Long = 0L,
     val rangeEndMs: Long = 0L,
+    /** Horizon lock: cancel all camera roll so the horizon stays level (zooms in as much as the roll needs). */
+    val horizonLock: Boolean = false,
 ) {
     val active: Boolean get() = mode != MODE_OFF && data != null
 
@@ -281,11 +283,19 @@ object StabSmoother {
         val pa = solve(ca, l1, l2, ba)
         val ps = solve(cs, l1, l2, bs)
 
+        // Horizon lock: the roll is cancelled completely (relative to the first frame) and the zoom
+        // grows to whatever the largest roll needs, so no corner ever shows.
+        val lock = s.horizonLock
+        var z = zoom.toDouble()
+        if (lock) {
+            val maxA = ca.maxOf { kotlin.math.abs(it) }.coerceAtMost(0.35)
+            z = maxOf(z, (kotlin.math.cos(maxA) + aspect.coerceAtLeast(1.0 / aspect) * kotlin.math.sin(maxA)) / (1.0 - crop)).coerceAtMost(1.8)
+        }
         val ox = FloatArray(n); val oy = FloatArray(n); val oa = FloatArray(n); val os = FloatArray(n)
         for (i in 0 until n) {
             var f = 1.0
             fun fits(k: Double) = cornersInside(
-                (px[i] - cx[i]) * k, (py[i] - cy[i]) * k, (pa[i] - ca[i]) * k, (ps[i] - cs[i]) * k, aspect, zoom.toDouble(),
+                (px[i] - cx[i]) * k, (py[i] - cy[i]) * k, if (lock) -ca[i] else (pa[i] - ca[i]) * k, (ps[i] - cs[i]) * k, aspect, z,
             )
             if (!fits(1.0)) {
                 var lo = 0.0
@@ -295,10 +305,10 @@ object StabSmoother {
             }
             ox[i] = ((px[i] - cx[i]) * f).toFloat()
             oy[i] = ((py[i] - cy[i]) * f).toFloat()
-            oa[i] = ((pa[i] - ca[i]) * f).toFloat()
+            oa[i] = if (lock) (-ca[i]).toFloat() else ((pa[i] - ca[i]) * f).toFloat()
             os[i] = ((ps[i] - cs[i]) * f).toFloat()
         }
-        return StabTrack(d.timesUs, ox, oy, oa, os, zoom)
+        return StabTrack(d.timesUs, ox, oy, oa, os, z.toFloat())
     }
 
     /** True when the zoomed, corrected viewport still lies inside the source frame. */

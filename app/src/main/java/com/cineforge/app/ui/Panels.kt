@@ -631,7 +631,7 @@ fun ClipTrimPanel(vm: EditorViewModel, c: VideoClip) {
             value = range,
             onValueChange = { r -> range = if (c.isImage) 0f..r.endInclusive.coerceAtLeast(300f) else r },
             valueRange = 0f..max,
-            onValueChangeFinished = { vm.setClipTrim(c.id, range.start.toLong(), range.endInclusive.toLong()) },
+            onValueChangeFinished = { vm.setClipTrimSnapped(c.id, range.start.toLong(), range.endInclusive.toLong()) },
             colors = panelSliderColors(),
         )
         Text(
@@ -639,6 +639,12 @@ fun ClipTrimPanel(vm: EditorViewModel, c: VideoClip) {
             else "Drag the handles to set where this clip starts and ends.",
             fontSize = 11.sp, color = Muted,
         )
+        if (vm.beatMarks.isNotEmpty()) {
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Snap to beat", vm.beatSnap) { vm.beatSnap = !vm.beatSnap }
+            }
+            if (vm.beatSnap) Text("The cut lands on the nearest beat of the music when you let go.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp))
+        }
     }
 }
 

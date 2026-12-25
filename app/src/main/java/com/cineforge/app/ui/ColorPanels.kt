@@ -248,12 +248,10 @@ fun MasksPanel(vm: EditorViewModel) {
             val photo = vm.project?.isPhoto == true
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                 item { Text(if (mode == 1) "Add:" else "Subtract:", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
-                if (photo) {
-                    item { SmallToggle("Subject", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.SUBJECT, mode) } }
-                    item { SmallToggle("People", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.PEOPLE, mode) } }
-                    item { SmallToggle("Sky", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.AISKY, mode) } }
-                    item { SmallToggle("Brush", false) { partMenu = 0; vm.updateMask(sel.id) { it.copy(partMode = mode, partType = MaskType.BRUSH.id, partRaster = null) }; vm.brushOnPart = true } }
-                }
+                item { SmallToggle("Subject", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.SUBJECT, mode) } }
+                item { SmallToggle("People", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.PEOPLE, mode) } }
+                item { SmallToggle("Sky", false) { partMenu = 0; vm.setAiPart(sel.id, MaskType.AISKY, mode) } }
+                item { SmallToggle("Brush", false) { partMenu = 0; vm.updateMask(sel.id) { it.copy(partMode = mode, partType = MaskType.BRUSH.id, partRaster = null) }; vm.brushOnPart = true } }
                 item { SmallToggle("Radial", false) { partMenu = 0; vm.updateMask(sel.id) { it.copy(partMode = mode, partType = MaskType.RADIAL.id, partCx = 0.5f, partCy = 0.5f, partRx = 0.18f, partRy = 0.18f, partFeather = 0.4f) } } }
                 item { SmallToggle("Linear", false) { partMenu = 0; vm.updateMask(sel.id) { it.copy(partMode = mode, partType = MaskType.LINEAR.id, partCx = 0.5f, partCy = 0.6f, partFeather = 0.3f) } } }
             }
@@ -263,7 +261,7 @@ fun MasksPanel(vm: EditorViewModel) {
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                 item { SmallToggle("Paint", !vm.brushErase) { vm.brushErase = false } }
                 item { SmallToggle("Erase", vm.brushErase) { vm.brushErase = true } }
-                if (vm.project?.isPhoto == true) item { SmallToggle("Auto edge", vm.brushAuto) { vm.brushAuto = !vm.brushAuto } }
+                item { SmallToggle("Auto edge", vm.brushAuto) { vm.brushAuto = !vm.brushAuto } }
                 listOf(0.02f to "S", 0.05f to "M", 0.1f to "L", 0.18f to "XL").forEach { (v, l) ->
                     item { SmallToggle("Size $l", vm.brushSize == v) { vm.brushSize = v } }
                 }

@@ -29,15 +29,22 @@ class LiveMasks(private val ctx: Context) {
             Segmentation.getClient(SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.STREAM_MODE).enableRawSizeMask().build())
         }
 
-        /** Masks of [masks] (first 4) that are computed live: AI types without a stored raster. */
-        fun liveSlots(masks: List<Mask>): BooleanArray = BooleanArray(4) { i ->
-            val m = masks.getOrNull(i)
-            m != null && m.raster == null && (m.kind == MaskType.SUBJECT || m.kind == MaskType.OBJECT || m.kind == MaskType.PEOPLE || m.kind == MaskType.AISKY)
+        private fun ai(t: MaskType) = t == MaskType.SUBJECT || t == MaskType.OBJECT || t == MaskType.PEOPLE || t == MaskType.AISKY
+
+        /**
+         * Live slots: 0..3 = the masks (AI types without a stored raster), 4..7 = their second parts
+         * (Add / Subtract an AI subject, people or sky).
+         */
+        fun liveSlots(masks: List<Mask>): BooleanArray = BooleanArray(8) { k ->
+            val m = masks.getOrNull(k % 4)
+            if (m == null) false
+            else if (k < 4) m.raster == null && ai(m.kind)
+            else m.partMode != 0 && m.partRaster == null && ai(MaskType.of(m.partType)) && MaskType.of(m.partType) != MaskType.OBJECT
         }
     }
 
-    private val prev = arrayOfNulls<FloatArray>(4)
-    private var prevKey = arrayOfNulls<String>(4)
+    private val prev = arrayOfNulls<FloatArray>(8)
+    private var prevKey = arrayOfNulls<String>(8)
     @Volatile private var job: Future<*>? = null
     @Volatile private var latest: Array<FloatArray?>? = null
     @Volatile var version = 0
@@ -68,28 +75,33 @@ class LiveMasks(private val ctx: Context) {
 
     private fun compute(masks: List<Mask>, bmp: Bitmap): Array<FloatArray?> {
         val live = liveSlots(masks)
-        val out = arrayOfNulls<FloatArray>(4)
+        val out = arrayOfNulls<FloatArray>(8)
         var subj: AiMasks.Subjects? = null
+        var ppl: AiMasks.Coverage? = null
+        var sky: AiMasks.Coverage? = null
         fun subjects(): AiMasks.Subjects = subj ?: AiMasks.subjectsShared(ctx, bmp).also { subj = it }
-        for (i in 0 until 4) {
-            if (!live[i]) { prev[i] = null; continue }
-            val m = masks[i]
-            val key = "${m.id}:${m.type}"
-            if (prevKey[i] != key) { prev[i] = null; prevKey[i] = key }
-            val cov: AiMasks.Coverage? = when (m.kind) {
-                MaskType.PEOPLE -> people(bmp)
-                MaskType.AISKY -> AiMasks.sky(bmp, null)
+        fun people(): AiMasks.Coverage = ppl ?: people(bmp).also { ppl = it }
+        fun skyCov(): AiMasks.Coverage = sky ?: AiMasks.sky(bmp, null).also { sky = it }
+        for (k in 0 until 8) {
+            if (!live[k]) { prev[k] = null; continue }
+            val m = masks[k % 4]
+            val type = if (k < 4) m.kind else MaskType.of(m.partType)
+            val key = "${m.id}:${type.id}:$k"
+            if (prevKey[k] != key) { prev[k] = null; prevKey[k] = key }
+            val cov: AiMasks.Coverage? = when (type) {
+                MaskType.PEOPLE -> people()
+                MaskType.AISKY -> skyCov()
                 MaskType.SUBJECT -> subjects().all
-                MaskType.OBJECT -> track(subjects(), prev[i], m)
+                MaskType.OBJECT -> track(subjects(), prev[k], m)
                 else -> null
             }
             cov ?: continue
             val a = AiMasks.resize(cov, N, N).v
-            val p = prev[i]
+            val p = prev[k]
             // Temporal smoothing: steadier edges, still follows fast motion.
-            if (p != null) for (k in a.indices) a[k] = a[k] * 0.65f + p[k] * 0.35f
-            prev[i] = a
-            out[i] = a
+            if (p != null) for (i in a.indices) a[i] = a[i] * 0.65f + p[i] * 0.35f
+            prev[k] = a
+            out[k] = a
         }
         return out
     }

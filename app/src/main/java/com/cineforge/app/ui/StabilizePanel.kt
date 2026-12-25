@@ -70,7 +70,12 @@ fun StabilizePanel(vm: EditorViewModel, c: VideoClip) {
                     Pill("Off", st.mode == StabSettings.MODE_OFF) { vm.setStab(c.id, st.copy(mode = StabSettings.MODE_OFF)) }
                     Pill("Smooth", st.mode == StabSettings.MODE_SMOOTH) { vm.setStab(c.id, st.copy(mode = StabSettings.MODE_SMOOTH)) }
                     Pill("Locked", st.mode == StabSettings.MODE_LOCKED) { vm.setStab(c.id, st.copy(mode = StabSettings.MODE_LOCKED)) }
+                    Pill("Horizon lock", st.horizonLock) { vm.setStab(c.id, st.copy(horizonLock = !st.horizonLock, mode = if (st.mode == StabSettings.MODE_OFF) StabSettings.MODE_SMOOTH else st.mode)) }
                 }
+                if (st.horizonLock) Text(
+                    "Horizon lock: the horizon stays level even when the camera rolls. The picture zooms in as much as the biggest roll needs.",
+                    fontSize = 11.sp, color = White, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
+                )
                 Text(
                     when (st.mode) {
                         StabSettings.MODE_SMOOTH -> "Keeps your camera move, removes the shake. Higher = gimbal-like glide."
