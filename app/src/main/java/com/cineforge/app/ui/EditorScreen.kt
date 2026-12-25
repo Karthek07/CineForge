@@ -473,6 +473,9 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             },
         ) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
+            if (vm.scopePinned && vm.scopeMode != 0 && tool != Tool.SCOPES) {
+                ScopeView(vm, Modifier.align(Alignment.TopEnd).padding(8.dp).size(if (vm.scopeMode == 3) 96.dp else 150.dp, if (vm.scopeMode == 3) 96.dp else 76.dp))
+            }
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
@@ -670,6 +673,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     )),
                     Sec("Colour", Glyph.WHEELS, listOf(
                         ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                        ToolItem("Scopes", Glyph.CURVES) { onTool(Tool.SCOPES) },
+                        ToolItem("Pro grade", Glyph.WHEELS) { onTool(Tool.PRIMARIES) },
                         ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
                         ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
                         ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
@@ -739,6 +744,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         )),
                         Sec("Colour", Glyph.WHEELS, listOf(
                             ToolItem("Adjust", Glyph.ADJUST) { gradeTool(Tool.ADJUST) },
+                            ToolItem("Scopes", Glyph.CURVES, enabled = hasClips) { gradeTool(Tool.SCOPES) },
+                            ToolItem("Pro grade", Glyph.WHEELS) { gradeTool(Tool.PRIMARIES) },
                             ToolItem("Wheels", Glyph.WHEELS) { gradeTool(Tool.WHEELS) },
                             ToolItem("Curves", Glyph.CURVES) { gradeTool(Tool.CURVES) },
                             ToolItem("HSL", Glyph.HSL) { gradeTool(Tool.HSL) },
@@ -902,6 +909,8 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.AUTOEDIT -> PanelShell(title, null, onDone) { AutoEditPanel(vm) }
         Tool.MATCH -> PanelShell(title, null, onDone) { MatchPanel(vm) }
         Tool.FILM -> PanelShell(title, null, onDone) { FilmLooksPanel(vm) }
+        Tool.SCOPES -> PanelShell(title, null, onDone) { ScopesPanel(vm) }
+        Tool.PRIMARIES -> PanelShell(title, reset, onDone) { PrimariesPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
         Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }
         Tool.PRESETS -> PanelShell(title, reset, onDone) { PresetsPanel(vm, thumb) }

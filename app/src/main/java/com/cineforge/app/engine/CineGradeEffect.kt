@@ -31,7 +31,7 @@ class CineGradeEffect(
     private val outPixels: Long = 0L,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CineGradeShaderProgram(useHdr, holder, clipId, drawBars, highPrecision = useHdr)
+        CineGradeShaderProgram(useHdr, holder, clipId, drawBars, highPrecision = useHdr, scopes = true)
 }
 
 /** Also used directly by the overlay compositor to grade an overlay into its own framebuffer. */
@@ -41,6 +41,8 @@ internal class CineGradeShaderProgram(
     private val clipId: String?,
     private val drawBars: Boolean = true,
     highPrecision: Boolean = useHdr,
+    /** Main picture: feeds the preview scopes, split view and stills. */
+    private val scopes: Boolean = false,
 ) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ highPrecision, /* texturePoolCapacity= */ 1) {
 
     private val program: GlProgram
@@ -100,6 +102,76 @@ internal class CineGradeShaderProgram(
         width = inputWidth
         height = inputHeight
         return Size(inputWidth, inputHeight)
+    }
+
+    // ---- preview scopes, split view and stills
+    private var refTex = 0
+    private var refUploaded = -1
+    private var scFbo = 0
+    private var scTex = 0
+    private var scW = 0
+    private var scH = 0
+    private var lastScope = 0L
+
+    private fun ensureRef(): Boolean {
+        val b = holder.refStill ?: return false
+        if (refTex != 0 && refUploaded == holder.refVersion) return true
+        if (refTex == 0) refTex = newTex()
+        // Stills are kept top-down; frames here are GL bottom-up.
+        val m = android.graphics.Matrix().apply { postScale(1f, -1f) }
+        val f = android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, refTex)
+        android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, f, 0)
+        f.recycle()
+        refUploaded = holder.refVersion
+        return true
+    }
+
+    /** Copies the graded frame (downscaled) for the scopes, or full-size once for Grab still. */
+    private fun feedScopes() {
+        val still = holder.stillSink
+        val sink = holder.scopeSink
+        if (still == null && sink == null) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (still == null && now - lastScope < 110) return
+        lastScope = now
+        val tw = if (still != null) minOf(width, 1920) else 256
+        val th = (tw.toLong() * height / width.coerceAtLeast(1)).toInt().coerceAtLeast(8)
+        if (scTex == 0 || scW != tw || scH != th) {
+            if (scTex != 0) { GlUtil.deleteFbo(scFbo); GlUtil.deleteTexture(scTex) }
+            scTex = GlUtil.createTexture(tw, th, false)
+            scFbo = GlUtil.createFboForTexture(scTex)
+            scW = tw; scH = th
+        }
+        val saved = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        val vp = IntArray(4)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        try {
+            android.opengl.GLES30.glBindFramebuffer(android.opengl.GLES30.GL_READ_FRAMEBUFFER, saved[0])
+            android.opengl.GLES30.glBindFramebuffer(android.opengl.GLES30.GL_DRAW_FRAMEBUFFER, scFbo)
+            android.opengl.GLES30.glBlitFramebuffer(0, 0, width, height, 0, 0, tw, th, GLES20.GL_COLOR_BUFFER_BIT,
+                if (useHdr) GLES20.GL_NEAREST else GLES20.GL_LINEAR)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, scFbo)
+            val buf = ByteBuffer.allocateDirect(tw * th * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, tw, th, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+            val px = IntArray(tw * th)
+            for (y in 0 until th) {
+                val src = (th - 1 - y) * tw
+                for (x in 0 until tw) {
+                    val o = (src + x) * 4
+                    px[y * tw + x] = (0xFF shl 24) or ((buf.get(o).toInt() and 255) shl 16) or ((buf.get(o + 1).toInt() and 255) shl 8) or (buf.get(o + 2).toInt() and 255)
+                }
+            }
+            if (still != null) {
+                holder.stillSink = null
+                still(android.graphics.Bitmap.createBitmap(px, tw, th, android.graphics.Bitmap.Config.ARGB_8888))
+            } else sink?.invoke(px, tw, th)
+        } finally {
+            while (GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* a blit the driver refused: skip this frame */ }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
+            GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+        }
     }
 
     // ---- live AI masks in videos (Subject / Object / People / Sky follow motion)
@@ -367,9 +439,27 @@ internal class CineGradeShaderProgram(
             v4("uHslS0", p.hslSat, 0); v4("uHslS1", p.hslSat, 4)
             v4("uHslL0", p.hslLum, 0); v4("uHslL1", p.hslLum, 4)
 
+            // Primaries, printer lights, luma-vs-saturation
+            val primOn = (p.lift + p.gamma + p.gain + p.offset).any { it != 0f }
+            f("uPrimOn", if (primOn) 1f else 0f)
+            v4("uLift", p.lift, 0); v4("uGammaW", p.gamma, 0); v4("uGainW", p.gain, 0); v4("uOffsetW", p.offset, 0)
+            program.setFloatsUniform("uPrinter", floatArrayOf(p.printer[0] / 12f, p.printer[1] / 12f, p.printer[2] / 12f))
+            val lsOn = p.lumSat.any { it != 0f }
+            f("uLumSatOn", if (lsOn) 1f else 0f)
+            v4("uLumSat", p.lumSat, 0); f("uLumSat4", p.lumSat[4])
+            // Preview-only views
+            val prev = scopes && holder.realtime
+            val split = if (prev) holder.splitX else 0f
+            val useRef = split > 0f && holder.splitSrc == 1 && holder.refStill != null && ensureRef()
+            f("uSplit", split)
+            f("uSplitSrc", if (useRef) 1f else 0f)
+            program.setSamplerTexIdUniform("uRefTex", if (useRef) refTex else curveTex, 10)
+            f("uFalse", if (prev && holder.falseColor) 1f else 0f)
+
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
+            if (prev) runCatching { feedScopes() }
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e, presentationTimeUs)
         }
@@ -661,6 +751,7 @@ internal class CineGradeShaderProgram(
         super.release()
         runCatching { for (t in rasterTex) if (t != 0) GlUtil.deleteTexture(t) }
         runCatching { if (liveTex2 != 0) GlUtil.deleteTexture(liveTex2) }
+        runCatching { if (refTex != 0) GlUtil.deleteTexture(refTex); if (scTex != 0) { GlUtil.deleteFbo(scFbo); GlUtil.deleteTexture(scTex) } }
         runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
         try {
             program.delete()
@@ -913,6 +1004,19 @@ uniform sampler2D uMaskTex2;  // rasters of the second parts
 uniform float uRasterOn;
 uniform sampler2D uLiveTex;   // live AI masks in videos (one channel per slot)
 uniform vec4 uLiveSel;
+uniform float uPrimOn;
+uniform vec4 uLift;
+uniform vec4 uGammaW;
+uniform vec4 uGainW;
+uniform vec4 uOffsetW;
+uniform vec3 uPrinter;
+uniform float uLumSatOn;
+uniform vec4 uLumSat;
+uniform float uLumSat4;
+uniform float uSplit;
+uniform float uSplitSrc;
+uniform sampler2D uRefTex;
+uniform float uFalse;
 uniform sampler2D uLiveTex2;  // live AI second parts
 uniform vec4 uLiveSel2;
 uniform vec4 uMSharp;
@@ -1293,7 +1397,7 @@ void main() {
   }
 
   vec3 wb = vec3(1.0 + uTemp * 0.2, 1.0 - uTint * 0.15, 1.0 - uTemp * 0.2);
-  vec3 gain = wb / dot(wb, LW) * exp2(uExposure) * uFlicker;
+  vec3 gain = wb / dot(wb, LW) * exp2(uExposure) * uFlicker * exp2(uPrinter);
 
   // Sample (with optional lens chromatic aberration)
   vec3 c;
@@ -1421,6 +1525,16 @@ void main() {
   d += uBlacks * 0.06 * (1.0 - smoothstep(0.0, 0.35, l));
   d = (d - 0.42) * (1.0 + uContrast) + 0.42;
 
+  // Primaries: offset, then lift / gain, then gamma (per channel + master)
+  if (uPrimOn > 0.5) {
+    d += (uOffsetW.rgb + uOffsetW.a) * 0.25;
+    vec3 lf = (uLift.rgb + uLift.a) * 0.25;
+    vec3 gn = max(1.0 + (uGainW.rgb + uGainW.a) * 0.6, 0.0);
+    d = (d + lf * (1.0 - clamp(d, 0.0, 1.0))) * gn;
+    vec3 gm = max(1.0 + (uGammaW.rgb + uGammaW.a) * 0.6, 0.05);
+    d = sign(d) * pow(abs(d), 1.0 / gm);
+  }
+
   // Color wheels (shadows / midtones / highlights)
   l = clamp(luma(d), 0.0, 1.0);
   float sw = 1.0 - smoothstep(0.0, 0.5, l);
@@ -1435,6 +1549,13 @@ void main() {
   float chroma = max(d.r, max(d.g, d.b)) - min(d.r, min(d.g, d.b));
   float satF = (1.0 + uSat) * (1.0 + uVibrance * (1.0 - clamp(chroma * 2.0, 0.0, 1.0)));
   d = mix(vec3(l), d, max(satF, 0.0));
+  if (uLumSatOn > 0.5) {
+    float q = clamp(luma(d), 0.0, 1.0) * 4.0;
+    float s0 = q < 1.0 ? mix(uLumSat.x, uLumSat.y, q) : (q < 2.0 ? mix(uLumSat.y, uLumSat.z, q - 1.0)
+             : (q < 3.0 ? mix(uLumSat.z, uLumSat.w, q - 2.0) : mix(uLumSat.w, uLumSat4, q - 3.0)));
+    float ll = luma(d);
+    d = mix(vec3(ll), d, max(1.0 + s0, 0.0));
+  }
 
   if (uHslOn > 0.5) d = hslMix(d);
   if (uCurveOn > 0.5) { float bc; d = curves(hdrIn(max(d, 0.0), bc)) * bc; }
@@ -1527,6 +1648,27 @@ void main() {
       float bar = (1.0 - uBars / frameAspect) * 0.5;
       if (uv.x < bar || uv.x > 1.0 - bar) d = vec3(0.0);
     }
+  }
+
+  // Preview only: false colour (exposure zones, IRE)
+  if (uFalse > 0.5) {
+    float y = luma(clamp(d, 0.0, 1.0));
+    vec3 g = vec3(y * 0.75);
+    if (y < 0.025) g = vec3(0.45, 0.1, 0.6);            // crushed
+    else if (y < 0.05) g = vec3(0.1, 0.3, 0.95);        // near black
+    else if (y > 0.38 && y < 0.43) g = vec3(0.2, 0.8, 0.25);   // 18 % grey
+    else if (y > 0.52 && y < 0.58) g = vec3(0.95, 0.55, 0.7);  // skin
+    else if (y > 0.97 && y < 0.995) g = vec3(1.0, 0.9, 0.1);   // near clip
+    else if (y >= 0.995) g = vec3(1.0, 0.1, 0.1);              // clipped
+    d = g;
+  }
+  // Preview only: before / after or reference-still split
+  if (uSplit > 0.001) {
+    if (vTexCoords.x < uSplit) {
+      d = uSplitSrc > 0.5 ? texture2D(uRefTex, vTexCoords).rgb
+                          : pow(max(toLin(texture2D(uTexSampler, vTexCoords).rgb), 0.0), vec3(1.0 / 2.2));
+    }
+    if (abs(vTexCoords.x - uSplit) < uTexelX * 1.5) d = vec3(1.0);
   }
 
   // Preview only: show the mask being edited as a red overlay

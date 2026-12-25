@@ -3237,6 +3237,108 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- scopes, compare, stills
+    /** 0 off, 1 waveform, 2 RGB parade, 3 vectorscope. */
+    var scopeMode by mutableIntStateOf(0)
+        private set
+    /** Keep a small scope on the preview while using other colour tools. */
+    var scopePinned by mutableStateOf(false)
+    var scopeImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+        private set
+    @Volatile private var scopeBusy = false
+    /** 0 off, 1 before / after, 2 reference still. */
+    var compare by mutableIntStateOf(0)
+        private set
+    var splitX by androidx.compose.runtime.mutableFloatStateOf(0.5f)
+        private set
+    var falseColor by mutableStateOf(false)
+        private set
+    var stills by mutableStateOf<List<java.io.File>>(emptyList())
+        private set
+    var refStillFile by mutableStateOf<java.io.File?>(null)
+        private set
+
+    fun setScope(mode: Int) {
+        scopeMode = mode
+        if (mode == 0) { holder.scopeSink = null; scopeImage = null; return }
+        holder.scopeSink = { px, w, h ->
+            if (!scopeBusy) {
+                scopeBusy = true
+                viewModelScope.launch(Dispatchers.Default) {
+                    val img = runCatching { com.cineforge.app.engine.Scopes.render(scopeMode, px, w, h) }.getOrNull()
+                    withContext(Dispatchers.Main) { if (scopeMode != 0 && img != null) scopeImage = img }
+                    scopeBusy = false
+                }
+            }
+        }
+        redraw()
+    }
+
+    fun setCompareMode(m: Int) {
+        val mode = if (m == 2 && holder.refStill == null) 1 else m
+        compare = mode
+        holder.splitX = if (mode == 0) 0f else splitX
+        holder.splitSrc = if (mode == 2) 1 else 0
+        redraw()
+    }
+
+    fun setSplit(x: Float) {
+        splitX = x.coerceIn(0.02f, 0.98f)
+        if (compare != 0) holder.splitX = splitX
+        redraw()
+    }
+
+    fun setFalseColour(on: Boolean) { falseColor = on; holder.falseColor = on; redraw() }
+
+    /** Leaving the scopes panel: back to the normal picture (a pinned scope keeps running). */
+    fun endCompare() {
+        setCompareMode(0)
+        if (falseColor) setFalseColour(false)
+        if (!scopePinned) setScope(0)
+    }
+
+    private val stillDir get() = java.io.File(ctx.filesDir, "stills").also { it.mkdirs() }
+
+    fun loadStills() { stills = stillDir.listFiles { f -> f.name.endsWith(".jpg") }?.sortedByDescending { it.lastModified() } ?: emptyList() }
+
+    /** Saves the graded frame on screen as a reference still (kept across projects). */
+    fun grabStill() {
+        if (player.isPlaying) player.pause()
+        holder.stillSink = { bmp ->
+            viewModelScope.launch {
+                val f = withContext(Dispatchers.IO) {
+                    val f = java.io.File(stillDir, "still_${System.currentTimeMillis()}.jpg")
+                    f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                    bmp.recycle(); f
+                }
+                loadStills()
+                message = "Still saved. Tap it to compare with any shot."
+                useStill(f)
+            }
+        }
+        // Grab the picture without the split line or false colour.
+        val c = compare; val fc = falseColor
+        holder.splitX = 0f; holder.falseColor = false
+        redraw()
+        viewModelScope.launch { delay(400); holder.splitX = if (c == 0) 0f else splitX; holder.falseColor = fc }
+    }
+
+    fun useStill(f: java.io.File) {
+        viewModelScope.launch {
+            val b = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(f.path) } ?: return@launch
+            holder.refStill = b
+            holder.refVersion++
+            refStillFile = f
+            setCompareMode(2)
+        }
+    }
+
+    fun deleteStill(f: java.io.File) {
+        f.delete()
+        if (refStillFile == f) { refStillFile = null; holder.refStill = null; if (compare == 2) setCompareMode(0) }
+        loadStills()
+    }
+
     var lutBusy by mutableStateOf(false)
         private set
 

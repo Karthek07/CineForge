@@ -55,6 +55,15 @@ data class GradeParams(
     val chromatic: Float = 0f,    // 0..1
     val bars: Float = 0f,         // 0 = off, otherwise target aspect (2.39, 2.0, 1.85 ...)
     // HSL mixer: 8 color ranges (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta), -1..1
+    /** Primaries (Resolve style): lift / gamma / gain / offset as R, G, B, master. */
+    val lift: List<Float> = List(4) { 0f },
+    val gamma: List<Float> = List(4) { 0f },
+    val gain: List<Float> = List(4) { 0f },
+    val offset: List<Float> = List(4) { 0f },
+    /** Printer lights in printer points (R, G, B; 12 points = 1 stop). */
+    val printer: List<Float> = List(3) { 0f },
+    /** Luma vs saturation: saturation change at luma 0, ¼, ½, ¾, 1 (-1..1). */
+    val lumSat: List<Float> = List(5) { 0f },
     val hslHue: List<Float> = List(8) { 0f },
     val hslSat: List<Float> = List(8) { 0f },
     val hslLum: List<Float> = List(8) { 0f },
@@ -128,6 +137,19 @@ class ParamsHolder {
     /** Colour match per clip: OKLab mul (3), add (3), strength. */
     @Volatile var clipMatch: Map<String, FloatArray> = emptyMap()
     @Volatile var lutVersion: Int = 0
+    /** Preview only: before / after split (0 = off, else the split's x 0..1). */
+    @Volatile var splitX: Float = 0f
+    /** Preview only: what the left side shows: 0 = ungraded footage, 1 = the reference still. */
+    @Volatile var splitSrc: Int = 0
+    /** Preview only: the reference still (top-down ARGB) and its version. */
+    @Volatile var refStill: android.graphics.Bitmap? = null
+    @Volatile var refVersion: Int = 0
+    /** Preview only: false colour exposure view. */
+    @Volatile var falseColor: Boolean = false
+    /** Preview only: receives small graded frames (RGBA, top-down) for the scopes; null = scopes off. */
+    @Volatile var scopeSink: ((IntArray, Int, Int) -> Unit)? = null
+    /** Preview only: one full-size graded frame wanted (Grab still). */
+    @Volatile var stillSink: ((android.graphics.Bitmap) -> Unit)? = null
     /** Linear value of SDR reference white inside Media3's HDR working space. */
     @Volatile var hdrWhite: Float = 0.265f
 

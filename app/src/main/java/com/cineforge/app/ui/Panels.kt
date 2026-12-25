@@ -90,7 +90,7 @@ enum class Tool(val label: String) {
     CLIP_TRIM("Trim clip"), CLIP_SPEED("Speed"), CLIP_VOLUME("Clip volume"),
     AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
-    FILM("Film looks"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
+    FILM("Film looks"), SCOPES("Scopes & compare"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
@@ -208,6 +208,9 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.FOCUS -> vm.clearCinematicFocus()
         Tool.AUTOEDIT -> Unit
         Tool.MATCH -> vm.clearMatch()
+        Tool.SCOPES -> Unit
+        Tool.PRIMARIES -> vm.update(p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, printer = d.printer, lumSat = d.lumSat,
+            hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))
         Tool.FILM -> vm.update(p.copy(lutId = d.lutId, lutAmount = d.lutAmount, grain = 0f, grainSize = d.grainSize, halation = 0f, bloom = 0f,
             fade = 0f, mist = 0f, weave = 0f, flicker = 0f, lightStreaks = 0f, anamorphic = 0f, bars = 0f))
         Tool.CURVES -> vm.update(p.copy(curves = d.curves))
