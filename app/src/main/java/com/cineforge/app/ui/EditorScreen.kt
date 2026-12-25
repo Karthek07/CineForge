@@ -627,6 +627,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
                         ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
                         ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
+                        ToolItem(if (vm.lutBusy) "Saving LUT…" else "Export LUT", Glyph.PRESET, enabled = !vm.lutBusy) { vm.exportLut() },
                     )),
                 ),
             )
@@ -660,6 +661,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     )),
                     Sec("Look", Glyph.FILTERS, listOf(
                         ToolItem("Templates", Glyph.EFFECTS) { onTool(Tool.TEMPLATES) },
+                        ToolItem("Film looks", Glyph.CINEMA) { onTool(Tool.FILM) },
                         ToolItem("Focus", Glyph.LENS) { onTool(Tool.FOCUS) },
                         ToolItem("Match", Glyph.WHEELS, enabled = v) { onTool(Tool.MATCH) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
@@ -675,6 +677,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
                         ToolItem("Copy grade", Glyph.COPY) { vm.copyGrade() },
                         ToolItem("Paste grade", Glyph.PASTE, enabled = vm.gradeClipboard != null) { vm.pasteGrade() },
+                        ToolItem(if (vm.lutBusy) "Saving LUT…" else "Export LUT", Glyph.PRESET, enabled = !vm.lutBusy) { vm.exportLut() },
                     )),
                 ),
             )
@@ -727,6 +730,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         )),
                         Sec("Cinematic", Glyph.CINEMA, listOf(
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
+                            ToolItem("Film looks", Glyph.CINEMA, enabled = hasClips) { gradeTool(Tool.FILM) },
                             ToolItem("Focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FOCUS) },
                             ToolItem("Effects", Glyph.LENS) { gradeTool(Tool.EFFECTS) },
                             ToolItem("Cinema", Glyph.CINEMA) { gradeTool(Tool.CINEMA) },
@@ -741,6 +745,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Masks", Glyph.MASK) { gradeTool(Tool.MASKS) },
                             ToolItem("Presets", Glyph.PRESET) { gradeTool(Tool.PRESETS) },
                             ToolItem("Match", Glyph.WHEELS, enabled = hasClips) { onTool(Tool.MATCH) },
+                            ToolItem(if (vm.lutBusy) "Saving LUT…" else "Export LUT", Glyph.PRESET, enabled = hasClips && !vm.lutBusy) { vm.exportLut() },
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
@@ -896,6 +901,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.FOCUS -> PanelShell(title, null, onDone) { FocusPanel(vm) }
         Tool.AUTOEDIT -> PanelShell(title, null, onDone) { AutoEditPanel(vm) }
         Tool.MATCH -> PanelShell(title, null, onDone) { MatchPanel(vm) }
+        Tool.FILM -> PanelShell(title, null, onDone) { FilmLooksPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
         Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }
         Tool.PRESETS -> PanelShell(title, reset, onDone) { PresetsPanel(vm, thumb) }

@@ -42,11 +42,16 @@ data class VideoClip(
     val smoothSlowMo: Boolean = true,
     /** Hollywood speed ramp preset (1-based index in TransitionPlanner.RAMP_PRESETS), 0 = none. */
     val rampPreset: Int = 0,
+    /** Your own speed ramp: speed points (×, before balancing) evenly across the clip; overrides the preset. */
+    val rampCurve: List<Float>? = null,
     /** Colour match to a reference clip: OKLab mul L,a,b then add L,a,b (6 values), null = none. */
     val match: List<Float>? = null,
     val matchAmount: Float = 1f,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
+    /** True when a preset or custom speed ramp is on. */
+    val hasRamp: Boolean get() = !isImage && (rampPreset > 0 || rampCurve != null)
+
     fun sourceUsAt(localMs: Long): Long =
         startMs * 1000L + (localMs.coerceIn(0L, lengthMs) * 1000.0 * (if (isImage) 1f else speed)).toLong()
 

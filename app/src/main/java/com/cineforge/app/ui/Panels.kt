@@ -90,7 +90,7 @@ enum class Tool(val label: String) {
     CLIP_TRIM("Trim clip"), CLIP_SPEED("Speed"), CLIP_VOLUME("Clip volume"),
     AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
-    OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
+    FILM("Film looks"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
@@ -208,6 +208,8 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.FOCUS -> vm.clearCinematicFocus()
         Tool.AUTOEDIT -> Unit
         Tool.MATCH -> vm.clearMatch()
+        Tool.FILM -> vm.update(p.copy(lutId = d.lutId, lutAmount = d.lutAmount, grain = 0f, grainSize = d.grainSize, halation = 0f, bloom = 0f,
+            fade = 0f, mist = 0f, weave = 0f, flicker = 0f, lightStreaks = 0f, anamorphic = 0f, bars = 0f))
         Tool.CURVES -> vm.update(p.copy(curves = d.curves))
         Tool.MASKS -> { vm.update(p.copy(masks = emptyList())); vm.selectMask(null) }
         Tool.PRESETS -> vm.resetAll()
@@ -651,7 +653,7 @@ fun ClipTrimPanel(vm: EditorViewModel, c: VideoClip) {
 @Composable
 fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
     var v by remember(c.id, c.speed) { mutableFloatStateOf(c.speed) }
-    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 14.dp)) {
         ValueSlider("Speed", "%.2f×".format(v), v, 0.25f..4f, onFinished = { vm.setClipSpeed(c.id, v) }) { v = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f).forEach { s ->
@@ -661,12 +663,24 @@ fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
         if (!c.isImage) {
             Text("Speed ramp", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("None", c.rampPreset == 0) { vm.setRampPreset(c.id, 0) }
+                Pill("None", !c.hasRamp) { vm.setRampPreset(c.id, 0) }
+                Pill("Draw your own", c.rampCurve != null) {
+                    if (c.rampCurve == null) {
+                        // Start from the preset that is on (resampled to 7 points), else a gentle dip.
+                        val from = com.cineforge.app.engine.TransitionPlanner.RAMP_PRESETS.getOrNull(c.rampPreset - 1)?.second
+                        val pts = from?.map { it.toFloat() } ?: listOf(1.4f, 1.4f, 0.5f, 0.35f, 0.5f, 1.4f, 1.4f)
+                        vm.setRampCurve(c.id, com.cineforge.app.engine.TransitionPlanner.balanced(pts))
+                    }
+                }
                 com.cineforge.app.engine.TransitionPlanner.RAMP_PRESETS.forEachIndexed { i, (name, _) ->
-                    Pill(name, c.rampPreset == i + 1) { vm.setRampPreset(c.id, i + 1) }
+                    Pill(name, c.rampCurve == null && c.rampPreset == i + 1) { vm.setRampPreset(c.id, i + 1) }
                 }
             }
-            if (c.rampPreset > 0) Text(
+            c.rampCurve?.let { pts -> RampGraph(c.id, pts) { vm.setRampCurve(c.id, com.cineforge.app.engine.TransitionPlanner.balanced(it)) } }
+            if (c.rampCurve != null) Text(
+                "Drag the points up for faster, down for slow motion. The curve is balanced so the clip keeps its length. Slow parts get smooth in-between frames.",
+                fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
+            ) else if (c.rampPreset > 0) Text(
                 "Fast → super slow → fast, the clip keeps its length. Slow parts get smooth in-between frames.",
                 fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp),
             )
@@ -927,5 +941,141 @@ fun MatchPanel(vm: EditorViewModel) {
         if (vm.hasMatch) {
             ValueSlider("Match strength", "${(amt * 100).roundToInt()}%", amt, 0f..1f, onFinished = { vm.setMatchAmount(amt) }) { amt = it }
         }
+    }
+}
+
+
+/**
+ * Speed ramp graph: evenly spaced points over the clip, speed on a log scale (0.2×…4×).
+ * Drag a point up / down; the change is applied when you let go.
+ */
+@Composable
+private fun RampGraph(clipId: String, committed: List<Float>, onCommit: (List<Float>) -> Unit) {
+    var pts by remember(clipId, committed) { mutableStateOf(committed) }
+    var active by remember { mutableIntStateOf(-1) }
+    val lo = kotlin.math.ln(0.2f); val hi = kotlin.math.ln(4f)
+    fun yOf(s: Float, h: Float) = h - (kotlin.math.ln(s.coerceIn(0.2f, 4f)) - lo) / (hi - lo) * h
+    fun sOf(y: Float, h: Float) = kotlin.math.exp(lo + (1f - (y / h).coerceIn(0f, 1f)) * (hi - lo))
+    val pad = 14f
+    Box(Modifier.padding(horizontal = 18.dp).padding(top = 10.dp).fillMaxWidth().height(170.dp)
+        .background(Color(0xFF111111), RoundedCornerShape(12.dp))) {
+        Canvas(Modifier.fillMaxSize().padding(vertical = 12.dp).pointerInput(clipId, committed) {
+            val w = size.width - 2 * pad; val h = size.height.toFloat()
+            fun xOf(i: Int) = pad + w * i / (pts.size - 1)
+            detectDragGestures(
+                onDragStart = { o -> active = pts.indices.minByOrNull { kotlin.math.abs(xOf(it) - o.x) } ?: -1 },
+                onDragEnd = { if (active >= 0) onCommit(pts); active = -1 },
+                onDragCancel = { active = -1; pts = committed },
+            ) { ch, _ ->
+                val i = active
+                if (i >= 0) {
+                    val s = sOf(ch.position.y, h)
+                    // Snap near 1× so a flat "normal speed" is easy to hit.
+                    pts = pts.toMutableList().also { it[i] = if (kotlin.math.abs(s - 1f) < 0.06f) 1f else s }
+                }
+            }
+        }) {
+            val w = size.width - 2 * pad; val h = size.height
+            fun xOf(i: Int) = pad + w * i / (pts.size - 1)
+            listOf(4f, 2f, 1f, 0.5f, 0.25f).forEach { s ->
+                val y = yOf(s, h)
+                drawLine(if (s == 1f) Color(0x66FFFFFF) else Color(0x22FFFFFF), Offset(pad, y), Offset(pad + w, y), if (s == 1f) 2f else 1f)
+            }
+            // Smooth curve exactly as the export plays it.
+            val curve = com.cineforge.app.engine.TransitionPlanner.customCurve(pts)
+            val path = androidx.compose.ui.graphics.Path()
+            val steps = 64
+            for (k in 0..steps) {
+                val x = k / steps.toFloat()
+                val v = curve[(x * curve.size).toInt().coerceIn(0, curve.size - 1)].toFloat()
+                val px = pad + w * x; val py = yOf(v, h)
+                if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            drawPath(path, Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+            pts.forEachIndexed { i, s ->
+                drawCircle(Color.Black, if (i == active) 13f else 10f, Offset(xOf(i), yOf(s, h)))
+                drawCircle(Color.White, if (i == active) 13f else 10f, Offset(xOf(i), yOf(s, h)), style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+            }
+        }
+        Text("4×", fontSize = 9.sp, color = Muted, modifier = Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 2.dp))
+        Text("1×", fontSize = 9.sp, color = Muted, modifier = Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
+        Text("0.2×", fontSize = 9.sp, color = Muted, modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 2.dp))
+        if (active >= 0) Text("%.2f×".format(pts[active]), fontSize = 11.sp, color = White, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = 10.dp, top = 4.dp))
+    }
+}
+
+
+/** A motion-picture stock: its print-film colour plus the texture that stock is known for. */
+private data class FilmStock(
+    val name: String, val note: String, val lut: String?, val grain: Float, val grainSize: Float,
+    val halation: Float, val bloom: Float = 0f, val fade: Float = 0f, val mist: Float = 0f,
+    val sat: Float = 0f, val contrast: Float = 0f, val weave: Float = 0f, val flicker: Float = 0f,
+)
+
+private val FILM_STOCKS = listOf(
+    FilmStock("500T Tungsten", "Fast night stock: warm red halation round lights, visible grain.", "pro.500t", 0.055f, 1.8f, 0.13f, bloom = 0.05f),
+    FilmStock("250D Daylight", "The all-round daylight stock: natural skin, gentle grain.", "film.k2393", 0.035f, 1.5f, 0.06f, bloom = 0.03f),
+    FilmStock("50D Fine", "Slow, ultra-fine daylight stock: crisp, rich, almost no grain.", "film.clean", 0.015f, 1.1f, 0.035f, contrast = 0.05f),
+    FilmStock("Print 2383", "The classic cinema print: dense blacks, warm highlights.", "pro.2383", 0.03f, 1.5f, 0.08f, bloom = 0.05f),
+    FilmStock("Eterna", "Low-contrast, soft, muted: drama and period films.", "pro.eterna", 0.03f, 1.5f, 0.05f, bloom = 0.04f, fade = 0.04f, mist = 0.06f, sat = -0.05f),
+    FilmStock("Bleach bypass", "Silver kept in the print: hard contrast, drained colour.", "cine.bleach", 0.08f, 2.1f, 0.03f, sat = -0.3f, contrast = 0.12f),
+    FilmStock("Super 16", "16 mm: big organic grain, halation and a hint of gate weave.", "film.k2383", 0.11f, 2.5f, 0.1f, bloom = 0.04f, weave = 0.3f, flicker = 0.15f),
+    FilmStock("Night 800T", "Pushed night stock: glowing lights, deep blue shadows.", "film.night800", 0.07f, 2f, 0.15f, bloom = 0.07f),
+    FilmStock("Double-X B&W", "Classic black-and-white negative: punchy and grainy.", "film.trix", 0.08f, 2f, 0f, contrast = 0.08f),
+)
+
+/** Film looks: stock emulation, anamorphic streaks, halation and the projection gate, each one tap. */
+@Composable
+fun FilmLooksPanel(vm: EditorViewModel) {
+    val p = vm.params
+    fun near(a: Float, b: Float) = kotlin.math.abs(a - b) < 0.004f
+    val stock = FILM_STOCKS.firstOrNull { it.lut == p.lutId && near(it.grain, p.grain) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp, bottom = 16.dp)) {
+        Text(
+            if (vm.gradeClip != null) "Applies to the selected clip." else "Applies to all clips (select a clip to change only that one).",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Text("Film stock", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Digital", p.lutId == null && p.grain == 0f) {
+                vm.update(p.copy(lutId = null, grain = 0f, halation = 0f, bloom = 0f, fade = 0f, mist = 0f, weave = 0f, flicker = 0f))
+            }
+            FILM_STOCKS.forEach { s ->
+                Pill(s.name, stock == s) {
+                    vm.update(p.copy(lutId = s.lut, lutAmount = 1f, grain = s.grain, grainSize = s.grainSize, halation = s.halation, bloom = s.bloom,
+                        fade = s.fade, mist = s.mist, saturation = s.sat, contrast = s.contrast, weave = s.weave, flicker = s.flicker))
+                }
+            }
+        }
+        stock?.let { Text(it.note, fontSize = 11.sp, color = White, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp)) }
+
+        Text("Anamorphic streaks", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Off", p.lightStreaks == 0f) { vm.update(p.copy(lightStreaks = 0f)) }
+            listOf(Triple("Blue", 0f, 0.6f), Triple("Clean white", 0.5f, 0.45f), Triple("Amber", 1f, 0.55f), Triple("Heavy blue", 0f, 0.95f)).forEach { (n, t, a) ->
+                Pill(n, near(p.lightStreaks, a) && near(p.anaTint, t)) { vm.update(p.copy(lightStreaks = a, anaTint = t)) }
+            }
+        }
+        Text("Every bright light throws a horizontal lens streak, like anamorphic cinema lenses. Best on night scenes and practical lights.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
+
+        Text("Halation", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Off" to 0f, "Subtle" to 0.05f, "Classic" to 0.1f, "Strong" to 0.18f).forEach { (n, a) ->
+                Pill(n, near(p.halation, a)) { vm.update(p.copy(halation = a)) }
+            }
+        }
+        Text("The red-orange glow film gets round bright edges and highlights.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
+
+        Text("Gate (frame shape)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Full" to 0f, "2.39 Scope" to 2.39f, "2.20 70mm" to 2.2f, "2.00" to 2f, "1.85 Flat" to 1.85f, "1.43 IMAX" to 1.43f, "1.33 Academy" to 1.333f).forEach { (n, a) ->
+                Pill(n, near(p.bars, a)) { vm.update(p.copy(bars = a)) }
+            }
+        }
+        Text("Black bars crop the picture to a cinema gate. Taller gates (IMAX, Academy) add bars at the sides.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
     }
 }

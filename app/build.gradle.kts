@@ -14,8 +14,8 @@ android {
         applicationId = "com.cineforge.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 62
-        versionName = "6.7"
+        versionCode = 63
+        versionName = "6.8"
         // The phone is arm64 (Snapdragon 8 Elite): ship only arm64 native code (keeps OpenCV small).
         ndk { abiFilters += listOf("arm64-v8a") }
     }

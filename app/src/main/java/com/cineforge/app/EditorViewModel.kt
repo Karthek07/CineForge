@@ -3117,7 +3117,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (picks.isEmpty()) { message = "Not enough footage for an edit to this song. Add more clips or choose a shorter length."; return@launch }
                 val clips = picks.map { pk ->
                     pk.clip.copy(id = com.cineforge.app.model.newId(), startMs = pk.startMs, endMs = (pk.startMs + pk.lenMs).coerceAtMost(pk.clip.sourceDurationMs),
-                        speed = 1f, rampPreset = 0, keyframes = emptyList(), grade = null, stab = null)
+                        speed = 1f, rampPreset = 0, rampCurve = null, keyframes = emptyList(), grade = null, stab = null)
                 }
                 val tType = if (pace == 2) "swhip" else "dissolve"
                 val tMs = when (pace) { 0 -> 1000L; 2 -> 450L; else -> 700L }
@@ -3218,7 +3218,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 var start = 0L
                 var changed = 0
                 val clips = p.clips.mapIndexed { i, c ->
-                    if (i == p.clips.lastIndex || c.rampPreset > 0) { start += c.lengthMs; return@mapIndexed c }
+                    if (i == p.clips.lastIndex || c.hasRamp) { start += c.lengthMs; return@mapIndexed c }
                     val maxLen = if (c.isImage) 20_000L else ((c.sourceDurationMs - c.startMs) / c.speed).toLong()
                     val want = start + c.lengthMs
                     val cut = grid.filter { it > start + 600 && it <= start + maxLen }.minByOrNull { kotlin.math.abs(it - want) }
@@ -3234,6 +3234,66 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 beatBusy = false
             }
+        }
+    }
+
+    var lutBusy by mutableStateOf(false)
+        private set
+
+    /**
+     * Exports the colour of the current grade (selected clip, else the clip under the playhead / all clips)
+     * as a 33-point .cube LUT in Downloads/Amarudu, for Resolve, Premiere, Final Cut, LumaFusion, cameras…
+     * Only per-pixel colour goes in (exposure, contrast, wheels, curves, HSL, looks, LUTs, colour match);
+     * grain, glow, flares, vignette, masks and bars can't live in a LUT and are left out.
+     */
+    fun exportLut() {
+        val p = project ?: return
+        if (lutBusy) return
+        val clip = selectedClip ?: p.clips.firstOrNull { playheadInside(it) }
+        val clipId = clip?.id ?: ""
+        lutBusy = true
+        viewModelScope.launch {
+            val res = runCatching {
+                val src = holder.snapshot()
+                val g = src.paramsFor(clip?.id).copy(
+                    grain = 0f, halation = 0f, bloom = 0f, anamorphic = 0f, lightStreaks = 0f, weave = 0f, flicker = 0f,
+                    mist = 0f, vignette = 0f, sharpen = 0f, clarity = 0f, chromatic = 0f, bars = 0f, masks = emptyList(),
+                )
+                val h = src.also { it.params = g; it.clipParams = if (clip != null) mapOf(clipId to g) else emptyMap(); it.anim = emptyMap(); it.overlays = emptyList() }
+                val n = 33
+                val lattice = Bitmap.createBitmap(n * n, n, Bitmap.Config.ARGB_8888)
+                val px = IntArray(n * n * n)
+                for (b in 0 until n) for (gg in 0 until n) for (r in 0 until n) {
+                    fun c(v: Int) = (v * 255f / (n - 1) + 0.5f).toInt()
+                    px[gg * n * n + b * n + r] = (0xFF shl 24) or (c(r) shl 16) or (c(gg) shl 8) or c(b)
+                }
+                lattice.setPixels(px, 0, n * n, 0, 0, n * n, n)
+                val out = com.cineforge.app.engine.PhotoRenderer.render(h, clipId, lattice, n * n)
+                val o = IntArray(n * n * n)
+                out.getPixels(o, 0, n * n, 0, 0, n * n, n)
+                lattice.recycle(); out.recycle()
+                val name = (if (clip != null) "${p.name} clip ${p.clips.indexOf(clip) + 1}" else p.name)
+                    .replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "Grade" }
+                val sb = StringBuilder(n * n * n * 24)
+                sb.append("TITLE \"").append(name).append("\"\n# Made with ").append(BuildConfigInfo.APP_NAME).append(" (Rec.709 in, Rec.709 out)\nLUT_3D_SIZE ").append(n).append("\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n")
+                for (b in 0 until n) for (gg in 0 until n) for (r in 0 until n) {
+                    val v = o[gg * n * n + b * n + r]
+                    sb.append("%.6f %.6f %.6f\n".format(java.util.Locale.US, ((v shr 16) and 255) / 255f, ((v shr 8) and 255) / 255f, (v and 255) / 255f))
+                }
+                withContext(Dispatchers.IO) {
+                    val file = "${BuildConfigInfo.APP_NAME}_${name.replace(' ', '_')}.cube"
+                    val values = android.content.ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, file)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + BuildConfigInfo.APP_NAME)
+                    }
+                    val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create the file")
+                    ctx.contentResolver.openOutputStream(uri)!!.use { it.write(sb.toString().toByteArray()) }
+                    file
+                }
+            }
+            lutBusy = false
+            message = res.fold({ "LUT saved: Downloads/${BuildConfigInfo.APP_NAME}/$it (colour only, no grain, glow or masks)" }, { "LUT export failed: ${it.message}" })
         }
     }
 
@@ -3261,7 +3321,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val c = p.clips.firstOrNull { it.id == id } ?: return setClipTrim(id, start, end)
         val clipStart = p.startMsOf(id)
-        if (!beatSnap || beatMarks.isEmpty() || clipStart == null || c.rampPreset > 0) return setClipTrim(id, start, end)
+        if (!beatSnap || beatMarks.isEmpty() || clipStart == null || c.hasRamp) return setClipTrim(id, start, end)
         val cut = clipStart + ((end - start) / c.speed).toLong()
         val b = beatMarks.minByOrNull { kotlin.math.abs(it - cut) }
         if (b == null || kotlin.math.abs(b - cut) > 150 || b <= clipStart + 300) return setClipTrim(id, start, end)
@@ -3291,7 +3351,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setRampPreset(id: String, preset: Int) = updateClip(id) { it.copy(rampPreset = preset) }
+    fun setRampPreset(id: String, preset: Int) = updateClip(id) { it.copy(rampPreset = preset, rampCurve = null) }
+
+    /** Your own ramp from the graph (null = off). */
+    fun setRampCurve(id: String, points: List<Float>?) = updateClip(id) { it.copy(rampCurve = points, rampPreset = 0) }
 
     // ---- Cinematic focus: AI background blur (the "Cinematic focus" mask)
     private var pendingFocusBlur: Float? = null

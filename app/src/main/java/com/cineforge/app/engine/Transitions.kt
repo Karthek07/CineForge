@@ -262,8 +262,31 @@ object TransitionPlanner {
         "Slow finish" to doubleArrayOf(1.6, 1.6, 1.6, 1.2, 0.6, 0.3, 0.25),
     )
 
+    /** Number of timeline slices a custom ramp is drawn with (smooth enough, few speed changes). */
+    const val CUSTOM_SLICES = 16
+
+    /** A custom ramp's control points, smoothly resampled (Catmull-Rom, in log speed) to [CUSTOM_SLICES]. */
+    fun customCurve(points: List<Float>): DoubleArray {
+        val l = points.map { kotlin.math.ln(it.coerceIn(0.1f, 8f).toDouble()) }
+        val n = l.size
+        return DoubleArray(CUSTOM_SLICES) { k ->
+            val x = (k + 0.5) / CUSTOM_SLICES * (n - 1)
+            val i = x.toInt().coerceIn(0, n - 2); val t = x - i
+            val p0 = l[(i - 1).coerceAtLeast(0)]; val p1 = l[i]; val p2 = l[i + 1]; val p3 = l[(i + 2).coerceAtMost(n - 1)]
+            val v = 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t)
+            kotlin.math.exp(v)
+        }
+    }
+
+    /** Speed points balanced so they average 1× (the clip keeps its length), as the graph shows them. */
+    fun balanced(points: List<Float>): List<Float> {
+        val m = customCurve(points).average()
+        return points.map { (it / m).toFloat().coerceIn(0.1f, 8f) }
+    }
+
     private fun presetSegments(c: VideoClip): Pair<LongArray, FloatArray>? {
-        val curve = RAMP_PRESETS.getOrNull(c.rampPreset - 1)?.second ?: return null
+        val curve = c.rampCurve?.takeIf { it.size >= 2 }?.let { customCurve(it) }
+            ?: RAMP_PRESETS.getOrNull(c.rampPreset - 1)?.second ?: return null
         val mean = curve.average()
         val f = DoubleArray(curve.size) { curve[it] / mean }
         val base = c.speed.toDouble()
@@ -278,7 +301,7 @@ object TransitionPlanner {
     }
 
     fun rampSegments(c: VideoClip, ct: ClipTransitions): Pair<LongArray, FloatArray>? {
-        if (c.rampPreset > 0 && !c.isImage) presetSegments(c)?.let { return it }
+        if (c.hasRamp) presetSegments(c)?.let { return it }
         val rampIn = ct.incoming?.takeIf { it.shader == TransitionType.SPEED_RAMP.shader }
         val rampOut = ct.outgoing?.takeIf { it.shader == TransitionType.SPEED_RAMP.shader }
         if (rampIn == null && rampOut == null) return null
