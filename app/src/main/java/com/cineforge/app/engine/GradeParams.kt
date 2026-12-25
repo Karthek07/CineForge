@@ -125,6 +125,8 @@ class ParamsHolder {
     @Volatile var lut: CubeLut? = null
     /** Colour transfer tag per clip id (3 SDR, 6 PQ, 7 HLG), for decoding Log code values. */
     @Volatile var clipTransfer: Map<String, Int> = emptyMap()
+    /** Colour match per clip: OKLab mul (3), add (3), strength. */
+    @Volatile var clipMatch: Map<String, FloatArray> = emptyMap()
     @Volatile var lutVersion: Int = 0
     /** Linear value of SDR reference white inside Media3's HDR working space. */
     @Volatile var hdrWhite: Float = 0.265f
@@ -235,6 +237,7 @@ class ParamsHolder {
         it.anim = anim
         it.lut = lut
         it.clipTransfer = clipTransfer
+        it.clipMatch = clipMatch
         it.realtime = false
         it.lutVersion = lutVersion
         it.hdrWhite = hdrWhite

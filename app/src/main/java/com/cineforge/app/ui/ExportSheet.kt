@@ -8,6 +8,10 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -71,8 +75,14 @@ fun ExportSheet(vm: EditorViewModel, onDismiss: () -> Unit) {
                         Text("${vm.exportProgress}%", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = White)
                     }
                     Spacer(Modifier.height(16.dp))
-                    Text("You can leave the app. It keeps exporting with a notification.", fontSize = 12.sp, color = Muted)
+                    Text("You can keep editing or leave the app. It keeps exporting with a notification.", fontSize = 12.sp, color = Muted)
+                    if (vm.exportQueue.isNotEmpty()) Text("${vm.exportQueue.size} more in the queue", fontSize = 12.sp, color = White, modifier = Modifier.padding(top = 6.dp))
                     Spacer(Modifier.height(14.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(12.dp)).background(White)
+                            .clickable { onDismiss() }.padding(horizontal = 22.dp, vertical = 10.dp),
+                    ) { Text("Keep editing", color = Bg, fontWeight = FontWeight.Bold) }
+                    Spacer(Modifier.height(10.dp))
                     Box(
                         Modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, Color(0xFF3A3A3A), RoundedCornerShape(12.dp))
                             .clickable { vm.cancelExport() }.padding(horizontal = 22.dp, vertical = 10.dp),
@@ -115,12 +125,12 @@ fun ExportSheet(vm: EditorViewModel, onDismiss: () -> Unit) {
 @Composable
 private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
     val (w, h) = vm.exportSize()
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
         Text("Export movie", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = White)
         Spacer(Modifier.height(14.dp))
         InfoRow("Resolution", "$w × $h")
         InfoRow("Frame rate", "${"%.0f".format(vm.exportFps())} fps")
-        InfoRow("Codec", "HEVC (H.265)" + if (vm.anyHdr && vm.keepHdr) " · 10-bit HDR" else "")
+        InfoRow("Codec", (if (vm.exportH264) "H.264" else "HEVC (H.265)") + if (vm.anyHdr && vm.keepHdr && !vm.exportH264) " · 10-bit HDR" else "")
         InfoRow("Audio", "${(vm.project?.audio?.size ?: 0) + 1} track${if ((vm.project?.audio?.size ?: 0) > 0) "s mixed" else ""} · AAC")
         InfoRow("Length · size", "${fmtTime(vm.durationMs)} · ~${vm.estimatedSizeMb()} MB")
         Text("Resolution", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
@@ -129,13 +139,24 @@ private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
                 Pill(l, vm.exportShortSide == v) { vm.exportShortSide = v }
             }
         }
-        Text("Quality", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+        Text("Frame rate", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "As shot", 24 to "24 film", 25 to "25", 30 to "30", 60 to "60").forEach { (v, l) ->
+                Pill(l, vm.exportFpsChoice == v) { vm.exportFpsChoice = v }
+            }
+        }
+        Text("Codec", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("HEVC · best quality", !vm.exportH264) { vm.exportH264 = false }
+            Pill("H.264 · plays everywhere", vm.exportH264) { vm.exportH264 = true }
+        }
+        Text("Quality", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ExportQuality.entries.forEach { q ->
                 Pill(if (vm.quality == q) "${q.label} · ${vm.estimatedBitrate() / 1_000_000} Mbps" else q.label, vm.quality == q) { vm.quality = q }
             }
         }
-        if (vm.anyHdr) {
+        if (vm.anyHdr && !vm.exportH264) {
             Spacer(Modifier.height(14.dp))
             SwitchRow("Keep HDR (10-bit)", "Off = standard video, best for sharing", vm.keepHdr) { vm.keepHdr = it }
         }
@@ -146,7 +167,8 @@ private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
         Box(
             Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(14.dp)).background(White).clickable(onClick = onExport),
             contentAlignment = Alignment.Center,
-        ) { Text("Export video", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Bg) }
+        ) { Text(if (vm.exporting) "Add to export queue" else "Export video", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Bg) }
+        if (vm.quality == ExportQuality.MASTER) Text("Master: very high bitrate for archiving and big screens. Large files.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(8.dp))
     }
 }

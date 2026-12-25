@@ -127,6 +127,7 @@ import kotlin.math.min
 data class GradePreset(val name: String, val grade: GradeParams, val createdAt: Long = System.currentTimeMillis())
 
 enum class ExportQuality(val label: String, val bitsPerPixel: Float) {
+    MASTER("Master", 0.80f),
     MAX("Max", 0.40f),
     HIGH("High", 0.24f),
     STANDARD("Standard", 0.12f),
@@ -271,6 +272,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var exportShortSide by mutableIntStateOf(2160)
     var quality by mutableStateOf(ExportQuality.MAX)
     var keepHdr by mutableStateOf(true)
+    /** 0 = same as the footage; else 24 / 25 / 30 / 50 / 60. */
+    var exportFpsChoice by mutableIntStateOf(0)
+    /** false = HEVC (best quality per MB, HDR), true = H.264 (plays everywhere, SDR). */
+    var exportH264 by mutableStateOf(false)
+    /** Exports waiting their turn (made from snapshots, so editing on doesn't change them). */
+    var exportQueue by mutableStateOf<List<String>>(emptyList())
+        private set
+    private val pendingExports = ArrayDeque<() -> Unit>()
     var exporting by mutableStateOf(false)
         private set
     var exportProgress by mutableIntStateOf(0)
@@ -854,6 +863,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         holder.clipParams = holder.clipParams + p.overlays.mapNotNull { o -> o.clip.grade?.let { o.id to it } }
         holder.clipTransfer = (p.clips + p.overlays.map { it.clip }).associate { it.id to it.colorTransfer }
+        holder.clipMatch = p.clips.mapNotNull { c -> c.match?.takeIf { it.size == 6 }?.let { m -> c.id to FloatArray(7) { i -> if (i < 6) m[i] else c.matchAmount } } }.toMap()
         // Bake the project's LUTs in the background so the preview never waits on them.
         LutLibrary.onReady = { viewModelScope.launch(Dispatchers.Main) { redraw() } }
         LutLibrary.prewarm((listOf(p.grade) + (p.clips + p.overlays.map { it.clip }).mapNotNull { it.grade }).flatMap { listOf(it.lutId, it.inputLut) })
@@ -3106,6 +3116,53 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- colour match
+    var matchBusy by mutableStateOf<String?>(null)
+        private set
+
+    /** Matches every other clip's colour to [refId] (the reference keeps its look). */
+    fun matchAllTo(refId: String) {
+        val p = project ?: return
+        val ref = p.clips.firstOrNull { it.id == refId } ?: return
+        if (ref.isImage) { message = "Pick a video clip as the reference."; return }
+        matchBusy = "Reading the reference…"
+        viewModelScope.launch {
+            try {
+                val rs = withContext(Dispatchers.IO) { com.cineforge.app.engine.ColorMatch.stats(ctx, ref) }
+                    ?: run { message = "Couldn't read the reference clip."; return@launch }
+                val cache = HashMap<String, FloatArray?>()
+                val others = p.clips.filter { it.id != ref.id && !it.isImage }
+                others.forEachIndexed { i, c ->
+                    matchBusy = "Matching ${i + 1}/${others.size}…"
+                    if (!cache.containsKey(c.uri + c.startMs)) cache[c.uri + c.startMs] = withContext(Dispatchers.IO) { com.cineforge.app.engine.ColorMatch.stats(ctx, c) }
+                }
+                val cur = project ?: return@launch
+                commit(cur.copy(clips = cur.clips.map { c ->
+                    when {
+                        c.id == ref.id -> c.copy(match = null)
+                        c.isImage -> c
+                        else -> cache[c.uri + c.startMs]?.let { st -> c.copy(match = com.cineforge.app.engine.ColorMatch.transfer(st, rs), matchAmount = 1f) } ?: c
+                    }
+                }))
+                message = "Colour matched ${others.size} clip${if (others.size == 1) "" else "s"} to clip ${p.clips.indexOf(ref) + 1}."
+            } finally {
+                matchBusy = null
+            }
+        }
+    }
+
+    fun setMatchAmount(a: Float) {
+        val p = project ?: return
+        commit(p.copy(clips = p.clips.map { if (it.match != null) it.copy(matchAmount = a) else it }))
+    }
+
+    fun clearMatch() {
+        val p = project ?: return
+        commit(p.copy(clips = p.clips.map { it.copy(match = null) }))
+    }
+
+    val hasMatch: Boolean get() = project?.clips?.any { it.match != null } == true
+
     // ---- cut to the beat
     var beatBusy by mutableStateOf(false)
         private set
@@ -3650,30 +3707,54 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun exportSize(): Pair<Int, Int> =
         CompositionFactory.canvasSize(project?.aspect ?: Project.ASPECT_16_9, exportShortSide)
 
-    fun exportFps(): Float =
+    fun exportFps(): Float = if (exportFpsChoice > 0) exportFpsChoice.toFloat() else
         project?.clips?.filter { !it.isImage }?.maxOfOrNull { it.fps }?.coerceIn(24f, 60f) ?: 30f
 
     fun estimatedBitrate(): Int {
         val (w, h) = exportSize()
         val bps = (w.toLong() * h * exportFps() * quality.bitsPerPixel).toLong()
-        return bps.coerceIn(8_000_000L, 200_000_000L).toInt()
+        return bps.coerceIn(8_000_000L, if (quality == ExportQuality.MASTER) 300_000_000L else 200_000_000L).toInt()
     }
 
     fun estimatedSizeMb(): Int = (estimatedBitrate() / 8.0 * durationMs / 1000.0 / 1_000_000.0).toInt()
 
+    /** Starts the export, or queues it behind the one running (each uses a snapshot of the project now). */
     fun export() {
         val p = project ?: return
-        if (exporting || p.clips.isEmpty()) return
+        if (p.clips.isEmpty()) return
         player.pause()
         val snapshot = holder.snapshot()
-        val comp = CompositionFactory.build(playable(p), snapshot, exportShortSide, CompositionFactory.hdrMode(playable(p), keepHdr)) ?: return
+        val h264 = exportH264
+        val hdr = keepHdr && !h264
+        val fps = exportFpsChoice
+        val comp0 = CompositionFactory.build(playable(p), snapshot, exportShortSide, CompositionFactory.hdrMode(playable(p), hdr)) ?: return
+        val comp = if (fps > 0) comp0.buildUpon().setEffects(androidx.media3.transformer.Effects(emptyList(),
+            listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat())))).build() else comp0
+        val bitrate = estimatedBitrate()
+        val job = { runExport(p, comp, bitrate, h264) }
+        if (exporting) {
+            pendingExports.addLast(job)
+            exportQueue = exportQueue + p.name
+            message = "Added to the export queue (${exportQueue.size} waiting). Keep editing — it starts when the current export finishes."
+            return
+        }
+        job()
+    }
+
+    private fun nextExport() {
+        val j = pendingExports.removeFirstOrNull() ?: return
+        exportQueue = exportQueue.drop(1)
+        j()
+    }
+
+    private fun runExport(p: Project, comp: Composition, bitrate: Int, h264: Boolean) {
         val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.mp4")
         val encoderFactory = DefaultEncoderFactory.Builder(ctx)
-            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(estimatedBitrate()).build())
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
             .setEnableFallback(true)
             .build()
         val t = Transformer.Builder(ctx)
-            .setVideoMimeType(MimeTypes.VIDEO_H265)
+            .setVideoMimeType(if (h264) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
             .setEncoderFactory(encoderFactory)
@@ -3687,6 +3768,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         savedUri = saved
                         ExportService.stop(ctx, saved != null)
                         if (saved == null) message = "Export finished, but saving to your gallery failed."
+                        nextExport()
                     }
                 }
 
@@ -3701,6 +3783,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     ExportService.stop(ctx, false)
                     CrashLog.log("export", exportException)
                     message = "Export failed: ${exportException.errorCodeName}\n${exportException.message ?: ""}"
+                    nextExport()
                 }
             })
             .build()

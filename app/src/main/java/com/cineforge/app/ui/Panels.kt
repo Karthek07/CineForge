@@ -93,6 +93,7 @@ enum class Tool(val label: String) {
     OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
     AUTOEDIT("Auto-edit"),
+    MATCH("Colour match"),
 }
 
 class ParamDef(
@@ -206,6 +207,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.CINEMA -> vm.update(p.copy(bars = 0f))
         Tool.FOCUS -> vm.clearCinematicFocus()
         Tool.AUTOEDIT -> Unit
+        Tool.MATCH -> vm.clearMatch()
         Tool.CURVES -> vm.update(p.copy(curves = d.curves))
         Tool.MASKS -> { vm.update(p.copy(masks = emptyList())); vm.selectMask(null) }
         Tool.PRESETS -> vm.resetAll()
@@ -892,5 +894,32 @@ fun AutoEditPanel(vm: EditorViewModel) {
                 .clickable(enabled = busy == null) { vm.autoEdit(looks.firstOrNull { it.name == look }, pace, len) },
             contentAlignment = Alignment.Center,
         ) { Text(busy ?: "Build my edit", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (busy != null) White else Bg) }
+    }
+}
+
+
+/** Colour match: one clip is the reference; the others get its colour and exposure. */
+@Composable
+fun MatchPanel(vm: EditorViewModel) {
+    val p = vm.project
+    val ref = vm.selectedClip ?: p?.clips?.firstOrNull { vm.playheadInside(it) }
+    val idx = p?.clips?.indexOfFirst { it.id == ref?.id } ?: -1
+    var amt by remember { mutableFloatStateOf(p?.clips?.firstOrNull { it.match != null }?.matchAmount ?: 1f) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+        Text(
+            "Makes clips from different cameras (phone, DJI, Blackmagic) look like one: the other clips take the colour, contrast and exposure of the reference clip. Your grade and looks still apply on top.",
+            fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
+        )
+        Text(
+            if (ref != null) "Reference: clip ${idx + 1} (the selected clip, or the one under the playhead)" else "Select a clip (or put the playhead on it) to use as the reference.",
+            fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp),
+        )
+        Row(Modifier.padding(start = 14.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill(vm.matchBusy ?: "Match all clips to it", false) { if (ref != null && vm.matchBusy == null) vm.matchAllTo(ref.id) }
+            if (vm.hasMatch) Pill("Remove match", false) { vm.clearMatch() }
+        }
+        if (vm.hasMatch) {
+            ValueSlider("Match strength", "${(amt * 100).roundToInt()}%", amt, 0f..1f, onFinished = { vm.setMatchAmount(amt) }) { amt = it }
+        }
     }
 }

@@ -168,7 +168,7 @@ fun EditorScreen(vm: EditorViewModel) {
             showMusic -> showMusic = false
             showSounds -> showSounds = false
             showAudioMenu -> showAudioMenu = false
-            showExport && !vm.exporting -> showExport = false
+            showExport -> showExport = false
             tool == Tool.TRANSITION -> vm.clearSelection()
             tool != null -> { if (vm.isRecording) vm.stopRecording(); tool = null }
             vm.selection != Selection.None -> vm.clearSelection()
@@ -179,6 +179,15 @@ fun EditorScreen(vm: EditorViewModel) {
     Box(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             if (!vm.fullPreview) TopBar(vm, onRename = { showRename = true }, onExport = { vm.clearSaved(); showExport = true })
+            // Exporting in the background: a small progress chip; tap to see it.
+            if (vm.exporting && !showExport) {
+                Row(
+                    Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1C))
+                        .clickable { showExport = true }.padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text("Exporting ${vm.exportProgress}%" + if (vm.exportQueue.isNotEmpty()) " · ${vm.exportQueue.size} queued" else "", fontSize = 12.sp, color = White)
+                }
+            }
             PreviewArea(vm, tool, Modifier.weight(1f))
             // Dragging the bar only slides the panel (a draw-time offset, 120 Hz, no layout); the
             // preview is resized once, when the finger lifts, so the video never re-sizes mid-drag.
@@ -317,8 +326,8 @@ fun EditorScreen(vm: EditorViewModel) {
         if (showAi) {
             AiStudioScreen(vm, onClose = { vm.stopPreview(); showAi = false })
         }
-        if (showExport || vm.exporting) {
-            ExportSheet(vm, onDismiss = { if (!vm.exporting) showExport = false })
+        if (showExport) {
+            ExportSheet(vm, onDismiss = { showExport = false })
         }
         if (showRename) {
             RenameDialog(vm.project?.name ?: "", onDismiss = { showRename = false }) { name ->
@@ -652,6 +661,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     Sec("Look", Glyph.FILTERS, listOf(
                         ToolItem("Templates", Glyph.EFFECTS) { onTool(Tool.TEMPLATES) },
                         ToolItem("Focus", Glyph.LENS) { onTool(Tool.FOCUS) },
+                        ToolItem("Match", Glyph.WHEELS, enabled = v) { onTool(Tool.MATCH) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
                         ToolItem("Effects", Glyph.LENS) { onTool(Tool.EFFECTS) },
                         ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
@@ -730,6 +740,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("HSL", Glyph.HSL) { gradeTool(Tool.HSL) },
                             ToolItem("Masks", Glyph.MASK) { gradeTool(Tool.MASKS) },
                             ToolItem("Presets", Glyph.PRESET) { gradeTool(Tool.PRESETS) },
+                            ToolItem("Match", Glyph.WHEELS, enabled = hasClips) { onTool(Tool.MATCH) },
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
@@ -884,6 +895,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.CINEMA -> PanelShell(title, reset, onDone) { CinemaPanel(vm) }
         Tool.FOCUS -> PanelShell(title, null, onDone) { FocusPanel(vm) }
         Tool.AUTOEDIT -> PanelShell(title, null, onDone) { AutoEditPanel(vm) }
+        Tool.MATCH -> PanelShell(title, null, onDone) { MatchPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
         Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }
         Tool.PRESETS -> PanelShell(title, reset, onDone) { PresetsPanel(vm, thumb) }

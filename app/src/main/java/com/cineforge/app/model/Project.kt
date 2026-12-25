@@ -42,6 +42,9 @@ data class VideoClip(
     val smoothSlowMo: Boolean = true,
     /** Hollywood speed ramp preset (1-based index in TransitionPlanner.RAMP_PRESETS), 0 = none. */
     val rampPreset: Int = 0,
+    /** Colour match to a reference clip: OKLab mul L,a,b then add L,a,b (6 values), null = none. */
+    val match: List<Float>? = null,
+    val matchAmount: Float = 1f,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
     fun sourceUsAt(localMs: Long): Long =

@@ -325,6 +325,12 @@ internal class CineGradeShaderProgram(
             f("uLutAmt", if (!hasLut) 0f else p.lutAmount)
             f("uLutSize", lutSize.toFloat())
             f("uGrain", p.grain)
+            val mt = clipId?.let { holder.clipMatch[it] }
+            if (mt != null && mt.size >= 7) {
+                program.setFloatsUniform("uMatchMul", floatArrayOf(mt[0], mt[1], mt[2]))
+                program.setFloatsUniform("uMatchAdd", floatArrayOf(mt[3], mt[4], mt[5]))
+                f("uMatchAmt", mt[6])
+            } else f("uMatchAmt", 0f)
             // Film projection: smooth, never-repeating drift and flicker from layered sines of the frame time.
             val ts = presentationTimeUs / 1_000_000.0
             fun wob(a: Double, b: Double, c: Double) = (kotlin.math.sin(ts * a) * 0.5 + kotlin.math.sin(ts * b + 1.7) * 0.3 + kotlin.math.sin(ts * c + 4.1) * 0.2).toFloat()
@@ -902,6 +908,9 @@ uniform vec4 uLiveSel;
 uniform vec4 uMSharp;
 uniform vec4 uMBlur;
 uniform float uBlurPm;
+uniform vec3 uMatchMul;   // colour match (OKLab gain / offset) and its strength
+uniform vec3 uMatchAdd;
+uniform float uMatchAmt;
 uniform vec2 uWeave;      // gate weave offset this frame
 uniform float uFlicker;   // exposure gain this frame (1 = none)
 
@@ -956,6 +965,26 @@ vec3 hdrIn(vec3 c, out float back) {
 
 vec3 toLin(vec3 c) {
   return uHdr > 0.5 ? max(c, 0.0) / uHdrWhite : pow(max(c, 0.0), vec3(2.2));
+}
+
+// Colour match (statistics transfer in OKLab): L,a,b → L·mul + add.
+vec3 toOk(vec3 c) {
+  float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+  float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+  float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+  l = pow(max(l, 0.0), 1.0 / 3.0); m = pow(max(m, 0.0), 1.0 / 3.0); s = pow(max(s, 0.0), 1.0 / 3.0);
+  return vec3(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+              1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+              0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s);
+}
+vec3 fromOk(vec3 o) {
+  float l = o.x + 0.3963377774 * o.y + 0.2158037573 * o.z;
+  float m = o.x - 0.1055613458 * o.y - 0.0638541728 * o.z;
+  float s = o.x - 0.0894841775 * o.y - 1.2914855480 * o.z;
+  l = l * l * l; m = m * m * m; s = s * s * s;
+  return vec3(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+             -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+             -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
 }
 
 vec3 rgb2hsv(vec3 c) {
@@ -1268,6 +1297,10 @@ void main() {
   }
   if (uInOn > 0.5) c = fromLog(c);
   vec3 lin = toLin(c);
+  if (uMatchAmt > 0.001) {
+    vec3 o = toOk(lin);
+    lin = max(mix(lin, fromOk(o * uMatchMul + uMatchAdd), uMatchAmt), 0.0);
+  }
   vec3 d = pow(max(lin * gain, 0.0), vec3(1.0 / 2.2));
 
   // Mask weights (shape x luma qualifier), measured on the exposed, white-balanced image
