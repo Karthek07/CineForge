@@ -3552,7 +3552,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Brush strokes for object removal: x, y (0..1 in the frame), radius (frame heights). */
     val removeStrokes = androidx.compose.runtime.mutableStateListOf<FloatArray>()
-    var removeBrush by mutableFloatStateOf(0.04f)
+    var removeBrush by androidx.compose.runtime.mutableFloatStateOf(0.04f)
     var removeBusy by mutableStateOf<String?>(null)
         private set
 

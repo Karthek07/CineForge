@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cineforge.app.EditorViewModel
@@ -174,7 +175,7 @@ fun RemovePaintLayer(vm: EditorViewModel, aspect: Float) {
             val r = frame()
             vm.removeStrokes.add(floatArrayOf(((o.x - r.left) / r.width).coerceIn(0f, 1f), ((o.y - r.top) / r.height).coerceIn(0f, 1f), vm.removeBrush))
         }
-        androidx.compose.foundation.gestures.detectDragGestures(onDragStart = { add(it) }) { ch, _ -> ch.consume(); add(ch.position) }
+        detectDragGestures(onDragStart = { add(it) }) { ch, _ -> ch.consume(); add(ch.position) }
     }) {
         val bw = size.width; val bh = size.height
         val (fw, fh) = if (bw / bh > aspect) bh * aspect to bh else bw to bw / aspect
