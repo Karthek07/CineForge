@@ -44,7 +44,7 @@ object CompositionFactory {
         else Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
     }
 
-    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, proxyOf: (VideoClip) -> String? = { null }, targetFps: Int = 0): Composition? {
+    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, targetFps: Int = 0, proxyOf: (VideoClip) -> String? = { null }): Composition? {
         if (project.clips.isEmpty()) return null
         val (w, h) = canvasSize(project.aspect, shortSide)
         val plan = TransitionPlanner.plan(project)
