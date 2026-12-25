@@ -152,6 +152,17 @@ fun RemovePanel(vm: EditorViewModel) {
         Text("Paint over what to remove on the picture above. For locked-off shots (tripod or steady drone hover).",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         ValueSlider("Brush", "${(vm.removeBrush * 100).roundToInt()}", vm.removeBrush, 0.01f..0.12f) { vm.removeBrush = it }
+        Text("AI generative fill (any shot, also moving camera)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vm.fillBusy != null) Pill("Cancel", false) { vm.cancelAiFill() }
+            else {
+                Pill("AI fill: follow the object", false) { vm.aiFill(true) }
+                Pill("AI fill: fixed spot", false) { vm.aiFill(false) }
+            }
+        }
+        Text(vm.fillBusy ?: "AI paints in what was behind it on every frame, then the clip is replaced by the cleaned version. About 1 second per frame: a 10 s clip takes a few minutes.",
+            fontSize = 11.sp, color = if (vm.fillBusy != null) White else Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
+        Text("Quick (locked-off shots)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill(vm.removeBusy ?: "Remove moving object", false) { if (vm.removeBusy == null) vm.removeObject(true) }
             Pill("Remove still object", false) { if (vm.removeBusy == null) vm.removeObject(false) }

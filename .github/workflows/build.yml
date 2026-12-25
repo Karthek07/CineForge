@@ -48,6 +48,8 @@ jobs:
           ls -l app/src/main/assets/models
           test $(stat -c%s app/src/main/assets/models/realesr_x4v3.onnx) -gt 4000000
           test $(stat -c%s app/src/main/assets/models/migan.onnx) -gt 25000000
+          pip install --quiet onnx onnxsim
+          python3 tools/prep_models.py app/src/main/assets/models
 
       - name: Build release APK
         run: |

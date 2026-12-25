@@ -135,6 +135,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
             ) { Text(if (vm.photoSaving) "Saving…" else "Save", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Bg) }
         }
 
+        vm.photoProgress?.let { Text(it, fontSize = 11.sp, color = White, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 2.dp)) }
         // ---- the photo (hold to compare with the original)
         Box(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).pointerInput(tool) {
@@ -321,6 +322,11 @@ private fun SavePanel(vm: EditorViewModel, src: PhotoRenderer.Decoded?, onClose:
                     .clickable { vm.savePhoto(fmt, full); onClose() },
                 contentAlignment = Alignment.Center,
             ) { Text("Save to gallery", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Bg) }
+            Text("AI upscale (Real-ESRGAN): rebuilds fine detail for small or old photos. Takes a minute or more.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 14.dp))
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("AI 2× and save", false) { vm.upscalePhoto(2, fmt); onClose() }
+                Pill("AI 4× and save", false) { vm.upscalePhoto(4, fmt); onClose() }
+            }
         }
     }
 }

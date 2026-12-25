@@ -468,3 +468,10 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Shot finder (Tool.SHOTS, Edit): search labels / "people", top-label chips, thumbnails; tap adds a 3 s moment after the clip at the playhead (VM.addMoment).
 - Scene split (Edit + clip Edit): VM.splitScenes on the selected clip or all clips ≥ 20 s.
 - Smart reframe (Tool.REFRAME_AI, Frame): VM.smartReframe(aspect): scale to fill (max(sa/fa, fa/sa)) + tx.x (wide source) or tx.y keys following the subject, clamped so no edge shows.
+
+## v8.0 (versionCode 77): AI batch 2 — AI upscale (photos), AI generative fill (video)
+- CI fetches realesr-general-x4v3.onnx (HF OwlMaster/AllFilesRope mirror, BSD-3) and migan.onnx (HF andraniksargsyan/migan, MIT); tools/prep_models.py (onnx + onnxsim) fixes input shapes (256² / 512²) and folds Shape ops so OpenCV DNN loads them (verified with OpenCV 4.10 python: ESRGAN 1.4 s / tile on 2 cores, MI-GAN 1.2 s / frame; MI-GAN mask 255 = keep, 0 = fill, uint8 inputs "image" + "mask").
+- engine/AiImage.kt: upscale(scale 2|4) in 256 px tiles with 16 px overlap (2× = 4× result box-averaged); inpaint(img, keep) at 512².
+- Photo Save: "AI 2× / 4× and save" (VM.upscalePhoto: grade first, input ≤ 4000 / 2000 px).
+- engine/InpaintEffect.kt: per-frame MI-GAN on an ROI around the painted region (+ context), feathered patch blended over the frame; follows a SubjectTracker box (VitTrack) when "follow". VM.aiFill renders the trimmed clip through Transformer (HEVC, tone-mapped SDR) to filesDir/ai and swaps the clip to it (keyframes shifted, stab cleared). Remove panel: "AI fill: follow the object / fixed spot", Cancel.
+- Video AI upscale NOT built: ~15–20 s per 4K frame on the phone CPU.

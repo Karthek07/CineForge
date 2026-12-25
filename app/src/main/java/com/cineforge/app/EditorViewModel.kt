@@ -3897,6 +3897,122 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- AI generative fill (video), AI upscale (photo)
+    var fillBusy by mutableStateOf<String?>(null)
+        private set
+    private var fillTransformer: Transformer? = null
+
+    /**
+     * Removes what was painted from the clip at the playhead with AI generative fill on every frame, as a
+     * new rendered clip that replaces it. [follow] = the region follows the painted object (tracked).
+     */
+    fun aiFill(follow: Boolean) {
+        val p = project ?: return
+        if (removeStrokes.isEmpty()) { message = "Paint over what to remove first."; return }
+        if (fillBusy != null) return
+        val i = p.clipIndexAt(positionMs)
+        val c = p.clips.getOrNull(i) ?: return
+        if (c.isImage) { message = "Put the playhead on a video clip."; return }
+        if (player.isPlaying) player.pause()
+        val fa = frameAspect(p)
+        val sa = if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height else fa
+        val dispW: Float; val dispH: Float
+        if (sa > fa) { dispW = 1f; dispH = fa / sa } else { dispH = 1f; dispW = sa / fa }
+        // Frame → source coordinates (the source is fitted inside the frame).
+        val strokes = removeStrokes.map { s -> floatArrayOf((s[0] - (1f - dispW) / 2f) / dispW, (s[1] - (1f - dispH) / 2f) / dispH, s[2] / dispH) }
+        val anchorUs = c.sourceUsAt((positionMs - p.clipStartMs(i)).coerceIn(0L, c.lengthMs))
+        fillBusy = "Preparing…"
+        viewModelScope.launch {
+            try {
+                var track: com.cineforge.app.engine.BoxTrack? = null
+                if (follow) {
+                    fillBusy = "Following the object…"
+                    val x0 = strokes.minOf { it[0] - it[2] * 0.6f }; val x1 = strokes.maxOf { it[0] + it[2] * 0.6f }
+                    val y0 = strokes.minOf { it[1] - it[2] }; val y1 = strokes.maxOf { it[1] + it[2] }
+                    track = withContext(Dispatchers.Default) {
+                        com.cineforge.app.engine.SubjectTracker.track(ctx, Uri.parse(c.uri), c.startMs * 1000L, c.endMs * 1000L, anchorUs,
+                            (x0 + x1) / 2f, (y0 + y1) / 2f, (x1 - x0).coerceIn(0.02f, 1f), (y1 - y0).coerceIn(0.02f, 1f),
+                            onProgress = { f -> fillBusy = "Following the object… ${(f * 100).toInt()}%" }, isCancelled = { false })
+                    }
+                }
+                val out = File(File(ctx.filesDir, "ai").also { it.mkdirs() }, "fill_${System.currentTimeMillis()}.mp4")
+                val totalUs = (c.endMs - c.startMs) * 1000L
+                val effect = com.cineforge.app.engine.InpaintEffect(ctx, strokes, track, anchorUs, c.startMs * 1000L) { pts ->
+                    fillBusy = "AI filling every frame… ${(pts * 100 / totalUs.coerceAtLeast(1)).coerceIn(0, 99)}% (keep the app open)"
+                }
+                val item = androidx.media3.transformer.EditedMediaItem.Builder(
+                    MediaItem.Builder().setUri(Uri.parse(c.uri)).setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build()).build())
+                    .setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(effect))).build()
+                val comp = Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item)))
+                    .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
+                val px = maxOf(c.width, c.height).coerceAtLeast(1920)
+                val bitrate = if (px >= 3800) 60_000_000 else 25_000_000
+                val ok = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+                    val t = Transformer.Builder(ctx).setVideoMimeType(MimeTypes.VIDEO_H265)
+                        .setEncoderFactory(DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build()).setEnableFallback(true).build())
+                        .addListener(object : Transformer.Listener {
+                            override fun onCompleted(composition: Composition, exportResult: ExportResult) { if (cont.isActive) cont.resume(true) }
+                            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                                CrashLog.log("aifill", exportException); if (cont.isActive) cont.resume(false)
+                            }
+                        }).build()
+                    fillTransformer = t
+                    t.start(comp, out.absolutePath)
+                    cont.invokeOnCancellation { runCatching { t.cancel() } }
+                }
+                fillTransformer = null
+                if (!ok) { out.delete(); message = "AI fill didn't finish (see the crash log)."; return@launch }
+                val cur = project ?: return@launch
+                val len = c.endMs - c.startMs
+                val shift = c.startMs * 1000L
+                commit(cur.mapClip(c.id) { cl ->
+                    cl.copy(uri = Uri.fromFile(out).toString(), name = cl.name + " (AI fill)", startMs = 0L, endMs = len, sourceDurationMs = len,
+                        colorTransfer = 0, stab = null, maskTracks = emptyList(),
+                        keyframes = cl.keyframes.map { tr -> tr.copy(keys = tr.keys.map { kf -> kf.copy(tUs = (kf.tUs - shift).coerceAtLeast(0L)) }) })
+                })
+                removeStrokes.clear()
+                message = "AI fill done: the clip now plays the cleaned version (undo to go back)."
+            } catch (e: Throwable) {
+                CrashLog.error("aifill", e); message = "AI fill didn't work: ${e.message ?: e.javaClass.simpleName}"
+            } finally { fillBusy = null; fillTransformer = null }
+        }
+    }
+
+    fun cancelAiFill() { runCatching { fillTransformer?.cancel() }; fillTransformer = null; fillBusy = null }
+
+    /** Photo: AI upscale (Real-ESRGAN) of the graded photo, 2× or 4×, saved to the gallery. */
+    fun upscalePhoto(scale: Int, format: com.cineforge.app.engine.PhotoRenderer.Format) {
+        val p = project ?: return
+        val c = p.clips.firstOrNull() ?: return
+        if (photoSaving) return
+        photoSaving = true
+        val snap = holder.snapshot()
+        viewModelScope.launch {
+            try {
+                photoProgress = "Grading…"
+                // Input size so the result stays within ~64 MP (memory and time).
+                val maxIn = if (scale >= 4) 2000 else 4000
+                val d = withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.decode(ctx, Uri.parse(c.uri), maxIn) }
+                val img = withContext(Dispatchers.Default) { com.cineforge.app.engine.PhotoGeometry.apply(d.bitmap, c.transform) }
+                val graded = com.cineforge.app.engine.PhotoRenderer.render(snap, c.id, img, com.cineforge.app.engine.PhotoRenderer.MAX_SIDE)
+                if (img !== d.bitmap) img.recycle(); d.bitmap.recycle()
+                val g8 = if (graded.config == Bitmap.Config.ARGB_8888) graded else graded.copy(Bitmap.Config.ARGB_8888, false)
+                val up = withContext(Dispatchers.Default) {
+                    com.cineforge.app.engine.AiImage.upscale(ctx, g8, scale) { f -> photoProgress = "AI upscaling… ${(f * 100).toInt()}%" }
+                }
+                graded.recycle()
+                photoProgress = "Saving…"
+                withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.save(ctx, up, "${p.name}_ai${scale}x_${System.currentTimeMillis() / 1000}", format, null) }
+                message = "AI ${scale}× saved to Photos → Pictures/Amarudu (${up.width} × ${up.height})."
+                up.recycle()
+            } catch (e: Throwable) {
+                CrashLog.error("upscale", e)
+                message = if (e is OutOfMemoryError) "Not enough memory for that size: try 2×." else "AI upscale didn't work: ${e.message ?: e.javaClass.simpleName}"
+            } finally { photoSaving = false; photoProgress = null }
+        }
+    }
+
     // ---------------------------------------------------------------- make it a movie
     var movieBusy by mutableStateOf<String?>(null)
         private set
