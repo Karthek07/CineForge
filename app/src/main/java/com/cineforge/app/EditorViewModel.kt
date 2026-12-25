@@ -3787,22 +3787,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- AI: scene split, shot finder, smart reframe
-    var aiBusy by mutableStateOf<String?>(null)
+    var visionBusy by mutableStateOf<String?>(null)
         private set
 
     /** Splits long recordings (the selected clip, else every clip over 20 s) at each change of shot. */
     fun splitScenes() {
         val p = project ?: return
-        if (aiBusy != null) return
+        if (visionBusy != null) return
         val sel = selectedClip?.takeIf { s -> p.clips.any { it.id == s.id } }
         val targets = if (sel != null) listOf(sel) else p.clips.filter { !it.isImage && it.lengthMs >= 20_000L }
         if (targets.isEmpty()) { message = "No long clips to split (select one, or add recordings over 20 s)."; return }
-        aiBusy = "Finding the shots…"
+        visionBusy = "Finding the shots…"
         viewModelScope.launch {
             try {
                 val cuts = HashMap<String, List<Long>>()
                 targets.forEachIndexed { i, c ->
-                    cuts[c.id] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AiVision.sceneCuts(ctx, c) { f -> aiBusy = "Finding the shots… clip ${i + 1}/${targets.size} ${(f * 100).toInt()}%" } }
+                    cuts[c.id] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AiVision.sceneCuts(ctx, c) { f -> visionBusy = "Finding the shots… clip ${i + 1}/${targets.size} ${(f * 100).toInt()}%" } }
                 }
                 val cur = project ?: return@launch
                 var added = 0
@@ -3817,7 +3817,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (added == 0) { message = "No shot changes found: it's one continuous shot."; return@launch }
                 commit(cur.copy(clips = clips))
                 message = "Split into ${added + targets.size} shots ($added cuts found)."
-            } catch (e: Throwable) { CrashLog.error("scenes", e); message = "Scene split didn't work: ${e.message}" } finally { aiBusy = null }
+            } catch (e: Throwable) { CrashLog.error("scenes", e); message = "Scene split didn't work: ${e.message}" } finally { visionBusy = null }
         }
     }
 
@@ -3827,20 +3827,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Builds (or loads) the AI index of every video in the project. */
     fun indexShots() {
         val p = project ?: return
-        if (aiBusy != null) return
+        if (visionBusy != null) return
         val vids = p.clips.filter { !it.isImage }.distinctBy { it.uri }
         if (vids.isEmpty()) return
-        aiBusy = "Looking through your clips…"
+        visionBusy = "Looking through your clips…"
         viewModelScope.launch {
             try {
                 val m = HashMap(shotIndex)
                 vids.forEachIndexed { i, c ->
                     if (!m.containsKey(c.uri)) m[c.uri] = withContext(Dispatchers.Default) {
-                        com.cineforge.app.engine.AiVision.index(ctx, c) { f -> aiBusy = "Looking through your clips… ${i + 1}/${vids.size} ${(f * 100).toInt()}%" }
+                        com.cineforge.app.engine.AiVision.index(ctx, c) { f -> visionBusy = "Looking through your clips… ${i + 1}/${vids.size} ${(f * 100).toInt()}%" }
                     }
                 }
                 shotIndex = m
-            } catch (e: Throwable) { CrashLog.error("index", e) } finally { aiBusy = null }
+            } catch (e: Throwable) { CrashLog.error("index", e) } finally { visionBusy = null }
         }
     }
 
@@ -3864,15 +3864,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun smartReframe(aspect: String) {
         val p = project ?: return
-        if (aiBusy != null) return
-        aiBusy = "Following your subjects…"
+        if (visionBusy != null) return
+        visionBusy = "Following your subjects…"
         viewModelScope.launch {
             try {
                 val fa = com.cineforge.app.model.Project.aspectRatio(aspect)
                 val vids = p.clips.filter { !it.isImage }
                 val paths = HashMap<String, List<Triple<Long, Float, Float>>>()
                 vids.forEachIndexed { i, c ->
-                    paths[c.id] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AiVision.subjectPath(ctx, c) { f -> aiBusy = "Following your subjects… ${i + 1}/${vids.size} ${(f * 100).toInt()}%" } }
+                    paths[c.id] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AiVision.subjectPath(ctx, c) { f -> visionBusy = "Following your subjects… ${i + 1}/${vids.size} ${(f * 100).toInt()}%" } }
                 }
                 val cur = project ?: return@launch
                 val clips = cur.clips.map { c ->
@@ -3893,7 +3893,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 commit(cur.copy(aspect = aspect, clips = clips))
                 message = "Reframed to $aspect: every shot follows its subject. Fine-tune any shot in Keyframes."
-            } catch (e: Throwable) { CrashLog.error("reframe", e); message = "Smart reframe didn't work: ${e.message}" } finally { aiBusy = null }
+            } catch (e: Throwable) { CrashLog.error("reframe", e); message = "Smart reframe didn't work: ${e.message}" } finally { visionBusy = null }
         }
     }
 

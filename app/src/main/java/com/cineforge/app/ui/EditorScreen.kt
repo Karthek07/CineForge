@@ -616,7 +616,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     )),
                     Sec("Edit", Glyph.SPLIT, listOf(
                         ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
-                        ToolItem(if (vm.aiBusy != null) "Working…" else "Scene split", Glyph.AI, enabled = v && vm.aiBusy == null) { vm.splitScenes() },
+                        ToolItem(if (vm.visionBusy != null) "Working…" else "Scene split", Glyph.AI, enabled = v && vm.visionBusy == null) { vm.splitScenes() },
                         ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
                         ToolItem("Volume", Glyph.VOLUME, enabled = !c.isImage) { onTool(Tool.CLIP_VOLUME) },
                         ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
@@ -734,7 +734,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Transitions", Glyph.TRANSITION, enabled = hasClips) { vm.selectNearestCut() },
                             ToolItem("Overlay", Glyph.TRANSFORM, enabled = hasClips, onClick = onOverlay),
                             ToolItem("Shot finder", Glyph.SEARCH, enabled = hasClips) { vm.clearSelection(); onTool(Tool.SHOTS) },
-                            ToolItem(vm.aiBusy?.let { "Working…" } ?: "Scene split", Glyph.SPLIT, enabled = hasClips && vm.aiBusy == null) { vm.splitScenes() },
+                            ToolItem(vm.visionBusy?.let { "Working…" } ?: "Scene split", Glyph.SPLIT, enabled = hasClips && vm.visionBusy == null) { vm.splitScenes() },
                             ToolItem("Auto-edit", Glyph.AI, enabled = hasClips) { onTool(Tool.AUTOEDIT) },
                             ToolItem("Multicam", Glyph.COMPARE, enabled = hasClips) { onTool(Tool.MULTICAM) },
                             ToolItem("Smooth play", Glyph.PLAY, enabled = hasClips) { vm.makeProxiesForAll() },

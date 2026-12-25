@@ -50,13 +50,13 @@ fun ShotFinderPanel(vm: EditorViewModel) {
     Column(Modifier.fillMaxSize().padding(top = 6.dp)) {
         OutlinedTextField(value = q, onValueChange = { q = it }, placeholder = { Text("Search: beach, car, sunset, dog, people…", fontSize = 13.sp) },
             singleLine = true, colors = bwFieldColors(), modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp))
-        if (vm.aiBusy != null) Text(vm.aiBusy!!, fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp))
+        if (vm.visionBusy != null) Text(vm.visionBusy!!, fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp))
         if (top.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("people", q == "people") { q = "people" }
             top.forEach { l -> Pill(l, q == l) { q = l } }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
-            if (q.isNotBlank() && hits.isEmpty() && vm.aiBusy == null) Text("Nothing like that found in this project's clips.", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(20.dp))
+            if (q.isNotBlank() && hits.isEmpty() && vm.visionBusy == null) Text("Nothing like that found in this project's clips.", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(20.dp))
             hits.chunked(3).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { (uri, m, _) ->
@@ -94,10 +94,10 @@ fun SmartReframePanel(vm: EditorViewModel) {
             listOf("2.39 film" to com.cineforge.app.model.Project.ASPECT_239, "16:9" to com.cineforge.app.model.Project.ASPECT_16_9,
                 "4:5" to com.cineforge.app.model.Project.ASPECT_4_5, "1:1" to com.cineforge.app.model.Project.ASPECT_1_1,
                 "9:16" to com.cineforge.app.model.Project.ASPECT_9_16).forEach { (n, a) ->
-                Pill(n, cur == a) { if (vm.aiBusy == null) vm.smartReframe(a) }
+                Pill(n, cur == a) { if (vm.visionBusy == null) vm.smartReframe(a) }
             }
         }
-        Text(vm.aiBusy ?: "Takes a few seconds per clip. Fine-tune any shot afterwards in Keyframes → Graph (Position X / Y).",
-            fontSize = 11.sp, color = if (vm.aiBusy != null) White else Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp))
+        Text(vm.visionBusy ?: "Takes a few seconds per clip. Fine-tune any shot afterwards in Keyframes → Graph (Position X / Y).",
+            fontSize = 11.sp, color = if (vm.visionBusy != null) White else Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp))
     }
 }

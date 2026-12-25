@@ -38,6 +38,17 @@ jobs:
           ls -l app/src/main/assets/models
           test $(stat -c%s app/src/main/assets/models/midas_small.onnx) -gt 30000000
 
+      - name: Fetch AI upscale + inpaint models (Real-ESRGAN general x4v3 BSD-3, MI-GAN MIT)
+        run: |
+          mkdir -p app/src/main/assets/models
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/realesr_x4v3.onnx \
+            https://huggingface.co/OwlMaster/AllFilesRope/resolve/main/realesr-general-x4v3.onnx
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/migan.onnx \
+            https://huggingface.co/andraniksargsyan/migan/resolve/main/migan.onnx
+          ls -l app/src/main/assets/models
+          test $(stat -c%s app/src/main/assets/models/realesr_x4v3.onnx) -gt 4000000
+          test $(stat -c%s app/src/main/assets/models/migan.onnx) -gt 25000000
+
       - name: Build release APK
         run: |
           chmod +x gradlew
