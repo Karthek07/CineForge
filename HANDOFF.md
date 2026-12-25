@@ -447,3 +447,6 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Relight (CineGrade, needs depth): normals from smoothed depth (G), key light (multiplicative shape + additive fill, gated by near depth) and rim light (thin edge gated by sharp depth), warm / cool colour. GradeParams relight/relightAz/relightEl/relightWarm/rimLight; Tool.RELIGHT with presets.
 - Skin: YCbCr skin qualifier; bilateral 12-tap smoothing of the high-pass (toDisp(samp)) and chroma direction pulled toward the skin-tone line. GradeParams skinSmooth/skinEven; Tool.SKIN.
 - Object removal (Tool.REMOVE): RemovePaintLayer on the preview → strokes (frame coords, radius in frame heights) → VM.removeObject(moving): source-fit mapping, mask dilate + feather (OpenCV); moving = per-pixel median of 17 frames in the bbox, still = Photo.inpaint TELEA; patch PNG (alpha = feather) as an image overlay over the clip with the clip's transform and grade. Requires untransformed clip.
+
+## v7.5 (versionCode 71): toolbar reorganised
+- Main dock: Edit / Frame / Story / Look / Colour / VFX / Audio (≤11 tools each). Clip dock: Edit / Frame / Look / Colour / VFX. Tool grid now scrolls (before, rows past 2 were cut off in the 246 dp dock). The dock opens on the last-used section (SharedPreferences "dock", key tab:<dock key>).

@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -663,31 +664,33 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     Sec("Look", Glyph.FILTERS, listOf(
                         ToolItem("Templates", Glyph.EFFECTS) { onTool(Tool.TEMPLATES) },
                         ToolItem("Film looks", Glyph.CINEMA) { onTool(Tool.FILM) },
-                        ToolItem("Atmosphere", Glyph.EFFECTS) { onTool(Tool.ATMOSPHERE) },
-                        ToolItem("Sky", Glyph.FILTERS) { onTool(Tool.SKY) },
-                        ToolItem("Depth", Glyph.LENS) { onTool(Tool.DEPTH) },
-                        ToolItem("Relight", Glyph.LENS) { onTool(Tool.RELIGHT) },
-                        ToolItem("Skin & face", Glyph.ADJUST) { onTool(Tool.SKIN) },
-                        ToolItem("Night denoise", Glyph.ADJUST) { onTool(Tool.DENOISE) },
-                        ToolItem("Focus", Glyph.LENS) { onTool(Tool.FOCUS) },
-                        ToolItem("Match", Glyph.WHEELS, enabled = v) { onTool(Tool.MATCH) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
-                        ToolItem("Effects", Glyph.LENS) { onTool(Tool.EFFECTS) },
+                        ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
                         ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
+                        ToolItem("Focus", Glyph.LENS) { onTool(Tool.FOCUS) },
                     )),
                     Sec("Colour", Glyph.WHEELS, listOf(
                         ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
-                        ToolItem("Scopes", Glyph.CURVES) { onTool(Tool.SCOPES) },
-                        ToolItem("Pro grade", Glyph.WHEELS) { onTool(Tool.PRIMARIES) },
-                        ToolItem("Movie still", Glyph.FILTERS) { onTool(Tool.LOOK_STILL) },
                         ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
+                        ToolItem("Pro grade", Glyph.WHEELS) { onTool(Tool.PRIMARIES) },
                         ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
                         ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
                         ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
+                        ToolItem("Scopes", Glyph.CURVES) { onTool(Tool.SCOPES) },
+                        ToolItem("Match", Glyph.COMPARE, enabled = v) { onTool(Tool.MATCH) },
+                        ToolItem("Movie still", Glyph.FILTERS) { onTool(Tool.LOOK_STILL) },
                         ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
                         ToolItem("Copy grade", Glyph.COPY) { vm.copyGrade() },
                         ToolItem("Paste grade", Glyph.PASTE, enabled = vm.gradeClipboard != null) { vm.pasteGrade() },
-                        ToolItem(if (vm.lutBusy) "Saving LUT…" else "Export LUT", Glyph.PRESET, enabled = !vm.lutBusy) { vm.exportLut() },
+                    )),
+                    Sec("VFX", Glyph.AI, listOf(
+                        ToolItem("Sky", Glyph.FILTERS, enabled = v) { onTool(Tool.SKY) },
+                        ToolItem("Atmosphere", Glyph.EFFECTS) { onTool(Tool.ATMOSPHERE) },
+                        ToolItem("Depth", Glyph.LENS, enabled = v) { onTool(Tool.DEPTH) },
+                        ToolItem("Relight", Glyph.LENS, enabled = v) { onTool(Tool.RELIGHT) },
+                        ToolItem("Skin & face", Glyph.ADJUST) { onTool(Tool.SKIN) },
+                        ToolItem("Night denoise", Glyph.ADJUST, enabled = v) { onTool(Tool.DENOISE) },
+                        ToolItem("Remove object", Glyph.MASK, enabled = v) { onTool(Tool.REMOVE) },
                     )),
                 ),
             )
@@ -723,13 +726,13 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     listOf(
                         Sec("Edit", Glyph.SPLIT, listOf(
                             ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
-                            ToolItem("Auto-edit", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.AUTOEDIT) },
-                            ToolItem("Multicam", Glyph.TRANSFORM, enabled = hasClips) { onTool(Tool.MULTICAM) },
                             ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
                             ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { clipTool(Tool.CLIP_TRIM) },
                             ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { clipTool(Tool.CLIP_SPEED) },
                             ToolItem("Transitions", Glyph.TRANSITION, enabled = hasClips) { vm.selectNearestCut() },
                             ToolItem("Overlay", Glyph.TRANSFORM, enabled = hasClips, onClick = onOverlay),
+                            ToolItem("Auto-edit", Glyph.AI, enabled = hasClips) { onTool(Tool.AUTOEDIT) },
+                            ToolItem("Multicam", Glyph.COMPARE, enabled = hasClips) { onTool(Tool.MULTICAM) },
                             ToolItem("Smooth play", Glyph.PLAY, enabled = hasClips) { vm.makeProxiesForAll() },
                         )),
                         Sec("Frame", Glyph.CROP, listOf(
@@ -738,39 +741,43 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Stabilize", Glyph.STABILIZE, enabled = hasClips) { clipTool(Tool.STABILIZE) },
                             ToolItem("Transform", Glyph.TRANSFORM, enabled = hasClips) { clipTool(Tool.TRANSFORM) },
                             ToolItem("Keyframes", Glyph.KEYFRAME, enabled = hasClips) { clipTool(Tool.KEYFRAMES) },
+                            ToolItem("Film motion", Glyph.SPEED, enabled = hasClips) { onTool(Tool.FILM_MOTION) },
+                            ToolItem("Freeze frame", Glyph.PAUSE, enabled = hasClips) { onTool(Tool.FREEZE) },
                         )),
-                        Sec("Cinematic", Glyph.CINEMA, listOf(
+                        Sec("Story", Glyph.CINEMA, listOf(
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
-                            ToolItem("Titles", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TITLES) },
-                            ToolItem("Trailer", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRAILER) },
-                            ToolItem("Film motion", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.FILM_MOTION) },
-                            ToolItem("Freeze frame", Glyph.SPLIT, enabled = hasClips) { onTool(Tool.FREEZE) },
-                            ToolItem("Night denoise", Glyph.ADJUST, enabled = hasClips) { onTool(Tool.DENOISE) },
-                            ToolItem("Relight", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.RELIGHT) },
-                            ToolItem("Skin & face", Glyph.ADJUST, enabled = hasClips) { gradeTool(Tool.SKIN) },
-                            ToolItem("Remove object", Glyph.MASK, enabled = hasClips) { onTool(Tool.REMOVE) },
-                            ToolItem("Atmosphere", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.ATMOSPHERE) },
-                            ToolItem("Sky", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.SKY) },
-                            ToolItem("Depth", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.DEPTH) },
+                            ToolItem("Titles", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TITLES) },
+                            ToolItem("Trailer", Glyph.PLAY, enabled = hasClips) { onTool(Tool.TRAILER) },
+                        )),
+                        Sec("Look", Glyph.FILTERS, listOf(
                             ToolItem("Film looks", Glyph.CINEMA, enabled = hasClips) { gradeTool(Tool.FILM) },
-                            ToolItem("Focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FOCUS) },
-                            ToolItem("Effects", Glyph.LENS) { gradeTool(Tool.EFFECTS) },
-                            ToolItem("Cinema", Glyph.CINEMA) { gradeTool(Tool.CINEMA) },
-                            ToolItem("Lens", Glyph.LENS) { gradeTool(Tool.LENS) },
                             ToolItem("Filters", Glyph.FILTERS) { gradeTool(Tool.FILTERS) },
+                            ToolItem("Effects", Glyph.EFFECTS) { gradeTool(Tool.EFFECTS) },
+                            ToolItem("Lens", Glyph.LENS) { gradeTool(Tool.LENS) },
+                            ToolItem("Cinema bars", Glyph.RATIO) { gradeTool(Tool.CINEMA) },
+                            ToolItem("Focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FOCUS) },
                         )),
                         Sec("Colour", Glyph.WHEELS, listOf(
                             ToolItem("Adjust", Glyph.ADJUST) { gradeTool(Tool.ADJUST) },
-                            ToolItem("Scopes", Glyph.CURVES, enabled = hasClips) { gradeTool(Tool.SCOPES) },
-                            ToolItem("Pro grade", Glyph.WHEELS) { gradeTool(Tool.PRIMARIES) },
-                            ToolItem("Movie still", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.LOOK_STILL) },
                             ToolItem("Wheels", Glyph.WHEELS) { gradeTool(Tool.WHEELS) },
+                            ToolItem("Pro grade", Glyph.WHEELS) { gradeTool(Tool.PRIMARIES) },
                             ToolItem("Curves", Glyph.CURVES) { gradeTool(Tool.CURVES) },
                             ToolItem("HSL", Glyph.HSL) { gradeTool(Tool.HSL) },
                             ToolItem("Masks", Glyph.MASK) { gradeTool(Tool.MASKS) },
+                            ToolItem("Scopes", Glyph.CURVES, enabled = hasClips) { gradeTool(Tool.SCOPES) },
+                            ToolItem("Match", Glyph.COMPARE, enabled = hasClips) { onTool(Tool.MATCH) },
+                            ToolItem("Movie still", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.LOOK_STILL) },
                             ToolItem("Presets", Glyph.PRESET) { gradeTool(Tool.PRESETS) },
-                            ToolItem("Match", Glyph.WHEELS, enabled = hasClips) { onTool(Tool.MATCH) },
-                            ToolItem(if (vm.lutBusy) "Saving LUT…" else "Export LUT", Glyph.PRESET, enabled = hasClips && !vm.lutBusy) { vm.exportLut() },
+                            ToolItem(if (vm.lutBusy) "Saving LUT…" else "Export LUT", Glyph.EXTRACT, enabled = hasClips && !vm.lutBusy) { vm.exportLut() },
+                        )),
+                        Sec("VFX", Glyph.AI, listOf(
+                            ToolItem("Sky", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.SKY) },
+                            ToolItem("Atmosphere", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.ATMOSPHERE) },
+                            ToolItem("Depth", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.DEPTH) },
+                            ToolItem("Relight", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.RELIGHT) },
+                            ToolItem("Skin & face", Glyph.ADJUST, enabled = hasClips) { gradeTool(Tool.SKIN) },
+                            ToolItem("Remove object", Glyph.MASK, enabled = hasClips) { onTool(Tool.REMOVE) },
+                            ToolItem("Night denoise", Glyph.ADJUST, enabled = hasClips) { onTool(Tool.DENOISE) },
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
@@ -801,7 +808,9 @@ internal class Sec(val name: String, val glyph: Glyph, val tools: List<ToolItem>
  */
 @Composable
 internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (String) -> Unit)? = null) {
-    var sel by androidx.compose.runtime.saveable.rememberSaveable(key) { mutableStateOf(0) }
+    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("dock", android.content.Context.MODE_PRIVATE)
+    // Opens on the section you used last (kept across launches), so your usual tools are one tap away.
+    var sel by androidx.compose.runtime.saveable.rememberSaveable(key) { mutableStateOf(prefs.getInt("tab:$key", 0)) }
     val idx = sel.coerceIn(0, secs.lastIndex)
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
         Column(
@@ -811,7 +820,7 @@ internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (St
             if (header != null) header(secs[idx].name)
             else Text(secs[idx].name.uppercase(), fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp))
             androidx.compose.animation.Crossfade(targetState = idx, label = "dockTools") { i ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     secs[i].tools.chunked(4).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {
                             row.forEach { t -> DockTool(t, Modifier.weight(1f)) }
@@ -832,7 +841,7 @@ internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (St
                 val bg by androidx.compose.animation.animateColorAsState(if (on) White else Color.Transparent, label = "dockBg")
                 val fg by androidx.compose.animation.animateColorAsState(if (on) Bg else Muted, label = "dockFg")
                 Box(
-                    Modifier.size(42.dp).clip(RoundedCornerShape(21.dp)).background(bg).clickable { sel = i },
+                    Modifier.size(42.dp).clip(RoundedCornerShape(21.dp)).background(bg).clickable { sel = i; prefs.edit().putInt("tab:$key", i).apply() },
                     contentAlignment = Alignment.Center,
                 ) { GlyphIcon(sec.glyph, Modifier.size(21.dp), color = fg) }
             }
