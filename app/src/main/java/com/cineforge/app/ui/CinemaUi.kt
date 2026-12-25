@@ -8,6 +8,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cineforge.app.EditorViewModel
@@ -81,5 +82,103 @@ fun FreezePanel(vm: EditorViewModel) {
             singleLine = true, colors = bwFieldColors(), modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp))
         Text("Character intro: black-and-white freeze with the name as a lower third, like a heist or action film.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+    }
+}
+
+/** Night denoise for the selected clip (or all). */
+@Composable
+fun DenoisePanel(vm: EditorViewModel) {
+    val c = vm.selectedClip?.takeIf { cl -> vm.project?.clips?.any { it.id == cl.id } == true }
+    var v by remember(c?.id) { mutableFloatStateOf(c?.denoise ?: (vm.project?.clips?.firstOrNull { !it.isImage }?.denoise ?: 0f)) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Text("Cleans grain and colour noise from dark shots by combining each frame with the previous clean frame, lined up by motion, so detail stays sharp.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+        Text(if (c != null) "Applies to the selected clip." else "Applies to all clips (select a clip to change only that one).", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp))
+        ValueSlider("Strength", if (v == 0f) "Off" else "${(v * 100).roundToInt()}", v, 0f..1f, onFinished = { vm.setDenoise(c?.id, v) }) { v = it }
+        Row(Modifier.padding(start = 18.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Off" to 0f, "Light" to 0.35f, "Night" to 0.65f, "Very dark" to 0.9f).forEach { (n, a) -> Pill(n, v == a) { v = a; vm.setDenoise(c?.id, a) } }
+        }
+        Text("Uses motion analysis on every frame: export takes longer.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+    }
+}
+
+/** AI relight. */
+@Composable
+fun RelightPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        if (!vm.depthAvailable) { Text("The depth AI model isn't in this build.", fontSize = 12.sp, color = White, modifier = Modifier.padding(20.dp)); return@Column }
+        Text("A virtual light on your subject, shaped by the AI depth map. Works best on people and objects close to the camera.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Off", p.relight == 0f && p.rimLight == 0f) { vm.update(vm.params.copy(relight = 0f, rimLight = 0f)) }
+            Pill("Key left", false) { vm.update(vm.params.copy(relight = 0.6f, relightAz = 160f, relightEl = 0.5f, relightWarm = 0.2f, rimLight = 0f)) }
+            Pill("Key right", false) { vm.update(vm.params.copy(relight = 0.6f, relightAz = 20f, relightEl = 0.5f, relightWarm = 0.2f, rimLight = 0f)) }
+            Pill("Golden side", false) { vm.update(vm.params.copy(relight = 0.7f, relightAz = 175f, relightEl = 0.25f, relightWarm = 0.9f, rimLight = 0.3f)) }
+            Pill("Moon rim", false) { vm.update(vm.params.copy(relight = 0.25f, relightAz = 30f, relightEl = 0.6f, relightWarm = -0.8f, rimLight = 0.8f)) }
+            Pill("Top light", false) { vm.update(vm.params.copy(relight = 0.6f, relightAz = 90f, relightEl = 0.9f, relightWarm = 0f, rimLight = 0f)) }
+        }
+        ValueSlider("Key light", "${(p.relight * 100).roundToInt()}", p.relight, 0f..1f) { vm.update(vm.params.copy(relight = it)) }
+        ValueSlider("Direction", "${p.relightAz.roundToInt()}°", p.relightAz, 0f..360f) { vm.update(vm.params.copy(relightAz = it)) }
+        ValueSlider("Height", "${(p.relightEl * 100).roundToInt()}", p.relightEl, 0f..1f) { vm.update(vm.params.copy(relightEl = it)) }
+        ValueSlider("Colour", if (p.relightWarm >= 0) "warm ${(p.relightWarm * 100).roundToInt()}" else "cool ${(-p.relightWarm * 100).roundToInt()}", p.relightWarm, -1f..1f) { vm.update(vm.params.copy(relightWarm = it)) }
+        ValueSlider("Rim light", "${(p.rimLight * 100).roundToInt()}", p.rimLight, 0f..1f) { vm.update(vm.params.copy(rimLight = it)) }
+    }
+}
+
+/** Skin and face cleanup. */
+@Composable
+fun SkinPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Text("Works only on skin colours: smooths blemishes and texture while keeping edges, eyes and hair sharp, and evens blotchy or red tone toward natural skin.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+        ValueSlider("Smooth skin", "${(p.skinSmooth * 100).roundToInt()}", p.skinSmooth, 0f..1f) { vm.update(vm.params.copy(skinSmooth = it)) }
+        ValueSlider("Even tone", "${(p.skinEven * 100).roundToInt()}", p.skinEven, 0f..1f) { vm.update(vm.params.copy(skinEven = it)) }
+        Row(Modifier.padding(start = 18.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Off" to (0f to 0f), "Subtle" to (0.3f to 0.25f), "Film beauty" to (0.55f to 0.45f)).forEach { (n, v) ->
+                Pill(n, p.skinSmooth == v.first && p.skinEven == v.second) { vm.update(vm.params.copy(skinSmooth = v.first, skinEven = v.second)) }
+            }
+        }
+        Text("Keep it subtle: real skin texture reads as high-end on a big screen.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+    }
+}
+
+/** Object removal. */
+@Composable
+fun RemovePanel(vm: EditorViewModel) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Text("Paint over what to remove on the picture above. For locked-off shots (tripod or steady drone hover).",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+        ValueSlider("Brush", "${(vm.removeBrush * 100).roundToInt()}", vm.removeBrush, 0.01f..0.12f) { vm.removeBrush = it }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill(vm.removeBusy ?: "Remove moving object", false) { if (vm.removeBusy == null) vm.removeObject(true) }
+            Pill("Remove still object", false) { if (vm.removeBusy == null) vm.removeObject(false) }
+            if (vm.removeStrokes.isNotEmpty()) Pill("Clear paint", false) { vm.removeStrokes.clear() }
+        }
+        Text("Moving object: someone walking through, a car passing; the clean background comes from the other frames of the clip.\nStill object: a sign, a cable, litter; filled from what's around it (best for small things).",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
+    }
+}
+
+/** Paint layer on the preview for object removal. */
+@Composable
+fun RemovePaintLayer(vm: EditorViewModel, aspect: Float) {
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize().pointerInput(aspect) {
+        fun frame(): androidx.compose.ui.geometry.Rect {
+            val bw = size.width.toFloat(); val bh = size.height.toFloat()
+            val (fw, fh) = if (bw / bh > aspect) bh * aspect to bh else bw to bw / aspect
+            return androidx.compose.ui.geometry.Rect((bw - fw) / 2f, (bh - fh) / 2f, (bw + fw) / 2f, (bh + fh) / 2f)
+        }
+        fun add(o: androidx.compose.ui.geometry.Offset) {
+            val r = frame()
+            vm.removeStrokes.add(floatArrayOf(((o.x - r.left) / r.width).coerceIn(0f, 1f), ((o.y - r.top) / r.height).coerceIn(0f, 1f), vm.removeBrush))
+        }
+        androidx.compose.foundation.gestures.detectDragGestures(onDragStart = { add(it) }) { ch, _ -> ch.consume(); add(ch.position) }
+    }) {
+        val bw = size.width; val bh = size.height
+        val (fw, fh) = if (bw / bh > aspect) bh * aspect to bh else bw to bw / aspect
+        val l = (bw - fw) / 2f; val t = (bh - fh) / 2f
+        for (s in vm.removeStrokes) drawCircle(androidx.compose.ui.graphics.Color(0x66FF3030), s[2] * fh, androidx.compose.ui.geometry.Offset(l + s[0] * fw, t + s[1] * fh))
     }
 }

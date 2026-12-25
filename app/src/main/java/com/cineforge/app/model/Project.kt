@@ -44,6 +44,8 @@ data class VideoClip(
     val rampPreset: Int = 0,
     /** Your own speed ramp: speed points (×, before balancing) evenly across the clip; overrides the preset. */
     val rampCurve: List<Float>? = null,
+    /** Night denoise (motion-compensated temporal), 0 = off. */
+    val denoise: Float = 0f,
     /** Colour match to a reference clip: OKLab mul L,a,b then add L,a,b (6 values), null = none. */
     val match: List<Float>? = null,
     val matchAmount: Float = 1f,

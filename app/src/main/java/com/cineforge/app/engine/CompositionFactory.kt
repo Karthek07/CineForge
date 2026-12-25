@@ -90,6 +90,8 @@ object CompositionFactory {
         val video = buildList<Effect> {
             // Smooth slow motion first, so everything downstream sees the new frames like real ones.
             if (smooth > 1) add(SmoothMotionEffect(smooth))
+            // Night denoise on the camera frames, before anything else touches them.
+            if (c.denoise > 0.001f && !c.isImage) add(DenoiseEffect(c.denoise))
             // Film motion: shutter blur and / or true 24p, on clips at normal speed.
             val out24 = if (cine24 && c.fps > 26f) 24 else 0
             if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24))

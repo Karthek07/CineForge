@@ -474,6 +474,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
         ) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
+            if (tool == Tool.REMOVE) RemovePaintLayer(vm, frameAspect)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -665,6 +666,9 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Atmosphere", Glyph.EFFECTS) { onTool(Tool.ATMOSPHERE) },
                         ToolItem("Sky", Glyph.FILTERS) { onTool(Tool.SKY) },
                         ToolItem("Depth", Glyph.LENS) { onTool(Tool.DEPTH) },
+                        ToolItem("Relight", Glyph.LENS) { onTool(Tool.RELIGHT) },
+                        ToolItem("Skin & face", Glyph.ADJUST) { onTool(Tool.SKIN) },
+                        ToolItem("Night denoise", Glyph.ADJUST) { onTool(Tool.DENOISE) },
                         ToolItem("Focus", Glyph.LENS) { onTool(Tool.FOCUS) },
                         ToolItem("Match", Glyph.WHEELS, enabled = v) { onTool(Tool.MATCH) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
@@ -741,6 +745,10 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Trailer", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRAILER) },
                             ToolItem("Film motion", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.FILM_MOTION) },
                             ToolItem("Freeze frame", Glyph.SPLIT, enabled = hasClips) { onTool(Tool.FREEZE) },
+                            ToolItem("Night denoise", Glyph.ADJUST, enabled = hasClips) { onTool(Tool.DENOISE) },
+                            ToolItem("Relight", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.RELIGHT) },
+                            ToolItem("Skin & face", Glyph.ADJUST, enabled = hasClips) { gradeTool(Tool.SKIN) },
+                            ToolItem("Remove object", Glyph.MASK, enabled = hasClips) { onTool(Tool.REMOVE) },
                             ToolItem("Atmosphere", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.ATMOSPHERE) },
                             ToolItem("Sky", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.SKY) },
                             ToolItem("Depth", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.DEPTH) },
@@ -927,6 +935,10 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.FILM_MOTION -> PanelShell(title, reset, onDone) { FilmMotionPanel(vm) }
         Tool.LOOK_STILL -> PanelShell(title, reset, onDone) { LookStillPanel(vm) }
         Tool.FREEZE -> PanelShell(title, null, onDone) { FreezePanel(vm) }
+        Tool.DENOISE -> PanelShell(title, reset, onDone) { DenoisePanel(vm) }
+        Tool.RELIGHT -> PanelShell(title, reset, onDone) { RelightPanel(vm) }
+        Tool.SKIN -> PanelShell(title, reset, onDone) { SkinPanel(vm) }
+        Tool.REMOVE -> PanelShell(title, null, onDone) { RemovePanel(vm) }
         Tool.DEPTH -> PanelShell(title, reset, onDone) { DepthPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }

@@ -408,7 +408,7 @@ internal class CineGradeShaderProgram(
             } else null
             val pm = pmSlot?.let { i -> Triple(if (liveSlots[i]) liveTex else rasterTex[0], i, masks[i].invert) }
             // Depth (AI) and sky replacement maps for this frame.
-            val wantDepth = p.depthFog > 0.001f || p.depthBlur > 0.001f || p.parX != 0f || p.parY != 0f || p.dolly != 0f
+            val wantDepth = p.depthFog > 0.001f || p.depthBlur > 0.001f || p.parX != 0f || p.parY != 0f || p.dolly != 0f || p.relight > 0.001f || p.rimLight > 0.001f
             val depthTex = if (wantDepth) ensureDepth(inputTexId) else 0
             val skyTex = if (p.skyType > 0) ensureSky(inputTexId) else 0
             val skyImg = if (p.skyType == 6) ensureSkyImage(p.skyImage) else 0
@@ -537,6 +537,9 @@ internal class CineGradeShaderProgram(
             program.setSamplerTexIdUniform("uSkyImg", if (skyImg != 0) skyImg else curveTex, 13)
             vec2("uSkyP", p.skyAmt, p.skyRelight)
             f("uToneMap", p.toneMap.toFloat())
+            vec("uRelight", p.relight, p.relightAz * (Math.PI.toFloat() / 180f), p.relightEl, p.rimLight)
+            f("uRelightWarm", p.relightWarm)
+            vec2("uSkin", p.skinSmooth, p.skinEven)
             val lm = p.lookMatch
             if (lm != null && lm.size >= 6 && p.lookMatchAmt > 0.001f) {
                 program.setFloatsUniform("uLmMul", floatArrayOf(lm[0], lm[1], lm[2]))
@@ -1123,6 +1126,9 @@ uniform sampler2D uSkyMask;   // AI sky coverage (top-down rows)
 uniform sampler2D uSkyImg;    // your sky photo
 uniform vec2 uSkyP;           // amount, relight
 uniform float uToneMap;
+uniform vec4 uRelight;      // key strength, azimuth (rad), height, rim strength
+uniform float uRelightWarm;
+uniform vec2 uSkin;         // smoothing, evening
 uniform vec3 uLmMul;   // look from a movie still (OKLab gain / offset after the look)
 uniform vec3 uLmAdd;
 uniform float uLmAmt;
@@ -1814,6 +1820,40 @@ void main() {
     streak = max(sg.r - sg.g * 7.5, 0.0) * uAnaGain * (1.0 - self * 0.85);
   }
 
+  // Skin: edge-aware smoothing of blemishes / texture and evening of blotchy tone, only on skin colours.
+  if (uSkin.x + uSkin.y > 0.001) {
+    float Y = luma(d);
+    float cb = (d.b - Y) * 0.564; float cr = (d.r - Y) * 0.713;
+    float skin = smoothstep(0.012, 0.04, cr) * (1.0 - smoothstep(0.13, 0.2, cr))
+               * smoothstep(-0.17, -0.08, cb) * (1.0 - smoothstep(-0.01, 0.03, cb)) * smoothstep(0.06, 0.2, Y);
+    if (skin > 0.01) {
+      if (uSkin.x > 0.001) {
+        vec3 c0 = toDisp(samp(uv), gain);
+        vec3 sm = c0; float ws = 1.0;
+        for (int i = 0; i < 12; i++) {
+          float a = float(i) * 0.5236;
+          vec2 o = vec2(cos(a) * uTexelX / uTexelY, sin(a)) * (i < 6 ? 0.0028 : 0.0055);
+          vec3 t = toDisp(samp(uv + o), gain);
+          float dl = luma(t) - luma(c0);
+          float wt = exp(-dl * dl / 0.0035);
+          sm += t * wt; ws += wt;
+        }
+        sm /= ws;
+        d -= (c0 - sm) * skin * uSkin.x * 0.9;
+      }
+      if (uSkin.y > 0.001) {
+        Y = luma(d); cb = (d.b - Y) * 0.564; cr = (d.r - Y) * 0.713;
+        vec2 ch = vec2(cb, cr); float mag = length(ch);
+        vec2 dir = mag > 1e-5 ? ch / mag : vec2(0.0);
+        vec2 tgt = normalize(vec2(-0.55, 0.83));     // the skin-tone line
+        dir = normalize(mix(dir, tgt, uSkin.y * skin * 0.7) + 1e-6);
+        ch = dir * mag;
+        float rr = Y + ch.y / 0.713; float bb = Y + ch.x / 0.564;
+        d = vec3(rr, (Y - 0.2126 * rr - 0.0722 * bb) / 0.7152, bb);
+      }
+    }
+  }
+
   // Scene: new sky, depth fog, weather (the grade below sits on top)
   if (uSkyOn > 0.5) {
     float mr = texture2D(uSkyMask, vec2(uv.x, 1.0 - uv.y)).r;
@@ -1824,6 +1864,25 @@ void main() {
     // The scene under the new sky takes a little of its light.
     d *= mix(vec3(1.0), skyTint(uSkyOn), (1.0 - m) * uSkyP.y);
     d = mix(d, sky, m);
+  }
+  // AI relight: normals from the (smoothed) depth, a virtual key light and a rim light on near subjects.
+  if (uDepthOn > 0.5 && uRelight.x + uRelight.w > 0.001) {
+    vec2 st = vec2(uv.x, 1.0 - uv.y);
+    float e = 2.0 / 256.0;
+    float dl = texture2D(uDepthTex, st - vec2(e, 0.0)).g, dr = texture2D(uDepthTex, st + vec2(e, 0.0)).g;
+    float du = texture2D(uDepthTex, st - vec2(0.0, e)).g, dd = texture2D(uDepthTex, st + vec2(0.0, e)).g;
+    vec3 n = normalize(vec3((dl - dr) * 22.0, (dd - du) * 22.0, 1.0));
+    vec3 L = normalize(vec3(cos(uRelight.y), sin(uRelight.y), 0.2 + uRelight.z * 1.6));
+    float lam = max(dot(n, L), 0.0);
+    float subj = smoothstep(0.35, 0.75, dep);
+    vec3 col = uRelightWarm > 0.0 ? mix(vec3(1.0), vec3(1.0, 0.8, 0.58), uRelightWarm) : mix(vec3(1.0), vec3(0.72, 0.86, 1.15), -uRelightWarm);
+    // Key: shape (brighter facing the light, darker away) plus a soft fill that lifts the lit side's shadows.
+    d *= 1.0 + uRelight.x * subj * (col * lam * 1.1 - 0.45);
+    d += uRelight.x * subj * col * lam * 0.12;
+    // Rim: a thin edge of light on the subject's outline, on the side the light comes from.
+    float edgeS = smoothstep(0.6, 0.85, dep);
+    float rim = pow(clamp(1.0 - n.z, 0.0, 1.0), 1.5) * max(dot(normalize(n.xy + vec2(1e-5)), normalize(L.xy + vec2(1e-5))), 0.0);
+    d += uRelight.w * edgeS * rim * col * 0.7;
   }
   if (uDepthOn > 0.5 && uDepthP.x > 0.001) {
     float far = pow(1.0 - dep, 1.5);

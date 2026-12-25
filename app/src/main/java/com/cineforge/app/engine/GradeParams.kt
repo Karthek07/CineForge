@@ -89,6 +89,15 @@ data class GradeParams(
     /** Look from a movie still: OKLab gain (3) + offset (3) applied after the look / LUT, and its strength. */
     val lookMatch: List<Float>? = null,
     val lookMatchAmt: Float = 1f,
+    /** AI relight (needs depth): key light strength, direction (degrees, 0 = from the right, 90 = from above), height, colour (-1 cool .. 1 warm), rim light. */
+    val relight: Float = 0f,
+    val relightAz: Float = 150f,
+    val relightEl: Float = 0.5f,
+    val relightWarm: Float = 0.3f,
+    val rimLight: Float = 0f,
+    /** Skin: smoothing (blemishes, texture) and evening the tone (blotches, redness), 0..1. */
+    val skinSmooth: Float = 0f,
+    val skinEven: Float = 0f,
     val hslHue: List<Float> = List(8) { 0f },
     val hslSat: List<Float> = List(8) { 0f },
     val hslLum: List<Float> = List(8) { 0f },

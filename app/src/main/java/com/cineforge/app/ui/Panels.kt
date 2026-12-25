@@ -90,7 +90,7 @@ enum class Tool(val label: String) {
     CLIP_TRIM("Trim clip"), CLIP_SPEED("Speed"), CLIP_VOLUME("Clip volume"),
     AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
-    FILM("Film looks"), SCOPES("Scopes & compare"), TITLES("Titles"), ATMOSPHERE("Atmosphere"), SKY("Sky replacement"), FILM_MOTION("Film motion"), LOOK_STILL("Look from a movie still"), FREEZE("Freeze frame"), DEPTH("Depth moves"), MULTICAM("Multicam"), TRAILER_SFX("Trailer sounds"), TRAILER("Trailer builder"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
+    FILM("Film looks"), SCOPES("Scopes & compare"), TITLES("Titles"), ATMOSPHERE("Atmosphere"), SKY("Sky replacement"), FILM_MOTION("Film motion"), LOOK_STILL("Look from a movie still"), FREEZE("Freeze frame"), DENOISE("Night denoise"), RELIGHT("AI relight"), SKIN("Skin & face"), REMOVE("Object removal"), DEPTH("Depth moves"), MULTICAM("Multicam"), TRAILER_SFX("Trailer sounds"), TRAILER("Trailer builder"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
@@ -212,7 +212,10 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.SKY -> vm.update(p.copy(skyType = 0))
         Tool.FILM_MOTION -> vm.setFilmMotion(0, false)
         Tool.LOOK_STILL -> vm.update(p.copy(lookMatch = null))
-        Tool.FREEZE -> Unit
+        Tool.FREEZE, Tool.REMOVE -> Unit
+        Tool.DENOISE -> vm.setDenoise(vm.selectedClip?.id, 0f)
+        Tool.RELIGHT -> vm.update(p.copy(relight = 0f, rimLight = 0f))
+        Tool.SKIN -> vm.update(p.copy(skinSmooth = 0f, skinEven = 0f))
         Tool.DEPTH -> vm.update(p.copy(depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f))
         Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
         Tool.PRIMARIES -> vm.update(p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, printer = d.printer, lumSat = d.lumSat,

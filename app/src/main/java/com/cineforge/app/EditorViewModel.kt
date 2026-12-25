@@ -3544,6 +3544,143 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- denoise, object removal
+    fun setDenoise(id: String?, amount: Float) {
+        val p = project ?: return
+        commit(if (id == null) p.copy(clips = p.clips.map { if (it.isImage) it else it.copy(denoise = amount) }) else p.mapClip(id) { it.copy(denoise = amount) })
+    }
+
+    /** Brush strokes for object removal: x, y (0..1 in the frame), radius (frame heights). */
+    val removeStrokes = androidx.compose.runtime.mutableStateListOf<FloatArray>()
+    var removeBrush by mutableFloatStateOf(0.04f)
+    var removeBusy by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Removes what was painted from the clip at the playhead (locked-off shots): [moving] = something
+     * passing through (the clean background is the per-pixel median of many frames); otherwise a still
+     * object (filled from its surroundings). The result is a patch on the overlay track, graded like the shot.
+     */
+    fun removeObject(moving: Boolean) {
+        val p = project ?: return
+        if (removeStrokes.isEmpty()) { message = "Paint over what to remove first."; return }
+        val i = p.clipIndexAt(positionMs)
+        val c = p.clips.getOrNull(i) ?: return
+        if (c.isImage) { message = "Put the playhead on a video clip."; return }
+        val t = c.transform
+        if (kotlin.math.abs(t.scale - 1f) > 0.01f || t.x != 0f || t.y != 0f || t.rotation != 0f || t.cropX0 != 0f || t.cropY0 != 0f || t.cropX1 != 1f || t.cropY1 != 1f) {
+            message = "Object removal needs the clip without zoom, move or crop (reset Transform first)."; return
+        }
+        if (player.isPlaying) player.pause()
+        val strokes = removeStrokes.toList()
+        val fa = frameAspect(p)
+        val clipStart = p.clipStartMs(i)
+        val local = (positionMs - clipStart).coerceIn(0L, c.lengthMs)
+        removeBusy = "Reading frames…"
+        viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.Default) {
+                    check(org.opencv.android.OpenCVLoader.initLocal())
+                    val r = android.media.MediaMetadataRetriever()
+                    try {
+                        r.setDataSource(ctx, Uri.parse(c.uri))
+                        val probe = r.getFrameAtTime(c.sourceUsAt(local), android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame")
+                        val sc = minOf(1f, 1920f / maxOf(probe.width, probe.height))
+                        val w = (probe.width * sc).toInt().coerceAtLeast(16); val h = (probe.height * sc).toInt().coerceAtLeast(16)
+                        val base = Bitmap.createScaledBitmap(probe, w, h, true); if (base !== probe) probe.recycle()
+                        // Mask in source pixels (the source is fitted inside the frame).
+                        val sa = w.toFloat() / h
+                        val dispW: Float; val dispH: Float
+                        if (sa > fa) { dispW = 1f; dispH = fa / sa } else { dispH = 1f; dispW = sa / fa }
+                        val mask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val cv = android.graphics.Canvas(mask)
+                        val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+                        for (s in strokes) {
+                            val sx = ((s[0] - (1f - dispW) / 2f) / dispW) * w
+                            val sy = ((s[1] - (1f - dispH) / 2f) / dispH) * h
+                            cv.drawCircle(sx, sy, s[2] / dispH * h, pt)
+                        }
+                        val mi = IntArray(w * h); mask.getPixels(mi, 0, w, 0, 0, w, h); mask.recycle()
+                        val mPx = ByteArray(w * h) { k -> (mi[k] ushr 24).toByte() }
+                        val hard = org.opencv.core.Mat(h, w, org.opencv.core.CvType.CV_8UC1); hard.put(0, 0, mPx)
+                        // Grow a little (the object's soft edge / shadow) and feather.
+                        val grown = org.opencv.core.Mat()
+                        org.opencv.imgproc.Imgproc.dilate(hard, grown, org.opencv.imgproc.Imgproc.getStructuringElement(org.opencv.imgproc.Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(9.0, 9.0)))
+                        val soft = org.opencv.core.Mat()
+                        org.opencv.imgproc.Imgproc.GaussianBlur(grown, soft, org.opencv.core.Size(0.0, 0.0), h * 0.006)
+                        val box = org.opencv.imgproc.Imgproc.boundingRect(grown)
+                        if (box.width <= 0) error("Nothing painted inside the picture.")
+                        val pad = (h * 0.03).toInt()
+                        val bx = (box.x - pad).coerceAtLeast(0); val by = (box.y - pad).coerceAtLeast(0)
+                        val bw = (box.x + box.width + pad).coerceAtMost(w) - bx; val bh = (box.y + box.height + pad).coerceAtMost(h) - by
+                        val clean = IntArray(bw * bh)
+                        base.getPixels(clean, 0, bw, bx, by, bw, bh)
+                        if (moving) {
+                            val k = 17
+                            val stacks = Array(k) { IntArray(bw * bh) }
+                            var got = 0
+                            for (j in 0 until k) {
+                                removeBusy = "Reading frames… ${j + 1}/$k"
+                                val tUs = c.startMs * 1000L + ((c.endMs - c.startMs) * 1000L) * (j * 2 + 1) / (k * 2)
+                                val fr = r.getScaledFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, w, h) ?: continue
+                                val f2 = if (fr.width != w || fr.height != h) Bitmap.createScaledBitmap(fr, w, h, true) else fr
+                                f2.getPixels(stacks[got], 0, bw, bx, by, bw, bh); got++
+                                if (f2 !== fr) f2.recycle(); fr.recycle()
+                            }
+                            if (got < 5) error("Couldn't read enough frames.")
+                            removeBusy = "Building the clean background…"
+                            val rr = IntArray(got); val gg = IntArray(got); val b2 = IntArray(got)
+                            for (q in 0 until bw * bh) {
+                                for (j in 0 until got) { val v = stacks[j][q]; rr[j] = (v shr 16) and 255; gg[j] = (v shr 8) and 255; b2[j] = v and 255 }
+                                rr.sort(0, got); gg.sort(0, got); b2.sort(0, got)
+                                val m = got / 2
+                                clean[q] = (0xFF shl 24) or (rr[m] shl 16) or (gg[m] shl 8) or b2[m]
+                            }
+                        } else {
+                            removeBusy = "Filling from the surroundings…"
+                            val roi = org.opencv.core.Mat(bh, bw, org.opencv.core.CvType.CV_8UC3)
+                            val bytes = ByteArray(bw * bh * 3)
+                            for (q in 0 until bw * bh) { val v = clean[q]; bytes[q * 3] = ((v shr 16) and 255).toByte(); bytes[q * 3 + 1] = ((v shr 8) and 255).toByte(); bytes[q * 3 + 2] = (v and 255).toByte() }
+                            roi.put(0, 0, bytes)
+                            val mroi = grown.submat(by, by + bh, bx, bx + bw)
+                            val dst = org.opencv.core.Mat()
+                            org.opencv.photo.Photo.inpaint(roi, mroi, dst, (h * 0.008).coerceAtLeast(3.0), org.opencv.photo.Photo.INPAINT_TELEA)
+                            val ob = ByteArray(bw * bh * 3); dst.get(0, 0, ob); dst.release(); mroi.release()
+                            for (q in 0 until bw * bh) clean[q] = (0xFF shl 24) or ((ob[q * 3].toInt() and 255) shl 16) or ((ob[q * 3 + 1].toInt() and 255) shl 8) or (ob[q * 3 + 2].toInt() and 255)
+                            roi.release()
+                        }
+                        // Patch: the clean pixels with the feathered mask as alpha, full frame size.
+                        val alpha = ByteArray(w * h); soft.get(0, 0, alpha)
+                        val patch = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val row = IntArray(bw * bh)
+                        for (yy in 0 until bh) for (xx in 0 until bw) {
+                            val a = alpha[(by + yy) * w + bx + xx].toInt() and 255
+                            val v = clean[yy * bw + xx]
+                            row[yy * bw + xx] = (a shl 24) or (v and 0xFFFFFF)
+                        }
+                        patch.setPixels(row, 0, bw, bx, by, bw, bh)
+                        hard.release(); grown.release(); soft.release(); base.recycle()
+                        val f = java.io.File(java.io.File(ctx.filesDir, "patches").also { it.mkdirs() }, "patch_${System.currentTimeMillis()}.png")
+                        f.outputStream().use { patch.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        patch.recycle()
+                        Triple(f, w, h)
+                    } finally { runCatching { r.release() } }
+                }
+                val (f, w, h) = res
+                val cur = project ?: return@launch
+                val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> cur.overlays.none { it.layer == l && it.offsetMs < clipStart + c.lengthMs && it.endMs > clipStart } } ?: 0
+                val patchClip = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(f).toString(), name = "Removal patch",
+                    sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS, startMs = 0L, endMs = c.lengthMs, width = w, height = h,
+                    isImage = true, hasAudio = false, transform = c.transform, grade = c.grade ?: inheritedGrade(c))
+                commit(cur.copy(overlays = cur.overlays + OverlayClip(clip = patchClip, offsetMs = clipStart, layer = layer)))
+                removeStrokes.clear()
+                message = "Removed. If you see a seam, paint a little wider and try again (undo first)."
+            } catch (e: Throwable) {
+                CrashLog.error("remove", e); message = "Couldn't remove it: ${e.message ?: e.javaClass.simpleName}"
+            } finally { removeBusy = null }
+        }
+    }
+
     // ---------------------------------------------------------------- multicam
     var mcBusy by mutableStateOf<String?>(null)
         private set
