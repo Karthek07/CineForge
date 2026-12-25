@@ -134,11 +134,11 @@ object AutoGrade {
                 shadowHue = 0.5f, shadowAmt = 0.18f, highHue = 0.07f, highAmt = 0.1f, halation = 0.05f, bloom = 0.04f, grain = 0.03f, vignette = 0.15f)
             Genre.DRAMA -> GradeParams(lutId = "pro.eterna", lutAmount = 0.75f, contrast = -0.04f, saturation = -0.06f, mist = 0.05f, fade = 0.03f,
                 halation = 0.04f, grain = 0.035f, vignette = 0.12f)
-            Genre.THRILLER -> GradeParams(lutId = "pro.thriller", lutAmount = 0.75f, contrast = 0.12f, temperature = -0.1f, tint = -0.08f, saturation = -0.22f,
+            Genre.THRILLER -> GradeParams(lutId = "pro.thriller", lutAmount = 0.8f, contrast = 0.12f, temperature = -0.22f, tint = -0.12f, saturation = -0.25f,
                 shadowHue = 0.42f, shadowAmt = 0.12f, grain = 0.05f, grainSize = 2f, vignette = 0.26f, clarity = 0.06f)
             Genre.ROMANCE -> GradeParams(lutId = "film.portra400", lutAmount = 0.8f, contrast = -0.05f, temperature = 0.12f, saturation = 0.04f,
                 highHue = 0.08f, highAmt = 0.08f, bloom = 0.08f, mist = 0.08f, halation = 0.06f, grain = 0.03f, vignette = 0.1f)
-            Genre.SCIFI -> GradeParams(lutId = "cine.arctic", lutAmount = 0.7f, contrast = 0.1f, temperature = -0.15f, saturation = -0.1f,
+            Genre.SCIFI -> GradeParams(lutId = "cine.arctic", lutAmount = 0.8f, contrast = 0.1f, temperature = -0.3f, saturation = -0.15f,
                 shadowHue = 0.55f, shadowAmt = 0.1f, clarity = 0.08f, bloom = 0.04f, grain = 0.02f, vignette = 0.16f)
             Genre.WESTERN -> GradeParams(lutId = "cine.desert", lutAmount = 0.85f, contrast = 0.12f, temperature = 0.2f, saturation = -0.06f,
                 highHue = 0.09f, highAmt = 0.12f, halation = 0.05f, grain = 0.06f, grainSize = 2.1f, vignette = 0.22f)
