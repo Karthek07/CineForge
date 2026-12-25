@@ -115,9 +115,25 @@ internal class CineGradeShaderProgram(
     private var skyImgKey: String? = null
     private val skyMasks = listOf(Mask(id = "sky-replace", type = MaskType.AISKY.id))
 
-    private fun greyTex(old: Int, data: FloatArray, n: Int): Int {
+    /** Box blur ×2 (≈ Gaussian) of an n×n map, radius [r]. */
+    private fun smooth(src: FloatArray, n: Int, r: Int): FloatArray {
+        var a = src.copyOf(); val b = FloatArray(n * n)
+        repeat(2) {
+            for (y in 0 until n) { var acc = 0f; for (x in -r..r) acc += a[y * n + x.coerceIn(0, n - 1)]
+                for (x in 0 until n) { b[y * n + x] = acc / (2 * r + 1); acc += a[y * n + (x + r + 1).coerceAtMost(n - 1)] - a[y * n + (x - r).coerceAtLeast(0)] } }
+            for (x in 0 until n) { var acc = 0f; for (y in -r..r) acc += b[y.coerceIn(0, n - 1) * n + x]
+                for (y in 0 until n) { a[y * n + x] = acc / (2 * r + 1); acc += b[(y + r + 1).coerceAtMost(n - 1) * n + x] - b[(y - r).coerceAtLeast(0) * n + x] } }
+        }
+        return a
+    }
+
+    private fun greyTex(old: Int, data: FloatArray, n: Int, green: FloatArray? = null): Int {
         val buf = ByteBuffer.allocateDirect(n * n * 4)
-        for (k in 0 until n * n) { val b = (data[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte(); buf.put(b); buf.put(b); buf.put(b); buf.put(-1) }
+        for (k in 0 until n * n) {
+            val b = (data[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte()
+            val g = if (green == null) b else (green[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte()
+            buf.put(b); buf.put(g); buf.put(b); buf.put(-1)
+        }
         buf.rewind()
         var tex = old
         if (tex == 0) {
@@ -138,7 +154,7 @@ internal class CineGradeShaderProgram(
         val d = depth ?: LiveDepth(ctx).also { depth = it }
         val res = runCatching { d.frame({ grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() } }
             .onFailure { com.cineforge.app.CrashLog.error("depth", it) }.getOrNull() ?: return if (depthTex != 0 && depthUploaded >= 0) depthTex else 0
-        if (depthUploaded != d.version || depthTex == 0) { depthTex = greyTex(depthTex, res, LiveDepth.N); depthUploaded = d.version }
+        if (depthUploaded != d.version || depthTex == 0) { depthTex = greyTex(depthTex, res, LiveDepth.N, smooth(res, LiveDepth.N, 10)); depthUploaded = d.version }
         return depthTex
     }
 
@@ -1645,12 +1661,22 @@ void main() {
   vec2 uv = clamp(vTexCoords + uWeave, vec2(0.0), vec2(1.0));
   float dep = 0.5;
   if (uDepthOn > 0.5) {
-    dep = texture2D(uDepthTex, vec2(vTexCoords.x, 1.0 - vTexCoords.y)).r;
-    // 2.5D parallax: near things move more than far things.
-    uv += uParallax * (dep - 0.5) * 0.05;
-    // Dolly zoom (Vertigo): the background grows while the near subject keeps its size.
-    if (abs(uDepthP.w) > 0.001) uv = 0.5 + (uv - 0.5) / (1.0 + uDepthP.w * 0.4 * (1.0 - dep));
-    uv = clamp(uv, vec2(0.0), vec2(1.0));
+    vec2 y0 = uv;
+    dep = texture2D(uDepthTex, vec2(y0.x, 1.0 - y0.y)).r;
+    if (dot(uParallax, uParallax) > 1e-6 || abs(uDepthP.w) > 0.001) {
+      // Inverse warp by fixed-point iteration: find the source point x whose own depth moves it
+      // here. Using the depth at x (not here) keeps near subjects from ghosting into the background.
+      // Inverse warp by fixed-point iteration on a smoothed depth (green channel): the warp stays
+      // continuous, so edges stretch softly instead of ghosting or tearing.
+      vec2 x = y0;
+      for (int it = 0; it < 5; it++) {
+        float dx = texture2D(uDepthTex, vec2(x.x, 1.0 - x.y)).g;
+        vec2 z = y0 - uParallax * (dx - 0.5) * 0.035;                 // 2.5D parallax: near moves more
+        x = clamp(0.5 + (z - 0.5) / (1.0 + uDepthP.w * 0.4 * (1.0 - dx)), vec2(0.0), vec2(1.0));  // dolly zoom
+      }
+      uv = x;
+      dep = texture2D(uDepthTex, vec2(x.x, 1.0 - x.y)).r;
+    }
   }
   if (uBypass > 0.5) {
     gl_FragColor = vec4(texture2D(uTexSampler, uv).rgb, 1.0);
