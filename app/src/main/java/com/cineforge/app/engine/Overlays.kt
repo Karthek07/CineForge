@@ -357,9 +357,10 @@ class OverlayCompositeEffect(
     private val mainClipId: String,
     private val outWidth: Int,
     private val outHeight: Int,
+    private val deep: Boolean = false,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        OverlayCompositeProgram(context.applicationContext, useHdr, holder, mainClipId, outWidth, outHeight)
+        OverlayCompositeProgram(context.applicationContext, useHdr, holder, mainClipId, outWidth, outHeight, deep)
 }
 
 internal class Tex(var w: Int = 0, var h: Int = 0, var tex: Int = 0, var fbo: Int = 0) {
@@ -384,7 +385,8 @@ private class OverlayCompositeProgram(
     private val mainClipId: String,
     private val outW: Int,
     private val outH: Int,
-) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+    deep: Boolean = false,
+) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr || deep, /* texturePoolCapacity= */ 1) {
 
     private val prepOes: GlProgram
     private val prep2d: GlProgram

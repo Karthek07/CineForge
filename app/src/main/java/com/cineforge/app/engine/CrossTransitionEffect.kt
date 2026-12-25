@@ -30,9 +30,10 @@ class CrossTransitionEffect(
     private val plan: CrossPlan,
     private val holder: ParamsHolder,
     private val drawBars: Boolean,
+    private val deep: Boolean = false,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CrossTransitionProgram(context, useHdr, plan, holder, drawBars)
+        CrossTransitionProgram(context, useHdr, plan, holder, drawBars, deep)
 }
 
 /** Symmetric S-curves (continuous through the cut at 0.5). */
@@ -52,7 +53,8 @@ private class CrossTransitionProgram(
     private val plan: CrossPlan,
     private val holder: ParamsHolder,
     private val drawBars: Boolean,
-) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+    deep: Boolean = false,
+) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr || deep, /* texturePoolCapacity= */ 1) {
 
     private val prepOes: GlProgram
     private val prep2d: GlProgram

@@ -26,9 +26,10 @@ import kotlin.math.sin
 class CineTransitionEffect(
     private val plan: ClipTransitions,
     private val holder: ParamsHolder,
+    private val deep: Boolean = false,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CineTransitionShaderProgram(useHdr, plan, holder)
+        CineTransitionShaderProgram(useHdr, plan, holder, deep)
 }
 
 /** Envelope easing: r is 0 far from the cut and 1 at the cut. */
@@ -46,7 +47,8 @@ private class CineTransitionShaderProgram(
     private val useHdr: Boolean,
     private val plan: ClipTransitions,
     private val holder: ParamsHolder,
-) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+    deep: Boolean = false,
+) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr || deep, /* texturePoolCapacity= */ 1) {
 
     private val program: GlProgram = try {
         GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)

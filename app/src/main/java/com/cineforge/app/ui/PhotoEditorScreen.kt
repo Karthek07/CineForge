@@ -288,11 +288,17 @@ private fun PhotoBarsPanel(vm: EditorViewModel) {
 private fun SavePanel(vm: EditorViewModel, src: PhotoRenderer.Decoded?, onClose: () -> Unit) {
     var fmt by remember { mutableStateOf(PhotoRenderer.Format.JPEG) }
     var full by remember { mutableStateOf(true) }
+    var aiHdr by remember { mutableStateOf(true) }
     PanelShell("Save photo", null, onClose) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PhotoRenderer.Format.entries.forEach { f -> Pill(f.label, fmt == f) { fmt = f } }
             }
+            if (fmt == PhotoRenderer.Format.JPEG && android.os.Build.VERSION.SDK_INT >= 34) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(if (aiHdr) "✓ Ultra HDR (AI)" else "Ultra HDR (AI)", aiHdr) { aiHdr = !aiHdr }
+            }
+            if (fmt == PhotoRenderer.Format.JPEG && aiHdr && android.os.Build.VERSION.SDK_INT >= 34)
+                Text("The sun, lights, bright sky and reflections glow on HDR screens like your S25; faces stay natural. Looks normal on other screens.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
             val t = vm.project?.clips?.firstOrNull()?.transform ?: com.cineforge.app.engine.ClipTransform()
             val w0 = src?.fullW ?: 0
             val h0 = src?.fullH ?: 0
@@ -319,7 +325,7 @@ private fun SavePanel(vm: EditorViewModel, src: PhotoRenderer.Decoded?, onClose:
             Spacer(Modifier.height(16.dp))
             Box(
                 Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(23.dp)).background(White)
-                    .clickable { vm.savePhoto(fmt, full); onClose() },
+                    .clickable { vm.savePhoto(fmt, full, aiHdr); onClose() },
                 contentAlignment = Alignment.Center,
             ) { Text("Save to gallery", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Bg) }
             Text("AI upscale (Real-ESRGAN): rebuilds fine detail for small or old photos. Takes a minute or more.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 14.dp))

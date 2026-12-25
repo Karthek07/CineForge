@@ -516,7 +516,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * Saves the photo. [full] = the camera's full resolution (up to 200 MP, see PhotoExport); otherwise
      * at most 8192 px on the long side, graded entirely on the GPU. Crop / rotate / straighten apply.
      */
-    fun savePhoto(format: com.cineforge.app.engine.PhotoRenderer.Format, full: Boolean = true) {
+    fun savePhoto(format: com.cineforge.app.engine.PhotoRenderer.Format, full: Boolean = true, aiHdr: Boolean = true) {
         val p = project ?: return
         val c = p.clips.firstOrNull() ?: return
         if (photoSaving) return
@@ -535,7 +535,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (big) {
                     val r = com.cineforge.app.engine.PhotoExport.render(ctx, snap, c.id, Uri.parse(c.uri), t) { photoProgress = it }
                     photoProgress = "Saving…"
-                    val gm = if (android.os.Build.VERSION.SDK_INT >= 34 && com.cineforge.app.engine.PhotoGeometry.isIdentity(t)) r.bitmap.gainmap else null
+                    var gm: Any? = if (android.os.Build.VERSION.SDK_INT >= 34 && com.cineforge.app.engine.PhotoGeometry.isIdentity(t)) r.bitmap.gainmap else null
+                    if (gm == null && aiHdr && format == com.cineforge.app.engine.PhotoRenderer.Format.JPEG && android.os.Build.VERSION.SDK_INT >= 34) {
+                        photoProgress = "AI HDR…"
+                        gm = withContext(Dispatchers.Default) { runCatching { com.cineforge.app.engine.UltraHdr.make(ctx, r.bitmap) }.getOrNull() }
+                    }
                     withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.save(ctx, r.bitmap, name, format, gm) }
                     message = "Saved to Photos → Pictures/Amarudu (${r.bitmap.width} × ${r.bitmap.height}, ${(r.bitmap.width.toLong() * r.bitmap.height / 1_000_000)} MP" +
                         (if (r.reduced) ", reduced to fit the phone's free memory" else "") + ")."
@@ -549,7 +553,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     if (cropped) img.recycle()
                     d.bitmap.recycle()
                     photoProgress = "Saving…"
-                    val gm = if (cropped) null else d.gainmap
+                    var gm: Any? = if (cropped) null else d.gainmap
+                    if (gm == null && aiHdr && format == com.cineforge.app.engine.PhotoRenderer.Format.JPEG && android.os.Build.VERSION.SDK_INT >= 34) {
+                        photoProgress = "AI HDR…"
+                        gm = withContext(Dispatchers.Default) { runCatching { com.cineforge.app.engine.UltraHdr.make(ctx, out) }.getOrNull() }
+                    }
                     withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.save(ctx, out, name, format, gm) }
                     message = "Saved to Photos → Pictures/Amarudu (${out.width} × ${out.height}${if (gm != null && format == com.cineforge.app.engine.PhotoRenderer.Format.JPEG) ", Ultra HDR" else ""})."
                     out.recycle()
@@ -4003,7 +4011,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 graded.recycle()
                 photoProgress = "Saving…"
-                withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.save(ctx, up, "${p.name}_ai${scale}x_${System.currentTimeMillis() / 1000}", format, null) }
+                val gm: Any? = if (format == com.cineforge.app.engine.PhotoRenderer.Format.JPEG && android.os.Build.VERSION.SDK_INT >= 34)
+                    withContext(Dispatchers.Default) { runCatching { com.cineforge.app.engine.UltraHdr.make(ctx, up) }.getOrNull() } else null
+                withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.save(ctx, up, "${p.name}_ai${scale}x_${System.currentTimeMillis() / 1000}", format, gm) }
                 message = "AI ${scale}× saved to Photos → Pictures/Amarudu (${up.width} × ${up.height})."
                 up.recycle()
             } catch (e: Throwable) {
@@ -5072,9 +5082,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val h264 = exportH264
         val hdr = keepHdr && !h264
         val fps = exportFpsChoice
-        val comp = CompositionFactory.build(playable(p), snapshot, exportShortSide, CompositionFactory.hdrMode(playable(p), hdr), targetFps = fps) ?: return
+        val hdrMode = CompositionFactory.hdrMode(playable(p), hdr)
+        // 16-bit float processing up to 4K (SDR too): smooth skies and shadows through heavy grades.
+        // 8K stays 8-bit + dither (16-bit 8K frames are too big for the GPU memory).
+        val deep = exportShortSide <= 2160
+        val shortSide = exportShortSide
+        val comp = CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = deep) ?: return
+        val fallback = if (deep) ({ CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = false) }) else null
         val bitrate = estimatedBitrate()
-        val job = { runExport(p, comp, bitrate, h264) }
+        val job = { runExport(p, comp, bitrate, h264, fallback) }
         if (exporting) {
             pendingExports.addLast(job)
             exportQueue = exportQueue + p.name
@@ -5090,7 +5106,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         j()
     }
 
-    private fun runExport(p: Project, comp: Composition, bitrate: Int, h264: Boolean) {
+    private fun runExport(p: Project, comp: Composition, bitrate: Int, h264: Boolean, fallback: (() -> Composition?)? = null) {
         val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.mp4")
         val encoderFactory = DefaultEncoderFactory.Builder(ctx)
             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
@@ -5123,6 +5139,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     transformer = null
                     exporting = false
                     out.delete()
+                    // 16-bit didn't work on this phone / project: export again the classic 8-bit way.
+                    val fb = fallback?.invoke()
+                    if (fb != null) {
+                        CrashLog.log("export", "16-bit export failed, retrying 8-bit: ${exportException.errorCodeName}")
+                        runExport(p, fb, bitrate, h264, null)
+                        return
+                    }
                     ExportService.stop(ctx, false)
                     CrashLog.log("export", exportException)
                     message = "Export failed: ${exportException.errorCodeName}\n${exportException.message ?: ""}"

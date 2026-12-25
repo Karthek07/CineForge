@@ -38,10 +38,11 @@ class ClipTransformEffect(
     private val outHeight: Int,
     /** Overlays: transparent (premultiplied alpha) outside the picture instead of black. */
     private val alphaOut: Boolean = false,
+    /** 16-bit float frames for SDR too (4K exports): no banding through heavy grades. */
+    private val deep: Boolean = false,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        // Float textures only in HDR: Media3 runs SDR on a GLES2 context where RGBA16F fails.
-        ClipTransformProgram(useHdr, holder, clipId, outWidth, outHeight, alphaOut)
+        ClipTransformProgram(useHdr, holder, clipId, outWidth, outHeight, alphaOut, deep)
 }
 
 /**
@@ -150,7 +151,8 @@ internal class ClipTransformProgram(
     private val outW: Int,
     private val outH: Int,
     private val alphaOut: Boolean,
-) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr, /* texturePoolCapacity= */ 1) {
+    deep: Boolean = false,
+) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr || deep, /* texturePoolCapacity= */ 1) {
 
     private val program: GlProgram
     private var srcW = 1

@@ -130,6 +130,7 @@ private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         InfoRow("Resolution", "$w × $h")
         InfoRow("Frame rate", "${"%.0f".format(vm.exportFps())} fps")
+        InfoRow("Processing", if (vm.exportShortSide <= 2160) "16-bit float, no banding" else "8-bit + dither")
         InfoRow("Codec", (if (vm.exportH264) "H.264" else "HEVC (H.265)") + if (vm.anyHdr && vm.keepHdr && !vm.exportH264) " · 10-bit HDR" else "")
         InfoRow("Audio", "${(vm.project?.audio?.size ?: 0) + 1} track${if ((vm.project?.audio?.size ?: 0) > 0) "s mixed" else ""} · AAC")
         InfoRow("Length · size", "${fmtTime(vm.durationMs)} · ~${vm.estimatedSizeMb()} MB")

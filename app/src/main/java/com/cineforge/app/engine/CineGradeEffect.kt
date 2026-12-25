@@ -29,9 +29,10 @@ class CineGradeEffect(
     private val drawBars: Boolean = true,
     /** Output pixels, to choose 16-bit float output up to 4K (see ClipTransformEffect). */
     private val outPixels: Long = 0L,
+    private val deep: Boolean = false,
 ) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        CineGradeShaderProgram(useHdr, holder, clipId, drawBars, highPrecision = useHdr, scopes = true)
+        CineGradeShaderProgram(useHdr, holder, clipId, drawBars, highPrecision = useHdr || deep, scopes = true)
 }
 
 /** Also used directly by the overlay compositor to grade an overlay into its own framebuffer. */

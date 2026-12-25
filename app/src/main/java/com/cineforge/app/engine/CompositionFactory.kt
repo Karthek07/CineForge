@@ -44,14 +44,14 @@ object CompositionFactory {
         else Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
     }
 
-    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, targetFps: Int = 0, proxyOf: (VideoClip) -> String? = { null }): Composition? {
+    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, targetFps: Int = 0, deep: Boolean = false, proxyOf: (VideoClip) -> String? = { null }): Composition? {
         if (project.clips.isEmpty()) return null
         val (w, h) = canvasSize(project.aspect, shortSide)
         val plan = TransitionPlanner.plan(project)
         // Two-shot transitions decode the other shot themselves: the proxy in the preview, the original in the export.
         val cross = TransitionPlanner.planCross(project) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }
         val hasOverlays = project.overlays.isNotEmpty()
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24) }
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24, deep) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
@@ -80,7 +80,7 @@ object CompositionFactory {
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false): EditedMediaItem {
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false, deep: Boolean = false): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
@@ -95,13 +95,13 @@ object CompositionFactory {
             // Film motion: shutter blur and / or true 24p, on clips at normal speed.
             val out24 = if (cine24 && c.fps > 26f) 24 else 0
             if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24))
-            add(ClipTransformEffect(holder, c.id, w, h))
-            if (!tr.isEmpty) add(CineTransitionEffect(tr, holder))
-            add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h))
+            add(ClipTransformEffect(holder, c.id, w, h, deep = deep))
+            if (!tr.isEmpty) add(CineTransitionEffect(tr, holder, deep))
+            add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h, deep = deep))
             // Hollywood transitions: both shots on screen, each with its own framing and grade.
-            if (!cross.isEmpty) add(CrossTransitionEffect(cross, holder, drawBars = !overlays))
+            if (!cross.isEmpty) add(CrossTransitionEffect(cross, holder, drawBars = !overlays, deep = deep))
             // Overlay tracks over this clip (blend modes, keys, grades), then the cinema bars.
-            if (overlays) add(OverlayCompositeEffect(holder, c.id, w, h))
+            if (overlays) add(OverlayCompositeEffect(holder, c.id, w, h, deep))
             // Preview only: the viewer's pinch zoom (never in the export).
             if (preview) add(ViewZoomEffect(holder))
         }
