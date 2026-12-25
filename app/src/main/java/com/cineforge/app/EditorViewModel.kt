@@ -508,29 +508,68 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Grades the photo at full resolution (up to 50 MP) and saves it to Pictures/Amarudu. */
-    fun savePhoto(format: com.cineforge.app.engine.PhotoRenderer.Format) {
+    /** Photo save progress text (null = not saving). */
+    var photoProgress by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Saves the photo. [full] = the camera's full resolution (up to 200 MP, see PhotoExport); otherwise
+     * at most 8192 px on the long side, graded entirely on the GPU. Crop / rotate / straighten apply.
+     */
+    fun savePhoto(format: com.cineforge.app.engine.PhotoRenderer.Format, full: Boolean = true) {
         val p = project ?: return
         val c = p.clips.firstOrNull() ?: return
         if (photoSaving) return
         photoSaving = true
         val snap = holder.snapshot()
+        val t = c.transform
         viewModelScope.launch {
             try {
-                val d = withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.decode(ctx, Uri.parse(c.uri), com.cineforge.app.engine.PhotoRenderer.MAX_SIDE) }
-                val out = com.cineforge.app.engine.PhotoRenderer.render(snap, c.id, d.bitmap, com.cineforge.app.engine.PhotoRenderer.MAX_SIDE)
-                d.bitmap.recycle()
-                withContext(Dispatchers.IO) {
-                    com.cineforge.app.engine.PhotoRenderer.save(ctx, out, "${p.name}_amarudu_${System.currentTimeMillis() / 1000}", format, d.gainmap)
+                val name = "${p.name}_amarudu_${System.currentTimeMillis() / 1000}"
+                val head = withContext(Dispatchers.IO) {
+                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    ctx.contentResolver.openInputStream(Uri.parse(c.uri))?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                    maxOf(o.outWidth, o.outHeight)
                 }
-                message = "Saved to Photos → Pictures/Amarudu (${out.width} × ${out.height}${if (d.gainmap != null && format == com.cineforge.app.engine.PhotoRenderer.Format.JPEG) ", Ultra HDR" else ""})."
-                out.recycle()
+                val big = full && head > com.cineforge.app.engine.PhotoRenderer.MAX_SIDE
+                if (big) {
+                    val r = com.cineforge.app.engine.PhotoExport.render(ctx, snap, c.id, Uri.parse(c.uri), t) { photoProgress = it }
+                    photoProgress = "Saving…"
+                    val gm = if (android.os.Build.VERSION.SDK_INT >= 34 && com.cineforge.app.engine.PhotoGeometry.isIdentity(t)) r.bitmap.gainmap else null
+                    withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.save(ctx, r.bitmap, name, format, gm) }
+                    message = "Saved to Photos → Pictures/Amarudu (${r.bitmap.width} × ${r.bitmap.height}, ${(r.bitmap.width.toLong() * r.bitmap.height / 1_000_000)} MP" +
+                        (if (r.reduced) ", reduced to fit the phone's free memory" else "") + ")."
+                    r.bitmap.recycle()
+                } else {
+                    photoProgress = "Grading…"
+                    val d = withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.decode(ctx, Uri.parse(c.uri), com.cineforge.app.engine.PhotoRenderer.MAX_SIDE) }
+                    val img = withContext(Dispatchers.Default) { com.cineforge.app.engine.PhotoGeometry.apply(d.bitmap, t) }
+                    val out = com.cineforge.app.engine.PhotoRenderer.render(snap, c.id, img, com.cineforge.app.engine.PhotoRenderer.MAX_SIDE)
+                    val cropped = img !== d.bitmap
+                    if (cropped) img.recycle()
+                    d.bitmap.recycle()
+                    photoProgress = "Saving…"
+                    val gm = if (cropped) null else d.gainmap
+                    withContext(Dispatchers.IO) { com.cineforge.app.engine.PhotoRenderer.save(ctx, out, name, format, gm) }
+                    message = "Saved to Photos → Pictures/Amarudu (${out.width} × ${out.height}${if (gm != null && format == com.cineforge.app.engine.PhotoRenderer.Format.JPEG) ", Ultra HDR" else ""})."
+                    out.recycle()
+                }
             } catch (e: Throwable) {
                 CrashLog.error("photo", e)
-                message = "Couldn't save the photo: ${e.message ?: e.javaClass.simpleName}"
+                message = if (e is OutOfMemoryError) "Not enough free memory for full size. Close other apps, or save at Standard size."
+                    else "Couldn't save the photo: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 photoSaving = false
+                photoProgress = null
             }
         }
+    }
+
+    /** Photo crop / rotate / flip / straighten. */
+    fun setPhotoTransform(t: com.cineforge.app.engine.ClipTransform) {
+        val c = project?.clips?.firstOrNull() ?: return
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(transform = t))
     }
 
     fun openProject(id: String) {
