@@ -183,6 +183,8 @@ data class OverlayClip(
     val shape: OverlayShape = OverlayShape(),
     val anim: OverlayAnim = OverlayAnim(),
     val follow: OverlayFollow? = null,
+    /** Graded exactly like this main clip (object-removal patches), live. */
+    val gradeLike: String? = null,
 ) {
     val id: String get() = clip.id
     val endMs: Long get() = offsetMs + clip.lengthMs

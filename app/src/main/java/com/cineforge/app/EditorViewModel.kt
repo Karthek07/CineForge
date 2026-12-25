@@ -823,7 +823,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun syncHolder(p: Project) {
         holder.params = p.grade
-        holder.clipParams = p.clips.mapNotNull { c -> c.grade?.let { c.id to it } }.toMap()
+        holder.clipParams = p.clips.mapNotNull { c -> c.grade?.let { c.id to it } }.toMap() +
+            p.overlays.mapNotNull { o -> o.gradeLike?.let { id -> o.id to (p.clips.firstOrNull { it.id == id }?.grade ?: p.grade) } }.toMap()
         val plan = TransitionPlanner.plan(p)
         val (cw, ch) = CompositionFactory.canvasSize(p.aspect, 1080)
         holder.anim = p.clips.mapIndexed { i, c ->
@@ -866,7 +867,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         holder.clipParams = holder.clipParams + p.overlays.mapNotNull { o -> o.clip.grade?.let { o.id to it } }
         holder.clipTransfer = (p.clips + p.overlays.map { it.clip }).associate { it.id to it.colorTransfer }
-        holder.clipMatch = p.clips.mapNotNull { c -> c.match?.takeIf { it.size == 6 }?.let { m -> c.id to FloatArray(7) { i -> if (i < 6) m[i] else c.matchAmount } } }.toMap()
+        holder.clipMatch = p.clips.mapNotNull { c -> c.match?.takeIf { it.size == 6 }?.let { m -> c.id to FloatArray(7) { i -> if (i < 6) m[i] else c.matchAmount } } }.toMap().let { mm ->
+            mm + p.overlays.mapNotNull { o -> o.gradeLike?.let { id -> mm[id]?.let { o.id to it } } }.toMap()
+        }
         // Bake the project's LUTs in the background so the preview never waits on them.
         LutLibrary.onReady = { viewModelScope.launch(Dispatchers.Main) { redraw() } }
         LutLibrary.prewarm((listOf(p.grade) + (p.clips + p.overlays.map { it.clip }).mapNotNull { it.grade }).flatMap { listOf(it.lutId, it.inputLut) })
@@ -3503,7 +3506,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val r = android.media.MediaMetadataRetriever()
                     try {
                         r.setDataSource(ctx, Uri.parse(c.uri))
-                        val b = r.getFrameAtTime(c.sourceUsAt(local.coerceIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: return@runCatching null
+                        // At most 4K wide: an 8K frame would not fit in memory, and the freeze is pushed in anyway.
+                        val sw = if (c.width > 0) c.width else 3840; val sh = if (c.height > 0) c.height else 2160
+                        val k = minOf(1f, 3840f / maxOf(sw, sh))
+                        val b = r.getScaledFrameAtTime(c.sourceUsAt(local.coerceIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST,
+                            (sw * k).toInt().coerceAtLeast(2), (sh * k).toInt().coerceAtLeast(2)) ?: return@runCatching null
                         val out = java.io.File(java.io.File(ctx.filesDir, "freezes").also { it.mkdirs() }, "freeze_${System.currentTimeMillis()}.jpg")
                         out.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 96, it) }
                         Triple(out, b.width, b.height).also { b.recycle() }
@@ -3584,7 +3591,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val r = android.media.MediaMetadataRetriever()
                     try {
                         r.setDataSource(ctx, Uri.parse(c.uri))
-                        val probe = r.getFrameAtTime(c.sourceUsAt(local), android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: error("no frame")
+                        val sw0 = if (c.width > 0) c.width else 1920; val sh0 = if (c.height > 0) c.height else 1080
+                        val k0 = minOf(1f, 1920f / maxOf(sw0, sh0))
+                        val probe = r.getScaledFrameAtTime(c.sourceUsAt(local), android.media.MediaMetadataRetriever.OPTION_CLOSEST,
+                            (sw0 * k0).toInt().coerceAtLeast(16), (sh0 * k0).toInt().coerceAtLeast(16)) ?: error("no frame")
                         val sc = minOf(1f, 1920f / maxOf(probe.width, probe.height))
                         val w = (probe.width * sc).toInt().coerceAtLeast(16); val h = (probe.height * sc).toInt().coerceAtLeast(16)
                         val base = Bitmap.createScaledBitmap(probe, w, h, true); if (base !== probe) probe.recycle()
@@ -3671,8 +3681,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> cur.overlays.none { it.layer == l && it.offsetMs < clipStart + c.lengthMs && it.endMs > clipStart } } ?: 0
                 val patchClip = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(f).toString(), name = "Removal patch",
                     sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS, startMs = 0L, endMs = c.lengthMs, width = w, height = h,
-                    isImage = true, hasAudio = false, transform = c.transform, grade = c.grade ?: inheritedGrade(c))
-                commit(cur.copy(overlays = cur.overlays + OverlayClip(clip = patchClip, offsetMs = clipStart, layer = layer)))
+                    isImage = true, hasAudio = false, transform = c.transform)
+                commit(cur.copy(overlays = cur.overlays + OverlayClip(clip = patchClip, offsetMs = clipStart, layer = layer, gradeLike = c.id)))
                 removeStrokes.clear()
                 message = "Removed. If you see a seam, paint a little wider and try again (undo first)."
             } catch (e: Throwable) {
@@ -4007,6 +4017,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val g = src.paramsFor(clip?.id).copy(
                     grain = 0f, halation = 0f, bloom = 0f, anamorphic = 0f, lightStreaks = 0f, weave = 0f, flicker = 0f,
                     mist = 0f, vignette = 0f, sharpen = 0f, clarity = 0f, chromatic = 0f, bars = 0f, masks = emptyList(),
+                    // Spatial / AI effects can't live in a LUT either.
+                    rain = 0f, snow = 0f, dust = 0f, embers = 0f, fog = 0f, leak = 0f, skyType = 0,
+                    depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f, relight = 0f, rimLight = 0f, skinSmooth = 0f,
                 )
                 val h = src.also { it.params = g; it.clipParams = if (clip != null) mapOf(clipId to g) else emptyMap(); it.anim = emptyMap(); it.overlays = emptyList() }
                 val n = 33

@@ -138,13 +138,38 @@ private class ImageSource(context: Context, uri: Uri) : OverlaySource {
         }.let { if (it.config != Bitmap.Config.ARGB_8888) it.copy(Bitmap.Config.ARGB_8888, false) else it }
         width = bmp.width
         height = bmp.height
-        texId = GlUtil.createTexture(bmp)
+        texId = if (bmp.hasAlpha()) straightAlphaTexture(bmp) else GlUtil.createTexture(bmp)
         bmp.recycle()
     }
 
     override fun prepare(srcUs: Long) = true
     override fun release(glCurrent: Boolean) {
         if (glCurrent) runCatching { GlUtil.deleteTexture(texId) }
+    }
+
+    /** Android bitmaps are premultiplied; the compositor wants straight alpha (no dark fringes on soft edges). */
+    private fun straightAlphaTexture(b: Bitmap): Int {
+        val buf = java.nio.ByteBuffer.allocateDirect(b.byteCount).order(java.nio.ByteOrder.nativeOrder())
+        b.copyPixelsToBuffer(buf)
+        val n = b.width * b.height
+        for (i in 0 until n) {
+            val a = buf.get(i * 4 + 3).toInt() and 255
+            if (a in 1..254) for (k in 0..2) {
+                val v = buf.get(i * 4 + k).toInt() and 255
+                buf.put(i * 4 + k, ((v * 255 + a / 2) / a).coerceAtMost(255).toByte())
+            }
+        }
+        buf.rewind()
+        val ids = IntArray(1)
+        android.opengl.GLES20.glGenTextures(1, ids, 0)
+        android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, ids[0])
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D, android.opengl.GLES20.GL_TEXTURE_MIN_FILTER, android.opengl.GLES20.GL_LINEAR)
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D, android.opengl.GLES20.GL_TEXTURE_MAG_FILTER, android.opengl.GLES20.GL_LINEAR)
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D, android.opengl.GLES20.GL_TEXTURE_WRAP_S, android.opengl.GLES20.GL_CLAMP_TO_EDGE)
+        android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D, android.opengl.GLES20.GL_TEXTURE_WRAP_T, android.opengl.GLES20.GL_CLAMP_TO_EDGE)
+        android.opengl.GLES20.glTexImage2D(android.opengl.GLES20.GL_TEXTURE_2D, 0, android.opengl.GLES20.GL_RGBA, b.width, b.height, 0,
+            android.opengl.GLES20.GL_RGBA, android.opengl.GLES20.GL_UNSIGNED_BYTE, buf)
+        return ids[0]
     }
 }
 

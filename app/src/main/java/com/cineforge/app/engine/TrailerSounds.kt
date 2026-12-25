@@ -32,7 +32,7 @@ object TrailerSounds {
     private const val RATE = 48_000
 
     fun file(ctx: Context, k: Kind): File {
-        val f = File(File(ctx.filesDir, "trailer").also { it.mkdirs() }, "${k.file}-v1.wav")
+        val f = File(File(ctx.filesDir, "trailer").also { it.mkdirs() }, "${k.file}-v2.wav")
         if (f.exists() && f.length() > 1000) return f
         val n = (k.sec * RATE).toInt()
         val l = DoubleArray(n); val r = DoubleArray(n)
@@ -203,8 +203,11 @@ object TrailerSounds {
             val fade = min(1.0, s / 3.0) * min(1.0, (n - t).toDouble() / (3.0 * RATE))
             x[t] = (a + nz) * fade; y[t] = (b + nz) * fade
         }
-        lowpass(x) { t -> 260.0 + 220.0 * sin(2 * PI * t / RATE / 9.0) }
-        lowpass(y) { t -> 260.0 + 220.0 * sin(2 * PI * t / RATE / 11.0 + 1.0) }
+        // Two passes = 12 dB/octave: dark and warm, no buzz.
+        repeat(2) {
+            lowpass(x) { t -> 240.0 + 160.0 * sin(2 * PI * t / RATE / 9.0) }
+            lowpass(y) { t -> 240.0 + 160.0 * sin(2 * PI * t / RATE / 11.0 + 1.0) }
+        }
         for (t in 0 until n) { l[t] = x[t] * 1.6; r[t] = y[t] * 1.6 }
         reverb(l, r, 0.3, 1.4)
     }

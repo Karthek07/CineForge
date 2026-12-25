@@ -49,9 +49,11 @@ object Titles {
         drawText(text, cx - w / 2f, y, p)
     }
 
-    fun render(ctx: Context, style: Style, l1: String, l2: String, aspect: Float): File {
-        val w = W
-        val h = (w / aspect).roundToInt().coerceIn(400, 8192)
+    fun render(ctx: Context, style: Style, l1: String, l2: String, aspect: Float): File = save(ctx, draw(style, l1, l2, aspect, W))
+
+    /** The title drawn on a transparent bitmap [w] wide (all sizes scale with it). */
+    fun draw(style: Style, l1: String, l2: String, aspect: Float, w: Int): Bitmap {
+        val h = (w / aspect).roundToInt().coerceIn(100, 8192)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val cx = w / 2f; val cy = h / 2f
@@ -121,7 +123,7 @@ object Titles {
             }
             Style.CRAWL -> {}
         }
-        return save(ctx, bmp)
+        return bmp
     }
 
     /**
@@ -185,9 +187,6 @@ object Titles {
     }
 
     /** Small preview of a title (for the panel), over dark grey. */
-    fun preview(ctx: Context, style: Style, l1: String, l2: String, aspect: Float): Bitmap? = runCatching {
-        val f = if (style == Style.CRAWL) return null else render(ctx, style, l1, l2, aspect)
-        val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-        val b = android.graphics.BitmapFactory.decodeFile(f.path, o); f.delete(); b
-    }.getOrNull()
+    fun preview(ctx: Context, style: Style, l1: String, l2: String, aspect: Float): Bitmap? =
+        if (style == Style.CRAWL) null else runCatching { draw(style, l1, l2, aspect, 960) }.getOrNull()
 }
