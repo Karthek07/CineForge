@@ -616,7 +616,6 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     )),
                     Sec("Edit", Glyph.SPLIT, listOf(
                         ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
-                        ToolItem(if (vm.visionBusy != null) "Working…" else "Scene split", Glyph.AI, enabled = v && vm.visionBusy == null) { vm.splitScenes() },
                         ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
                         ToolItem("Volume", Glyph.VOLUME, enabled = !c.isImage) { onTool(Tool.CLIP_VOLUME) },
                         ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
@@ -647,6 +646,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                 tabs = listOf(
                     Sec("Edit", Glyph.SPLIT, listOf(
                         ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                        ToolItem(if (vm.visionBusy != null) "Working…" else "Scene split", Glyph.AI, enabled = v && vm.visionBusy == null) { vm.splitScenes() },
                         ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
                         ToolItem("Speed", Glyph.SPEED, enabled = v) { onTool(Tool.CLIP_SPEED) },
                         ToolItem("Volume", Glyph.VOLUME, enabled = v) { onTool(Tool.CLIP_VOLUME) },
