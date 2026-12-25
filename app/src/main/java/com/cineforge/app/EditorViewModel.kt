@@ -2091,14 +2091,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 val p = project!!
                 val c = p.clips.firstOrNull { playheadInside(it) && !it.isImage }
-                if (c != null) {
+                (if (c != null) {
                     val st = p.startMsOf(c.id) ?: 0L
                     val r = android.media.MediaMetadataRetriever()
                     try {
                         r.setDataSource(ctx, Uri.parse(c.uri))
                         r.getScaledFrameAtTime(c.sourceUsAt((positionMs - st).coerceIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST, 640, 360)
                     } finally { runCatching { r.release() } }
-                }?.let { f ->
+                } else null)?.let { f ->
                     val g = Bitmap.createScaledBitmap(f, n, n, true)
                     val px = IntArray(n * n); g.getPixels(px, 0, n, 0, 0, n, n)
                     brushGuide = FloatArray(n * n * 3).also { a ->
