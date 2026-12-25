@@ -461,3 +461,10 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 
 ## v7.8 (versionCode 76→75): Make it a movie
 - VM.makeMovie(genre, length, pace, title, director, stabilize, motionBlur, credits, bars) → NEW project "<title> · Movie": AutoEdit scores → slots on the song's beat (pace patterns) or at a steady film pace (first shot longer for the title) → picks; dissolves every 3/5/7 cuts; Feature title overlay (0.7 s, push-in); end credits crawl on a black card with a dip; song trimmed + faded (0.9 s / 3 s), ducked under voices; intro dip; shutter 180°; then StabAnalyzer on each shot, Smooth stabilisation only where jitter > 0.0025 frame heights / frame; then autoGradeNow(genre, 0.85, bars, finish). autoGrade refactored into suspend autoGradeNow. Panel Tool.MOVIE (Story + Edit), adds a song via OpenDocument if none.
+
+## v7.9 (versionCode 76): AI batch 1 — shot finder, best takes, smart reframe, scene split
+- ML Kit face-detection 16.1.7 + image-labeling 17.0.9 (bundled). engine/AiVision.kt: faces (smile / eyes / edge → faceScore), labels, index (1 moment / 1.5 s, cached filesDir/index), sceneCuts (64-bin colour histogram chi² at 2 fps, thr = max(0.28, μ+3σ), local max, ≥1.5 s apart, 3-step bisection refine), subjectPath (faces else ML Kit subject centroid, 2 Hz, moving average + dead zone).
+- Best takes: AutoEdit.score × (0.6 + 0.8·faceScore) (affects Auto-edit, Trailer, Make it a movie).
+- Shot finder (Tool.SHOTS, Edit): search labels / "people", top-label chips, thumbnails; tap adds a 3 s moment after the clip at the playhead (VM.addMoment).
+- Scene split (Edit + clip Edit): VM.splitScenes on the selected clip or all clips ≥ 20 s.
+- Smart reframe (Tool.REFRAME_AI, Frame): VM.smartReframe(aspect): scale to fill (max(sa/fa, fa/sa)) + tx.x (wide source) or tx.y keys following the subject, clamped so no edge shows.

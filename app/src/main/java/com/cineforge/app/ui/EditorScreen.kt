@@ -616,6 +616,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     )),
                     Sec("Edit", Glyph.SPLIT, listOf(
                         ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                        ToolItem(if (vm.aiBusy != null) "Working…" else "Scene split", Glyph.AI, enabled = v && vm.aiBusy == null) { vm.splitScenes() },
                         ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
                         ToolItem("Volume", Glyph.VOLUME, enabled = !c.isImage) { onTool(Tool.CLIP_VOLUME) },
                         ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
@@ -732,11 +733,14 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { clipTool(Tool.CLIP_SPEED) },
                             ToolItem("Transitions", Glyph.TRANSITION, enabled = hasClips) { vm.selectNearestCut() },
                             ToolItem("Overlay", Glyph.TRANSFORM, enabled = hasClips, onClick = onOverlay),
+                            ToolItem("Shot finder", Glyph.SEARCH, enabled = hasClips) { vm.clearSelection(); onTool(Tool.SHOTS) },
+                            ToolItem(vm.aiBusy?.let { "Working…" } ?: "Scene split", Glyph.SPLIT, enabled = hasClips && vm.aiBusy == null) { vm.splitScenes() },
                             ToolItem("Auto-edit", Glyph.AI, enabled = hasClips) { onTool(Tool.AUTOEDIT) },
                             ToolItem("Multicam", Glyph.COMPARE, enabled = hasClips) { onTool(Tool.MULTICAM) },
                             ToolItem("Smooth play", Glyph.PLAY, enabled = hasClips) { vm.makeProxiesForAll() },
                         )),
                         Sec("Frame", Glyph.CROP, listOf(
+                            ToolItem("Smart reframe", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.REFRAME_AI) },
                             ToolItem("Angles", Glyph.EXPAND, enabled = hasClips) { clipTool(Tool.REFRAME) },
                             ToolItem("Crop", Glyph.CROP, enabled = hasClips) { clipTool(Tool.CROP) },
                             ToolItem("Stabilize", Glyph.STABILIZE, enabled = hasClips) { clipTool(Tool.STABILIZE) },
@@ -950,6 +954,8 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.FREEZE -> PanelShell(title, null, onDone) { FreezePanel(vm) }
         Tool.AUTOGRADE -> PanelShell(title, null, onDone) { AutoGradePanel(vm) }
         Tool.MOVIE -> PanelShell(title, null, onDone) { MoviePanel(vm) }
+        Tool.SHOTS -> PanelShell(title, null, onDone) { ShotFinderPanel(vm) }
+        Tool.REFRAME_AI -> PanelShell(title, null, onDone) { SmartReframePanel(vm) }
         Tool.DENOISE -> PanelShell(title, reset, onDone) { DenoisePanel(vm) }
         Tool.RELIGHT -> PanelShell(title, reset, onDone) { RelightPanel(vm) }
         Tool.SKIN -> PanelShell(title, reset, onDone) { SkinPanel(vm) }

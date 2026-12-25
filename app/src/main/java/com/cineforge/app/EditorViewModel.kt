@@ -3786,6 +3786,117 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
     }
 
+    // ---------------------------------------------------------------- AI: scene split, shot finder, smart reframe
+    var aiBusy by mutableStateOf<String?>(null)
+        private set
+
+    /** Splits long recordings (the selected clip, else every clip over 20 s) at each change of shot. */
+    fun splitScenes() {
+        val p = project ?: return
+        if (aiBusy != null) return
+        val sel = selectedClip?.takeIf { s -> p.clips.any { it.id == s.id } }
+        val targets = if (sel != null) listOf(sel) else p.clips.filter { !it.isImage && it.lengthMs >= 20_000L }
+        if (targets.isEmpty()) { message = "No long clips to split (select one, or add recordings over 20 s)."; return }
+        aiBusy = "Finding the shots…"
+        viewModelScope.launch {
+            try {
+                val cuts = HashMap<String, List<Long>>()
+                targets.forEachIndexed { i, c ->
+                    cuts[c.id] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AiVision.sceneCuts(ctx, c) { f -> aiBusy = "Finding the shots… clip ${i + 1}/${targets.size} ${(f * 100).toInt()}%" } }
+                }
+                val cur = project ?: return@launch
+                var added = 0
+                val clips = cur.clips.flatMap { c ->
+                    val cs = cuts[c.id]
+                    if (cs.isNullOrEmpty()) listOf(c) else {
+                        val bounds = listOf(c.startMs) + cs + listOf(c.endMs)
+                        added += cs.size
+                        bounds.zipWithNext().mapIndexed { k, (a, b) -> if (k == 0) c.copy(startMs = a, endMs = b) else c.copy(id = newId(), startMs = a, endMs = b) }
+                    }
+                }
+                if (added == 0) { message = "No shot changes found: it's one continuous shot."; return@launch }
+                commit(cur.copy(clips = clips))
+                message = "Split into ${added + targets.size} shots ($added cuts found)."
+            } catch (e: Throwable) { CrashLog.error("scenes", e); message = "Scene split didn't work: ${e.message}" } finally { aiBusy = null }
+        }
+    }
+
+    var shotIndex by mutableStateOf<Map<String, List<com.cineforge.app.engine.AiVision.Moment>>>(emptyMap())
+        private set
+
+    /** Builds (or loads) the AI index of every video in the project. */
+    fun indexShots() {
+        val p = project ?: return
+        if (aiBusy != null) return
+        val vids = p.clips.filter { !it.isImage }.distinctBy { it.uri }
+        if (vids.isEmpty()) return
+        aiBusy = "Looking through your clips…"
+        viewModelScope.launch {
+            try {
+                val m = HashMap(shotIndex)
+                vids.forEachIndexed { i, c ->
+                    if (!m.containsKey(c.uri)) m[c.uri] = withContext(Dispatchers.Default) {
+                        com.cineforge.app.engine.AiVision.index(ctx, c) { f -> aiBusy = "Looking through your clips… ${i + 1}/${vids.size} ${(f * 100).toInt()}%" }
+                    }
+                }
+                shotIndex = m
+            } catch (e: Throwable) { CrashLog.error("index", e) } finally { aiBusy = null }
+        }
+    }
+
+    /** Puts a 3-second moment from a source video into the timeline after the clip at the playhead. */
+    fun addMoment(uri: String, ms: Long) {
+        val p = project ?: return
+        val t = p.clips.firstOrNull { it.uri == uri } ?: return
+        val s = (ms - 1500L).coerceIn(0L, (t.sourceDurationMs - 3000L).coerceAtLeast(0L))
+        val c = t.copy(id = newId(), startMs = s, endMs = (s + 3000L).coerceAtMost(t.sourceDurationMs), speed = 1f, keyframes = emptyList(),
+            rampPreset = 0, rampCurve = null, stab = null, maskTracks = emptyList())
+        val i = p.clipIndexAt(positionMs).let { if (it < 0) p.clips.lastIndex else it }
+        val list = p.clips.toMutableList(); list.add(i + 1, c)
+        commit(p.copy(clips = list))
+        selection = Selection.Clip(c.id)
+        message = "Added after clip ${i + 1}."
+    }
+
+    /**
+     * Changes the film's frame shape and keeps every shot's subject in it: faces first, else the main
+     * subject, followed smoothly like a camera operator (keyframes you can edit in Keyframes).
+     */
+    fun smartReframe(aspect: String) {
+        val p = project ?: return
+        if (aiBusy != null) return
+        aiBusy = "Following your subjects…"
+        viewModelScope.launch {
+            try {
+                val fa = com.cineforge.app.model.Project.aspectRatio(aspect)
+                val vids = p.clips.filter { !it.isImage }
+                val paths = HashMap<String, List<Triple<Long, Float, Float>>>()
+                vids.forEachIndexed { i, c ->
+                    paths[c.id] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AiVision.subjectPath(ctx, c) { f -> aiBusy = "Following your subjects… ${i + 1}/${vids.size} ${(f * 100).toInt()}%" } }
+                }
+                val cur = project ?: return@launch
+                val clips = cur.clips.map { c ->
+                    val path = paths[c.id]
+                    val sa = if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height else 16f / 9f
+                    val base = c.transform.copy(x = 0f, y = 0f)
+                    val keep = c.keyframes.filter { it.id != "tx.x" && it.id != "tx.y" && it.id != "tx.scale" }
+                    if (path.isNullOrEmpty() || c.isImage) return@map c.copy(transform = base.copy(scale = maxOf(sa / fa, fa / sa)), keyframes = keep)
+                    // Fill the new frame, then slide so the subject stays in it (never showing an edge).
+                    val k = maxOf(sa / fa, fa / sa)
+                    val wide = sa > fa
+                    val lim = (k - 1f) / 2f
+                    val keys = path.map { (ms, x, y) -> Keyframe(ms * 1000L, (-((if (wide) x else y) - 0.5f) * k).coerceIn(-lim, lim), Ease.SMOOTH) }
+                    // Only keys where the framing actually moves (holds stay holds).
+                    val lean = keys.filterIndexed { i, kf -> i == 0 || i == keys.lastIndex || kotlin.math.abs(kf.v - keys[i - 1].v) > 1e-4f || kotlin.math.abs(kf.v - keys[i + 1].v) > 1e-4f }
+                    val track = KeyTrack(if (wide) "tx.x" else "tx.y", lean)
+                    c.copy(transform = base.copy(scale = k), keyframes = keep + track)
+                }
+                commit(cur.copy(aspect = aspect, clips = clips))
+                message = "Reframed to $aspect: every shot follows its subject. Fine-tune any shot in Keyframes."
+            } catch (e: Throwable) { CrashLog.error("reframe", e); message = "Smart reframe didn't work: ${e.message}" } finally { aiBusy = null }
+        }
+    }
+
     // ---------------------------------------------------------------- make it a movie
     var movieBusy by mutableStateOf<String?>(null)
         private set

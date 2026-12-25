@@ -31,6 +31,13 @@ object AutoEdit {
             r.setDataSource(ctx, Uri.parse(c.uri))
             var prev: IntArray? = null
             val sharp = FloatArray(n); val steady = FloatArray(n); val expo = FloatArray(n); val col = FloatArray(n)
+            // Best takes: faces every second (smiles, open eyes, not cut off). 0.5 = no one in frame.
+            val face = FloatArray(n) { 0.5f }
+            for (i in 0 until n step 2) {
+                val fb = runCatching { r.getScaledFrameAtTime((i * STEP_MS + STEP_MS / 2) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 270) }.getOrNull() ?: continue
+                val fsc = AiVision.faceScore(AiVision.faces(fb)); fb.recycle()
+                face[i] = fsc; if (i + 1 < n) face[i + 1] = fsc
+            }
             for (i in 0 until n) {
                 progress(i.toFloat() / n)
                 val b = runCatching {
@@ -67,7 +74,7 @@ object AutoEdit {
             val sMax = sharp.maxOrNull()?.takeIf { it > 0f } ?: 1f
             for (i in 0 until n) {
                 val st = 1f - min(1f, steady[i] / 40f)
-                out[i] = (sharp[i] / sMax) * 0.4f + st * 0.3f + expo[i] * 0.15f + col[i] * 0.15f
+                out[i] = ((sharp[i] / sMax) * 0.4f + st * 0.3f + expo[i] * 0.15f + col[i] * 0.15f) * (0.6f + 0.8f * face[i])
             }
         } catch (e: Exception) {
             com.cineforge.app.CrashLog.log("autoedit", e)
