@@ -51,7 +51,7 @@ object CompositionFactory {
         // Two-shot transitions decode the other shot themselves: the proxy in the preview, the original in the export.
         val cross = TransitionPlanner.planCross(project) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }
         val hasOverlays = project.overlays.isNotEmpty()
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null) }
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
@@ -70,7 +70,8 @@ object CompositionFactory {
         }
         val b = Composition.Builder(sequences).setHdrMode(hdrMode)
         // Export frame rate (e.g. 24 for film): frames are dropped evenly to the target rate.
-        if (targetFps > 0) b.setEffects(Effects(emptyList(), listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(targetFps.toFloat()))))
+        val fps = if (targetFps > 0) targetFps else if (project.cine24 && !preview) 24 else 0
+        if (fps > 0) b.setEffects(Effects(emptyList(), listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat()))))
         return b.build()
     }
 
@@ -79,7 +80,7 @@ object CompositionFactory {
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null): EditedMediaItem {
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
@@ -89,6 +90,9 @@ object CompositionFactory {
         val video = buildList<Effect> {
             // Smooth slow motion first, so everything downstream sees the new frames like real ones.
             if (smooth > 1) add(SmoothMotionEffect(smooth))
+            // Film motion: shutter blur and / or true 24p, on clips at normal speed.
+            val out24 = if (cine24 && c.fps > 26f) 24 else 0
+            if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24))
             add(ClipTransformEffect(holder, c.id, w, h))
             if (!tr.isEmpty) add(CineTransitionEffect(tr, holder))
             add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h))

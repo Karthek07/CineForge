@@ -40,6 +40,27 @@ object ColorMatch {
         return FloatArray(6) { acc[it].toFloat() }
     }
 
+    /** Mean / spread (OKLab) of ARGB pixels. */
+    fun statsOf(px: IntArray): FloatArray {
+        val sum = DoubleArray(3); val sq = DoubleArray(3)
+        for (v in px) {
+            val o = ok(lin((v shr 16) and 255), lin((v shr 8) and 255), lin(v and 255))
+            for (i in 0..2) { sum[i] += o[i]; sq[i] += o[i] * o[i] }
+        }
+        val n = px.size.coerceAtLeast(1)
+        return FloatArray(6) { i -> if (i < 3) (sum[i] / n).toFloat() else { val m = sum[i - 3] / n; sqrt((sq[i - 3] / n - m * m).coerceAtLeast(1e-6)).toFloat() } }
+    }
+
+    /** Like [transfer] with wider limits: a film look may change contrast and colour a lot. */
+    fun lookTransfer(src: FloatArray, ref: FloatArray): List<Float> {
+        val mul = FloatArray(3) { i ->
+            val k = ref[i + 3] / src[i + 3].coerceAtLeast(1e-4f)
+            if (i == 0) k.coerceIn(0.6f, 1.6f) else k.coerceIn(0.3f, 2.2f)
+        }
+        val add = FloatArray(3) { i -> ref[i] - src[i] * mul[i] }
+        return listOf(mul[0], mul[1], mul[2], add[0], add[1], add[2])
+    }
+
     /** mul (3) + add (3) that map [src] statistics onto [ref]. */
     fun transfer(src: FloatArray, ref: FloatArray): List<Float> {
         val mul = FloatArray(3) { i ->

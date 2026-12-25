@@ -675,6 +675,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
                         ToolItem("Scopes", Glyph.CURVES) { onTool(Tool.SCOPES) },
                         ToolItem("Pro grade", Glyph.WHEELS) { onTool(Tool.PRIMARIES) },
+                        ToolItem("Movie still", Glyph.FILTERS) { onTool(Tool.LOOK_STILL) },
                         ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
                         ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
                         ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
@@ -738,6 +739,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
                             ToolItem("Titles", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TITLES) },
                             ToolItem("Trailer", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRAILER) },
+                            ToolItem("Film motion", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.FILM_MOTION) },
+                            ToolItem("Freeze frame", Glyph.SPLIT, enabled = hasClips) { onTool(Tool.FREEZE) },
                             ToolItem("Atmosphere", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.ATMOSPHERE) },
                             ToolItem("Sky", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.SKY) },
                             ToolItem("Depth", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.DEPTH) },
@@ -752,6 +755,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Adjust", Glyph.ADJUST) { gradeTool(Tool.ADJUST) },
                             ToolItem("Scopes", Glyph.CURVES, enabled = hasClips) { gradeTool(Tool.SCOPES) },
                             ToolItem("Pro grade", Glyph.WHEELS) { gradeTool(Tool.PRIMARIES) },
+                            ToolItem("Movie still", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.LOOK_STILL) },
                             ToolItem("Wheels", Glyph.WHEELS) { gradeTool(Tool.WHEELS) },
                             ToolItem("Curves", Glyph.CURVES) { gradeTool(Tool.CURVES) },
                             ToolItem("HSL", Glyph.HSL) { gradeTool(Tool.HSL) },
@@ -920,6 +924,9 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.TITLES -> PanelShell(title, null, onDone) { TitlesPanel(vm) }
         Tool.ATMOSPHERE -> PanelShell(title, reset, onDone) { AtmospherePanel(vm) }
         Tool.SKY -> PanelShell(title, reset, onDone) { SkyPanel(vm) }
+        Tool.FILM_MOTION -> PanelShell(title, reset, onDone) { FilmMotionPanel(vm) }
+        Tool.LOOK_STILL -> PanelShell(title, reset, onDone) { LookStillPanel(vm) }
+        Tool.FREEZE -> PanelShell(title, null, onDone) { FreezePanel(vm) }
         Tool.DEPTH -> PanelShell(title, reset, onDone) { DepthPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }

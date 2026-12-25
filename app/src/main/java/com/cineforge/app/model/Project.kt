@@ -233,6 +233,10 @@ data class Project(
     val transitionSfx: Int = 0,
     /** Multicam: the synced camera angles (offsets on this project's timeline). Empty = not a multicam edit. */
     val multicam: List<McAngle> = emptyList(),
+    /** Film motion blur: shutter angle (0 off, 90..360; 180 = classic film). */
+    val shutterDeg: Int = 0,
+    /** True 24p: 30/60 fps clips are resampled onto film cadence by motion, not dropped frames. */
+    val cine24: Boolean = false,
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 

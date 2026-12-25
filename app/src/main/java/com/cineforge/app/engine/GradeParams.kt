@@ -86,6 +86,9 @@ data class GradeParams(
     val dolly: Float = 0f,
     /** Display transform: 0 standard, 1 ACES filmic, 2 film highlight roll-off. */
     val toneMap: Int = 0,
+    /** Look from a movie still: OKLab gain (3) + offset (3) applied after the look / LUT, and its strength. */
+    val lookMatch: List<Float>? = null,
+    val lookMatchAmt: Float = 1f,
     val hslHue: List<Float> = List(8) { 0f },
     val hslSat: List<Float> = List(8) { 0f },
     val hslLum: List<Float> = List(8) { 0f },

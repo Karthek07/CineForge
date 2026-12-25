@@ -537,6 +537,12 @@ internal class CineGradeShaderProgram(
             program.setSamplerTexIdUniform("uSkyImg", if (skyImg != 0) skyImg else curveTex, 13)
             vec2("uSkyP", p.skyAmt, p.skyRelight)
             f("uToneMap", p.toneMap.toFloat())
+            val lm = p.lookMatch
+            if (lm != null && lm.size >= 6 && p.lookMatchAmt > 0.001f) {
+                program.setFloatsUniform("uLmMul", floatArrayOf(lm[0], lm[1], lm[2]))
+                program.setFloatsUniform("uLmAdd", floatArrayOf(lm[3], lm[4], lm[5]))
+                f("uLmAmt", p.lookMatchAmt)
+            } else f("uLmAmt", 0f)
             vec("uAtmo", p.rain, p.snow, p.dust, p.embers)
             vec2("uAtmo2", p.fog, p.leak)
             f("uTime", ((presentationTimeUs / 1000L) % 600_000L) / 1000f)
@@ -1117,6 +1123,9 @@ uniform sampler2D uSkyMask;   // AI sky coverage (top-down rows)
 uniform sampler2D uSkyImg;    // your sky photo
 uniform vec2 uSkyP;           // amount, relight
 uniform float uToneMap;
+uniform vec3 uLmMul;   // look from a movie still (OKLab gain / offset after the look)
+uniform vec3 uLmAdd;
+uniform float uLmAmt;
 uniform vec2 uAtmo2;   // fog, light leak
 uniform float uTime;
 uniform vec4 uLift;
@@ -1883,6 +1892,11 @@ void main() {
     if (uLookAmt > 0.001) e = mix(e, applyLook(e, uLook), uLookAmt);
     if (uLutAmt > 0.001) e = mix(e, lut3d(e), uLutAmt);
     d = e * back;
+  }
+  if (uLmAmt > 0.001) {
+    vec3 ll = pow(max(d, 0.0), vec3(2.2));
+    vec3 o = toOk(ll);
+    d = mix(d, pow(max(fromOk(o * uLmMul + uLmAdd), 0.0), vec3(1.0 / 2.2)), uLmAmt);
   }
 
   // Bloom, film halation (red-orange edge glow) and Pro-Mist diffusion

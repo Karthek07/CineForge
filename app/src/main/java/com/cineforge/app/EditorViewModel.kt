@@ -3439,6 +3439,111 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         update(params.copy(skyType = 6, skyImage = uri.toString()))
     }
 
+    // ---------------------------------------------------------------- film motion, look from a still, freeze frame
+    fun setFilmMotion(shutterDeg: Int, cine24: Boolean) {
+        val p = project ?: return
+        commit(p.copy(shutterDeg = shutterDeg, cine24 = cine24))
+    }
+
+    var lookBusy by mutableStateOf(false)
+        private set
+
+    /** Matches the current grade's result to a still from a film (applied after the look, per clip or all). */
+    fun lookFromStill(uri: Uri) {
+        if (lookBusy) return
+        lookBusy = true
+        if (player.isPlaying) player.pause()
+        viewModelScope.launch {
+            try {
+                val ref = withContext(Dispatchers.IO) {
+                    val src = android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)
+                    val b = android.graphics.ImageDecoder.decodeBitmap(src) { d, info, _ ->
+                        val s = 320f / maxOf(info.size.width, info.size.height)
+                        if (s < 1f) d.setTargetSize((info.size.width * s).toInt().coerceAtLeast(1), (info.size.height * s).toInt().coerceAtLeast(1))
+                        d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    }.copy(Bitmap.Config.ARGB_8888, false)
+                    // Ignore letterbox bars in the reference.
+                    val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+                    com.cineforge.app.engine.ColorMatch.statsOf(px.filter { v -> ((v shr 16) and 255) + ((v shr 8) and 255) + (v and 255) > 12 }.toIntArray())
+                }
+                // The shot as it looks now (without an earlier look match).
+                update(params.copy(lookMatch = null))
+                val frame = kotlinx.coroutines.suspendCancellableCoroutine<Bitmap?> { cont ->
+                    holder.stillSink = { b -> if (cont.isActive) runCatching { cont.resume(b) } }
+                    redraw()
+                    viewModelScope.launch { delay(2500); if (cont.isActive) { holder.stillSink = null; runCatching { cont.resume(null) } } }
+                } ?: run { message = "Couldn't read the shot. Pause on it and try again."; return@launch }
+                val cur = withContext(Dispatchers.Default) {
+                    val s = Bitmap.createScaledBitmap(frame, 320, (320f * frame.height / frame.width).toInt().coerceAtLeast(2), true)
+                    val px = IntArray(s.width * s.height); s.getPixels(px, 0, s.width, 0, 0, s.width, s.height); frame.recycle()
+                    com.cineforge.app.engine.ColorMatch.statsOf(px.filter { v -> ((v shr 16) and 255) + ((v shr 8) and 255) + (v and 255) > 12 }.toIntArray())
+                }
+                update(params.copy(lookMatch = com.cineforge.app.engine.ColorMatch.lookTransfer(cur, ref), lookMatchAmt = 1f))
+                message = "Look matched to the still. Lower the strength if it's too strong."
+            } catch (e: Throwable) {
+                CrashLog.error("lookstill", e); message = "Couldn't match the look: ${e.message ?: e.javaClass.simpleName}"
+            } finally { lookBusy = false }
+        }
+    }
+
+    /**
+     * Freeze frame at the playhead: the moment holds for [holdMs] with a slow push-in, a flash and an
+     * impact. Style 1 = character intro (black & white freeze + name), 2 = colour pop (desaturated + bright).
+     */
+    fun freezeFrame(style: Int, name: String, holdMs: Long = 2500L) {
+        val p = project ?: return
+        val i = p.clipIndexAt(positionMs)
+        val c = p.clips.getOrNull(i) ?: return
+        if (c.isImage) { message = "Put the playhead on a video clip."; return }
+        if (player.isPlaying) player.pause()
+        val local = positionMs - p.clipStartMs(i)
+        viewModelScope.launch {
+            val f = withContext(Dispatchers.IO) {
+                runCatching {
+                    val r = android.media.MediaMetadataRetriever()
+                    try {
+                        r.setDataSource(ctx, Uri.parse(c.uri))
+                        val b = r.getFrameAtTime(c.sourceUsAt(local.coerceIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: return@runCatching null
+                        val out = java.io.File(java.io.File(ctx.filesDir, "freezes").also { it.mkdirs() }, "freeze_${System.currentTimeMillis()}.jpg")
+                        out.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 96, it) }
+                        Triple(out, b.width, b.height).also { b.recycle() }
+                    } finally { runCatching { r.release() } }
+                }.getOrNull()
+            } ?: run { message = "Couldn't grab that frame."; return@launch }
+            val (file, fw, fh) = f
+            val cur = project ?: return@launch
+            val idx = cur.clips.indexOfFirst { it.id == c.id }
+            if (idx < 0) return@launch
+            val cut = c.startMs + (local * c.speed).toLong()
+            val a = c.copy(endMs = cut)
+            val b = c.copy(id = newId(), startMs = cut)
+            val g0 = c.grade ?: inheritedGrade(c)
+            val g = when (style) {
+                1 -> g0.copy(saturation = -1f, contrast = (g0.contrast + 0.15f).coerceAtMost(1f), vignette = maxOf(g0.vignette, 0.35f), grain = maxOf(g0.grain, 0.06f))
+                2 -> g0.copy(saturation = (g0.saturation - 0.6f).coerceAtLeast(-1f), exposure = g0.exposure + 0.25f, bloom = maxOf(g0.bloom, 0.12f))
+                else -> g0
+            }
+            val still = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(file).toString(), name = "Freeze", sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
+                startMs = 0L, endMs = holdMs, width = fw, height = fh, isImage = true, hasAudio = false, transform = c.transform, grade = g,
+                keyframes = listOf(KeyTrack("tx.scale", listOf(Keyframe(0L, c.transform.scale, Ease.SMOOTH), Keyframe(holdMs * 1000L, c.transform.scale * 1.12f, Ease.SMOOTH)))))
+            val list = cur.clips.toMutableList()
+            val parts = buildList { if (local >= 100) add(a); add(still); if (c.lengthMs - local >= 100) add(b) }
+            list.removeAt(idx); list.addAll(idx, parts)
+            var np = cur.copy(clips = list, transitions = cur.transitions + Transition(still.id, "flash", 360L, direction = 0))
+            // Impact on the freeze.
+            val sfx = withContext(Dispatchers.Default) { com.cineforge.app.engine.TrailerSounds.file(ctx, com.cineforge.app.engine.TrailerSounds.Kind.IMPACT) }
+            val at = np.clipStartMs(np.clips.indexOfFirst { it.id == still.id })
+            np = np.copy(audio = np.audio + AudioClip(uri = Uri.fromFile(sfx).toString(), name = "Impact", kind = AudioClip.KIND_SFX,
+                sourceDurationMs = 3000L, startMs = 0L, endMs = minOf(3000L, np.totalMs() - at).coerceAtLeast(200L), offsetMs = at, volume = 0.8f))
+            commit(np)
+            if (style == 1 && name.isNotBlank()) {
+                positionMs = at + 200
+                addTitle(com.cineforge.app.engine.Titles.Style.LOWER_THIRD, name.trim(), "", holdMs - 300)
+            }
+            message = "Freeze frame added (${holdMs / 1000.0}s)."
+        }
+    }
+
     // ---------------------------------------------------------------- multicam
     var mcBusy by mutableStateOf<String?>(null)
         private set
