@@ -132,7 +132,7 @@ private class ImageSource(context: Context, uri: Uri) : OverlaySource {
     init {
         val src = ImageDecoder.createSource(context.contentResolver, uri)
         val bmp = ImageDecoder.decodeBitmap(src) { dec, info, _ ->
-            val s = 4096f / max(info.size.width, info.size.height)
+            val s = 8192f / max(info.size.width, info.size.height)
             if (s < 1f) dec.setTargetSize((info.size.width * s).roundToInt().coerceAtLeast(1), (info.size.height * s).roundToInt().coerceAtLeast(1))
             dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }.let { if (it.config != Bitmap.Config.ARGB_8888) it.copy(Bitmap.Config.ARGB_8888, false) else it }

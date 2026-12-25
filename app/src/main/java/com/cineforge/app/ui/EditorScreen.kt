@@ -732,6 +732,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         )),
                         Sec("Cinematic", Glyph.CINEMA, listOf(
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
+                            ToolItem("Titles", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TITLES) },
+                            ToolItem("Trailer", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRAILER) },
                             ToolItem("Film looks", Glyph.CINEMA, enabled = hasClips) { gradeTool(Tool.FILM) },
                             ToolItem("Focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FOCUS) },
                             ToolItem("Effects", Glyph.LENS) { gradeTool(Tool.EFFECTS) },
@@ -753,6 +755,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
+                            ToolItem("Trailer sounds", Glyph.MUSIC, enabled = hasClips) { onTool(Tool.TRAILER_SFX) },
                             ToolItem("Clip volume", Glyph.VOLUME, enabled = hasClips) { clipTool(Tool.CLIP_VOLUME) },
                             ToolItem("AI Sound", Glyph.AI, onClick = onAi),
                             ToolItem(if (vm.beatBusy) "Finding beat…" else "Cut to beat", Glyph.SPLIT, enabled = hasClips && !vm.beatBusy) { vm.cutToBeat(2) },
@@ -907,6 +910,9 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.MATCH -> PanelShell(title, null, onDone) { MatchPanel(vm) }
         Tool.FILM -> PanelShell(title, null, onDone) { FilmLooksPanel(vm) }
         Tool.SCOPES -> PanelShell(title, null, onDone) { ScopesPanel(vm) }
+        Tool.TITLES -> PanelShell(title, null, onDone) { TitlesPanel(vm) }
+        Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
+        Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }
         Tool.PRIMARIES -> PanelShell(title, reset, onDone) { PrimariesPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
         Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }

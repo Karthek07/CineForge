@@ -3145,6 +3145,224 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- titles, trailer sounds, trailer builder
+    var titleBusy by mutableStateOf(false)
+        private set
+
+    private fun frameAspect(p: Project) = com.cineforge.app.model.Project.aspectRatio(p.aspect)
+
+    /** A title (transparent PNG) as an overlay at the playhead, with fades and a slow push for big titles. */
+    fun addTitle(style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String, durMs: Long) {
+        val p = project ?: return
+        if (p.clips.isEmpty()) { message = "Add a clip first, then titles on top of it."; return }
+        if (l1.isBlank() && l2.isBlank()) { message = "Type the title text first."; return }
+        titleBusy = true
+        viewModelScope.launch {
+            try {
+                val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.render(ctx, style, l1.trim(), l2.trim(), frameAspect(p)) }
+                placeTitle(f, style.label, durMs, push = style.push, scaleTo = 1f, crawlH = 0f)
+            } finally { titleBusy = false }
+        }
+    }
+
+    /** End credits: one tall image crawling up from below the frame to above it. */
+    fun addCrawl(title: String, text: String, secPerScreen: Float = 9f) {
+        val p = project ?: return
+        if (p.clips.isEmpty()) { message = "Add a clip first."; return }
+        if (text.isBlank()) { message = "Type the credits first (one per line, \"Role: Name\")."; return }
+        titleBusy = true
+        viewModelScope.launch {
+            try {
+                val (f, hF) = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.crawl(ctx, title.trim(), text, frameAspect(p)) }
+                val dur = ((1f + hF) * secPerScreen * 1000f).toLong().coerceIn(4000L, 180_000L)
+                placeTitle(f, "End credits", dur, push = false, scaleTo = 1f, crawlH = hF)
+            } finally { titleBusy = false }
+        }
+    }
+
+    private fun placeTitle(f: java.io.File, name: String, durMs: Long, push: Boolean, scaleTo: Float, crawlH: Float) {
+        var p = project ?: return
+        val total = p.totalMs()
+        val at = positionMs.coerceIn(0L, (total - 500L).coerceAtLeast(0L))
+        val len = durMs.coerceAtMost((total - at).coerceAtLeast(500L))
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.path, o)
+        val fa = frameAspect(p)
+        val tracks = ArrayList<KeyTrack>()
+        var tr = ClipTransform(scale = scaleTo, autoFill = false)
+        if (crawlH > 0f) {
+            // Fit a tall image to the frame width: scale = image height in frame heights.
+            tr = tr.copy(scale = crawlH)
+            val y0 = 0.5f + crawlH / 2f; val y1 = -(0.5f + crawlH / 2f)
+            tracks += KeyTrack("tx.y", listOf(Keyframe(0L, y0, Ease.LINEAR), Keyframe(len * 1000L, y1, Ease.LINEAR)))
+            tr = tr.copy(y = y0)
+        } else if (push) {
+            tracks += KeyTrack("tx.scale", listOf(Keyframe(0L, 1f, Ease.LINEAR), Keyframe(len * 1000L, 1.045f, Ease.LINEAR)))
+        }
+        val clip = com.cineforge.app.model.VideoClip(
+            uri = android.net.Uri.fromFile(f).toString(), name = name, sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
+            startMs = 0L, endMs = len, width = o.outWidth, height = o.outHeight, isImage = true, hasAudio = false,
+            transform = tr, keyframes = tracks,
+        )
+        val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> p.overlays.none { it.layer == l && it.offsetMs < at + len && it.endMs > at } } ?: (OverlayClip.LAYERS - 1)
+        val fade = if (crawlH > 0f) 0L else 900L
+        p = p.copy(overlays = p.overlays + OverlayClip(clip = clip, offsetMs = at, layer = layer,
+            anim = com.cineforge.app.model.OverlayAnim(inType = if (fade > 0) 1 else 0, inMs = fade, outType = if (fade > 0) 1 else 0, outMs = fade)))
+        commit(p)
+        selection = Selection.Clip(clip.id)
+        message = "$name added at ${fmtSec(at)}. Move or trim it on the overlay track."
+    }
+
+    private fun fmtSec(ms: Long) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
+
+    /** A trailer sound at the playhead (build-ups end there, hits start there). */
+    fun addTrailerSound(k: com.cineforge.app.engine.TrailerSounds.Kind) {
+        val p = project ?: return
+        if (p.clips.isEmpty()) { message = "Add a clip first."; return }
+        titleBusy = true
+        viewModelScope.launch {
+            try {
+                val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.TrailerSounds.file(ctx, k) }
+                val len = (k.sec * 1000).toLong()
+                val at = if (k.peakAtEnd) positionMs - len else positionMs
+                val skip = if (at < 0) -at else 0L
+                addAudioLayer(android.net.Uri.fromFile(f).toString(), k.label, AudioClip.KIND_SFX, len, 0L)
+                val cur = project ?: return@launch
+                val a = cur.audio.lastOrNull() ?: return@launch
+                val total = cur.totalMs()
+                val off = at.coerceAtLeast(0L)
+                val end = min(len, skip + (total - off)).coerceAtLeast(skip + 200L)
+                commit(cur.copy(audio = cur.audio.map { if (it.id == a.id) it.copy(startMs = skip, endMs = end, offsetMs = off, volume = 0.9f) else it }))
+            } finally { titleBusy = false }
+        }
+    }
+
+    var trailerBusy by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Builds a trailer as a NEW project: black title cards with booms, a slow act, a faster act,
+     * a fast montage under a riser, a braam on the main title, and an end card.
+     */
+    fun buildTrailer(title: String, cards: List<String>, endCard: String, lengthSec: Int) {
+        val p = project ?: return
+        if (trailerBusy != null) return
+        val sources = p.clips.filter { !it.isImage }.distinctBy { it.uri }
+        if (sources.isEmpty()) { message = "Add some video clips first."; return }
+        trailerBusy = "Finding the best moments…"
+        viewModelScope.launch {
+            try {
+                val sc = HashMap<String, FloatArray>()
+                sources.forEachIndexed { i, c ->
+                    trailerBusy = "Finding the best moments… ${i + 1}/${sources.size}"
+                    sc[c.uri] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AutoEdit.score(ctx, c) }
+                }
+                trailerBusy = "Building the trailer…"
+                val k = (lengthSec / 30f).coerceIn(1f, 2f)
+                val a1 = (3 * k).toInt(); val a2 = (4 * k).toInt(); val a3 = (6 * k).toInt()
+                val slots = List(a1) { 2600L } + List(a2) { 1500L } + List(a3) { 750L }
+                val picks = com.cineforge.app.engine.AutoEdit.pick(sources, sc, slots)
+                if (picks.size < 4) { message = "Not enough footage for a trailer. Add more clips."; return@launch }
+                val fa = frameAspect(p)
+                val blackF = withContext(Dispatchers.IO) { com.cineforge.app.engine.Titles.black(ctx, fa) }
+                fun black(ms: Long) = com.cineforge.app.model.VideoClip(uri = android.net.Uri.fromFile(blackF).toString(), name = "Black",
+                    sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS, startMs = 0L, endMs = ms, width = 640, height = (640 / fa).toInt(),
+                    isImage = true, hasAudio = false, grade = GradeParams())
+                fun shot(i: Int) = picks[i].let { pk -> pk.clip.copy(id = com.cineforge.app.model.newId(), startMs = pk.startMs,
+                    endMs = (pk.startMs + pk.lenMs).coerceAtMost(pk.clip.sourceDurationMs), speed = 1f, rampPreset = 0, rampCurve = null,
+                    keyframes = emptyList(), stab = null, volume = 0.35f) }
+                val n1 = min(a1, picks.size); val n2 = min(a2, picks.size - n1); val n3 = picks.size - n1 - n2
+                val clips = ArrayList<com.cineforge.app.model.VideoClip>()
+                val trans = ArrayList<Transition>()
+                data class Card(val at: Long, val len: Long, val style: com.cineforge.app.engine.Titles.Style, val l1: String, val l2: String)
+                val cardList = ArrayList<Card>()
+                val hits = ArrayList<Pair<Long, com.cineforge.app.engine.TrailerSounds.Kind>>()
+                var t = 0L
+                fun addCard(len: Long, style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String = "") {
+                    clips += black(len); if (l1.isNotBlank() || l2.isNotBlank()) cardList += Card(t, len, style, l1, l2); t += len
+                }
+                fun addShots(from: Int, count: Int, dissolve: Boolean) {
+                    for (i in from until from + count) {
+                        val c = shot(i); if (dissolve && i > from) trans += Transition(c.id, "dissolve", 900L)
+                        clips += c; t += c.lengthMs
+                    }
+                }
+                val c1 = cards.getOrNull(0).orEmpty(); val c2 = cards.getOrNull(1).orEmpty(); val c3 = cards.getOrNull(2).orEmpty()
+                addCard(2800L, com.cineforge.app.engine.Titles.Style.TRAILER, c1)
+                addShots(0, n1, dissolve = true)
+                hits += t to com.cineforge.app.engine.TrailerSounds.Kind.BOOM
+                addCard(2300L, com.cineforge.app.engine.Titles.Style.TRAILER, c2)
+                addShots(n1, n2, dissolve = false)
+                hits += t to com.cineforge.app.engine.TrailerSounds.Kind.IMPACT
+                addCard(2000L, com.cineforge.app.engine.Titles.Style.TRAILER, c3)
+                val montageStart = t
+                addShots(n1 + n2, n3, dissolve = false)
+                val titleAt = t
+                hits += t to com.cineforge.app.engine.TrailerSounds.Kind.BRAAM
+                addCard(4200L, com.cineforge.app.engine.Titles.Style.FEATURE, title.ifBlank { p.name })
+                addCard(3000L, com.cineforge.app.engine.Titles.Style.CREDIT, "", endCard.ifBlank { "COMING SOON" })
+                val total = t
+                // Cards (overlays)
+                val overlays = ArrayList<OverlayClip>()
+                for (cd in cardList) {
+                    val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.render(ctx, cd.style, cd.l1, cd.l2, fa) }
+                    val len = cd.len - 300L
+                    overlays += OverlayClip(clip = com.cineforge.app.model.VideoClip(uri = android.net.Uri.fromFile(f).toString(), name = "Title",
+                        sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS, startMs = 0L, endMs = len, width = com.cineforge.app.engine.Titles.W,
+                        height = (com.cineforge.app.engine.Titles.W / fa).toInt(), isImage = true, hasAudio = false, transform = ClipTransform(autoFill = false),
+                        keyframes = listOf(KeyTrack("tx.scale", listOf(Keyframe(0L, 1f, Ease.LINEAR), Keyframe(len * 1000L, 1.05f, Ease.LINEAR))))),
+                        offsetMs = cd.at + 150L, layer = 0,
+                        anim = com.cineforge.app.model.OverlayAnim(inType = 1, inMs = 700L, outType = 1, outMs = 600L))
+                }
+                // The score: the project's music if it has one, else the drone bed; plus hits, a riser and a swell.
+                val audio = ArrayList<AudioClip>()
+                fun sfx(kind: com.cineforge.app.engine.TrailerSounds.Kind, at: Long, vol: Float = 0.9f) {
+                    val f = com.cineforge.app.engine.TrailerSounds.file(ctx, kind)
+                    val len = (kind.sec * 1000).toLong()
+                    val off = if (kind.peakAtEnd) at - len else at
+                    val skip = if (off < 0) -off else 0L
+                    val o2 = off.coerceAtLeast(0L)
+                    val end = min(len, skip + total - o2)
+                    if (end - skip > 150) audio += AudioClip(uri = android.net.Uri.fromFile(f).toString(), name = kind.label, kind = AudioClip.KIND_SFX,
+                        sourceDurationMs = len, startMs = skip, endMs = end, offsetMs = o2, volume = vol)
+                }
+                withContext(Dispatchers.Default) {
+                    val music = p.audio.firstOrNull { it.kind == AudioClip.KIND_MUSIC }
+                    if (music != null) audio += music.copy(id = com.cineforge.app.model.newId(), offsetMs = 0L, endMs = min(music.endMs, music.startMs + titleAt), volume = 0.7f, fadeInMs = 1500L, fadeOutMs = 400L)
+                    else {
+                        var at = 0L
+                        while (at < titleAt) { sfx(com.cineforge.app.engine.TrailerSounds.Kind.DRONE, at, 0.6f); at += 40_000L }
+                        audio.lastOrNull()?.let { d -> audio[audio.lastIndex] = d.copy(endMs = min(d.endMs, d.startMs + titleAt - d.offsetMs)) }
+                    }
+                    for ((at, kind) in hits) sfx(kind, at)
+                    sfx(com.cineforge.app.engine.TrailerSounds.Kind.SWELL, hits.first().first, 0.7f)
+                    sfx(com.cineforge.app.engine.TrailerSounds.Kind.RISER, titleAt, 0.8f)
+                    if (titleAt - montageStart > 3000) sfx(com.cineforge.app.engine.TrailerSounds.Kind.TICK, montageStart, 0.45f)
+                    sfx(com.cineforge.app.engine.TrailerSounds.Kind.SUBDROP, titleAt, 0.7f)
+                    // Trim the ticking so it stops at the title.
+                    for (i in audio.indices) {
+                        val a = audio[i]
+                        if (a.name == com.cineforge.app.engine.TrailerSounds.Kind.TICK.label) audio[i] = a.copy(endMs = min(a.endMs, a.startMs + titleAt - a.offsetMs))
+                    }
+                }
+                val g = p.grade.let { if (it.bars == 0f && fa > 1.5f) it.copy(bars = 2.39f) else it }
+                val np = p.copy(
+                    id = com.cineforge.app.model.newId(), name = "${p.name} · Trailer", createdAt = System.currentTimeMillis(),
+                    clips = clips, transitions = trans, overlays = overlays, audio = audio, grade = g,
+                    intro = null, outro = null, transitionSfx = 0, duckMusic = false,
+                )
+                withContext(Dispatchers.IO) { store.save(np) }
+                open(np)
+                message = "Trailer ready (${total / 1000}s): ${picks.size} shots, title cards, booms, a riser and a braam. Your original project is unchanged."
+            } catch (e: Throwable) {
+                CrashLog.error("trailer", e)
+                message = "Trailer didn't work: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                trailerBusy = null
+            }
+        }
+    }
+
     // ---- colour match
     var matchBusy by mutableStateOf<String?>(null)
         private set
