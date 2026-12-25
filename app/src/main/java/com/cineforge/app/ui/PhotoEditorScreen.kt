@@ -3,6 +3,7 @@ package com.cineforge.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -175,6 +176,13 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                     vm.pickingObject || vm.colorPickMask != null || painting -> PhotoTouchLayer(vm, aspect, painting)
                     sel != null && sel.kind.hasShape -> MaskOverlay(vm, Modifier.fillMaxSize(), frameAspect = aspect)
                 }
+                if (sel != null) Box(
+                    Modifier.align(Alignment.TopEnd).padding(10.dp).size(42.dp).clip(CircleShape)
+                        .background(if (vm.maskOverlay) Color(0xFFFFFFFF) else Color(0xB3000000))
+                        .border(1.dp, Color(0xFF333333), CircleShape)
+                        .clickable { vm.setMaskOverlayEnabled(!vm.maskOverlay) },
+                    contentAlignment = Alignment.Center,
+                ) { GlyphIcon(if (vm.maskOverlay) Glyph.EYE else Glyph.EYE_OFF, Modifier.size(22.dp), color = if (vm.maskOverlay) Color.Black else White) }
             }
             if (holdOriginal) {
                 Box(Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xAA000000)).padding(horizontal = 10.dp, vertical = 4.dp)) {

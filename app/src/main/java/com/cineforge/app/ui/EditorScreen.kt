@@ -524,6 +524,16 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
         if (vm.project?.clips?.isEmpty() == true) {
             Text("Add clips to start your movie", fontSize = 13.sp, color = Muted, modifier = Modifier.align(Alignment.Center))
         }
+        if (tool == Tool.MASKS && vm.selectedMaskId != null) {
+            // Eye: show the selected mask in red, or hide it to see the edit.
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(end = 64.dp, bottom = 12.dp).size(42.dp).clip(CircleShape)
+                    .background(if (vm.maskOverlay) Color(0xFFFFFFFF) else Color(0xB3000000))
+                    .border(1.dp, Color(0xFF333333), CircleShape)
+                    .clickable { vm.setMaskOverlayEnabled(!vm.maskOverlay) },
+                contentAlignment = Alignment.Center,
+            ) { GlyphIcon(if (vm.maskOverlay) Glyph.EYE else Glyph.EYE_OFF, Modifier.size(22.dp), color = if (vm.maskOverlay) Color.Black else White) }
+        }
         if (vm.comparing) {
             Text(
                 "ORIGINAL", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = White,

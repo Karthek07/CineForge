@@ -1054,6 +1054,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         } else p.copy(grade = g)
         commit(next, rebuild = false, undoable = pushUndo)
         syncHolder(project ?: next)
+        if (holder.overlayMaskId != null && !maskDragging) {
+            flashJob?.cancel(); maskOverlay = false; holder.overlayMaskId = null
+        }
         redraw()
     }
 
@@ -2044,7 +2047,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             lastGradeUndoAt = 0L
             update(params.copy(masks = params.masks + m))
             selectMask(m.id)
-            if (!maskOverlay) setMaskOverlayEnabled(true)
+            flashMask(m.id)
             return
         }
         val uri = p.clips.firstOrNull()?.uri ?: return
@@ -2074,7 +2077,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             lastGradeUndoAt = 0L
             update(params.copy(masks = params.masks + m))
             selectMask(m.id)
-            if (!maskOverlay) setMaskOverlayEnabled(true)
+            flashMask(m.id)
             return
         }
         val uri = project?.clips?.firstOrNull()?.uri ?: return
@@ -2119,7 +2122,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         lastGradeUndoAt = 0L
         update(params.copy(masks = params.masks + m))
         selectMask(m.id)
-        if (!maskOverlay) setMaskOverlayEnabled(true)
+        flashMask(m.id)
     }
 
     /** A second part on a mask from AI (add / subtract the subject, people, sky …). */
@@ -2487,7 +2490,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         redraw()
     }
 
+    private var flashJob: kotlinx.coroutines.Job? = null
+
+    /** Shows what was detected in red for a moment, then the real image comes back so edits are visible. */
+    fun flashMask(id: String) {
+        maskOverlay = false
+        holder.overlayMaskId = id
+        redraw()
+        flashJob?.cancel()
+        flashJob = viewModelScope.launch {
+            delay(1200)
+            if (!maskOverlay && holder.overlayMaskId == id) { holder.overlayMaskId = null; redraw() }
+        }
+    }
+
     fun setMaskOverlayEnabled(on: Boolean) {
+        flashJob?.cancel()
         maskOverlay = on
         holder.overlayMaskId = if (on) selectedMaskId else null
         redraw()
@@ -2500,7 +2518,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** While a handle is dragged the overlay shows the coverage; on release you see the result. */
+    private var maskDragging = false
     fun setMaskDragging(dragging: Boolean) {
+        maskDragging = dragging
         holder.overlayMaskId = if (maskOverlay || dragging) selectedMaskId else null
         redraw()
     }

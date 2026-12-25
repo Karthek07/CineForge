@@ -19,7 +19,7 @@ enum class Glyph {
     DUPLICATE, LEFT, RIGHT, DELETE, FADE, POSITION, MIC, FOLDER, EXTRACT, AI, CLOSE, PLAY, PAUSE,
     UNDO, REDO, COMPARE, CHECK, BACK, SETTINGS, RATIO, MORE, SEARCH, TRANSITION,
     CURVES, MASK, PRESET, COPY, PASTE, TRANSFORM, KEYFRAME, STABILIZE,
-    CROP, ROTATE, FLIP_H, FLIP_V, LEVEL, KEY_H, KEY_V, EXPAND,
+    CROP, ROTATE, FLIP_H, FLIP_V, LEVEL, KEY_H, KEY_V, EXPAND, EYE, EYE_OFF,
 }
 
 @Composable
@@ -106,6 +106,11 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier, color: Color = White, strokeWidt
             Glyph.UNDO -> { path { m(9f, 14f); l(4f, 9f); l(9f, 4f) }; path { m(4f, 9f); l(14f, 9f); quadraticTo(20f * u, 9f * u, 20f * u, 15f * u); quadraticTo(20f * u, 21f * u, 14f * u, 21f * u); l(11f, 21f) } }
             Glyph.REDO -> { path { m(15f, 14f); l(20f, 9f); l(15f, 4f) }; path { m(20f, 9f); l(10f, 9f); quadraticTo(4f * u, 9f * u, 4f * u, 15f * u); quadraticTo(4f * u, 21f * u, 10f * u, 21f * u); l(13f, 21f) } }
             Glyph.COMPARE -> { circle(12f, 12f, 8f); drawArc(color, 90f, 180f, true, p(4f, 4f), Size(16f * u, 16f * u)) }
+            Glyph.EYE, Glyph.EYE_OFF -> {
+                path { m(2.5f, 12f); cubicTo(6f * u, 5.5f * u, 18f * u, 5.5f * u, 21.5f * u, 12f * u); cubicTo(18f * u, 18.5f * u, 6f * u, 18.5f * u, 2.5f * u, 12f * u); close() }
+                circle(12f, 12f, 3f)
+                if (glyph == Glyph.EYE_OFF) line(4f, 4f, 20f, 20f)
+            }
             Glyph.CHECK -> path { m(5f, 12.5f); l(9.5f, 17f); l(19f, 7f) }
             Glyph.SETTINGS -> { line(4f, 7f, 20f, 7f); line(4f, 12f, 20f, 12f); line(4f, 17f, 20f, 17f) }
             Glyph.MORE -> { circle(6f, 12f, 1.6f, true); circle(12f, 12f, 1.6f, true); circle(18f, 12f, 1.6f, true) }

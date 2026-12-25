@@ -480,3 +480,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - 16-bit: every clip effect (ClipTransform, CineTransition, CineGrade, CrossTransition, OverlayComposite) takes `deep` → BaseGlShaderProgram(useHdr || deep). Exports ≤ 4K short side build the composition with deep = true (Media3 1.11 DefaultVideoFrameProcessor tries ES3 first, so RGBA16F works for SDR); on any export error with deep, VM.runExport retries once with the 8-bit composition (fallback). 8K stays 8-bit + dither (GPU memory). Export sheet shows "Processing".
 - engine/UltraHdr.kt (API 34): gain map (≤1024 px) from highlights^1.5 + point lights + AI sky lift, faces (ML Kit) ×0.3, 3×3 soften; ratio max 2^2.3, gamma 1, eps 1/64. Used when saving JPEG without the camera's own gain map (or when cropped), for full-res and AI-upscaled saves too. Save panel toggle "Ultra HDR (AI)".
 - Media3 docs confirm SDR→HDR tone mapping is unsupported in multi-asset compositions, so SDR video can't become HDR video.
+
+## v8.2 (build 79)
+- User report: "effects don't apply". CineGrade drawFrame now never throws: every uniform/sampler set is guarded, any exception is logged once to CrashLog ("grade-draw") and the frame is still drawn; shader compile failures log "grade-compile". Ask the owner for the in-app report if it persists.
+- Mask overlay: red shows only ~1.2 s after a detection, any grade change hides it; eye button on the preview (video: bottom-right next to compare; photo: top-right) toggles it.

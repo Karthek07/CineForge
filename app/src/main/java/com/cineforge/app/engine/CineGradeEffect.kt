@@ -86,7 +86,8 @@ internal class CineGradeShaderProgram(
             extractProgram = GlProgram(VERTEX_SHADER, EXTRACT_SHADER)
             streakProgram = GlProgram(VERTEX_SHADER, STREAK_SHADER)
             thumbProgram = GlProgram(VERTEX_SHADER, THUMB_SHADER)
-        } catch (e: GlUtil.GlException) {
+        } catch (e: Exception) {
+            com.cineforge.app.CrashLog.error("grade-compile", e)
             throw VideoFrameProcessingException(e)
         }
         for (pr in listOf(program, downProgram, blurProgram, extractProgram, streakProgram, thumbProgram)) {
@@ -419,12 +420,12 @@ internal class CineGradeShaderProgram(
             val streakTex = if (p.lightStreaks > 0.001f) renderStreak(inputTexId) else 0
 
             program.use()
-            program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
-            program.setSamplerTexIdUniform("uLut", lutTex, 1)
-            program.setSamplerTexIdUniform("uCurve", curveTex, 2)
-            program.setSamplerTexIdUniform("uBlur", if (blurTex != 0) blurTex else curveTex, 3)
-            program.setSamplerTexIdUniform("uInLut", if (hasIn) inLutTex else lutTex, 4)
-            program.setSamplerTexIdUniform("uStreak", if (streakTex != 0) streakTex else curveTex, 5)
+            samp("uTexSampler", inputTexId, 0)
+            samp("uLut", lutTex, 1)
+            samp("uCurve", curveTex, 2)
+            samp("uBlur", if (blurTex != 0) blurTex else curveTex, 3)
+            samp("uInLut", if (hasIn) inLutTex else lutTex, 4)
+            samp("uStreak", if (streakTex != 0) streakTex else curveTex, 5)
             f("uAnaGain", STREAK_GAIN)
             f("uInOn", if (hasIn) 1f else 0f)
             f("uInLutSize", inLutSize.toFloat())
@@ -439,10 +440,10 @@ internal class CineGradeShaderProgram(
             val anyLive = liveSlots.any { it } && liveTex != 0
             f("uBlurPm", if (pm != null && blurTex != 0) 1f else 0f)
             f("uRasterOn", if (raster || anyLive) 1f else 0f)
-            program.setSamplerTexIdUniform("uMaskTex", if (raster) rasterTex[0] else curveTex, 6)
-            program.setSamplerTexIdUniform("uMaskTex2", if (raster) rasterTex[1] else curveTex, 7)
-            program.setSamplerTexIdUniform("uLiveTex", if (anyLive) liveTex else curveTex, 8)
-            program.setSamplerTexIdUniform("uLiveTex2", if (anyLive && liveTex2 != 0) liveTex2 else curveTex, 9)
+            samp("uMaskTex", if (raster) rasterTex[0] else curveTex, 6)
+            samp("uMaskTex2", if (raster) rasterTex[1] else curveTex, 7)
+            samp("uLiveTex", if (anyLive) liveTex else curveTex, 8)
+            samp("uLiveTex2", if (anyLive && liveTex2 != 0) liveTex2 else curveTex, 9)
             fun sel(i: Int) = if (anyLive && liveSlots[i]) 1f else 0f
             vec("uLiveSel", sel(0), sel(1), sel(2), sel(3))
             vec("uLiveSel2", if (liveTex2 != 0) sel(4) else 0f, if (liveTex2 != 0) sel(5) else 0f, if (liveTex2 != 0) sel(6) else 0f, if (liveTex2 != 0) sel(7) else 0f)
@@ -496,8 +497,8 @@ internal class CineGradeShaderProgram(
             f("uGrain", p.grain)
             val mt = clipId?.let { holder.clipMatch[it] }
             if (mt != null && mt.size >= 7) {
-                program.setFloatsUniform("uMatchMul", floatArrayOf(mt[0], mt[1], mt[2]))
-                program.setFloatsUniform("uMatchAdd", floatArrayOf(mt[3], mt[4], mt[5]))
+                fl("uMatchMul", floatArrayOf(mt[0], mt[1], mt[2]))
+                fl("uMatchAdd", floatArrayOf(mt[3], mt[4], mt[5]))
                 f("uMatchAmt", mt[6])
             } else f("uMatchAmt", 0f)
             // Film projection: smooth, never-repeating drift and flicker from layered sines of the frame time.
@@ -512,7 +513,7 @@ internal class CineGradeShaderProgram(
             f("uAna", p.anamorphic)
             f("uAnaTint", p.anaTint)
             f("uStreakAmt", p.lightStreaks)
-            program.setFloatsUniform("uFlarePos", floatArrayOf(p.flareX, 1f - p.flareY))
+            fl("uFlarePos", floatArrayOf(p.flareX, 1f - p.flareY))
             f("uMist", p.mist)
             f("uFade", p.fade)
             f("uVignette", p.vignette)
@@ -530,12 +531,12 @@ internal class CineGradeShaderProgram(
             v4("uHslL0", p.hslLum, 0); v4("uHslL1", p.hslLum, 4)
 
             f("uDepthOn", if (depthTex != 0) 1f else 0f)
-            program.setSamplerTexIdUniform("uDepthTex", if (depthTex != 0) depthTex else curveTex, 11)
+            samp("uDepthTex", if (depthTex != 0) depthTex else curveTex, 11)
             vec("uDepthP", p.depthFog, if (blurAmt > 0.002f) dBlur / blurAmt else 0f, p.depthFocus, p.dolly)
             vec2("uParallax", p.parX, p.parY)
             f("uSkyOn", if (skyTex != 0) p.skyType.toFloat() else 0f)
-            program.setSamplerTexIdUniform("uSkyMask", if (skyTex != 0) skyTex else curveTex, 12)
-            program.setSamplerTexIdUniform("uSkyImg", if (skyImg != 0) skyImg else curveTex, 13)
+            samp("uSkyMask", if (skyTex != 0) skyTex else curveTex, 12)
+            samp("uSkyImg", if (skyImg != 0) skyImg else curveTex, 13)
             vec2("uSkyP", p.skyAmt, p.skyRelight)
             f("uToneMap", p.toneMap.toFloat())
             vec("uRelight", p.relight, p.relightAz * (Math.PI.toFloat() / 180f), p.relightEl, p.rimLight)
@@ -543,8 +544,8 @@ internal class CineGradeShaderProgram(
             vec2("uSkin", p.skinSmooth, p.skinEven)
             val lm = p.lookMatch
             if (lm != null && lm.size >= 6 && p.lookMatchAmt > 0.001f) {
-                program.setFloatsUniform("uLmMul", floatArrayOf(lm[0], lm[1], lm[2]))
-                program.setFloatsUniform("uLmAdd", floatArrayOf(lm[3], lm[4], lm[5]))
+                fl("uLmMul", floatArrayOf(lm[0], lm[1], lm[2]))
+                fl("uLmAdd", floatArrayOf(lm[3], lm[4], lm[5]))
                 f("uLmAmt", p.lookMatchAmt)
             } else f("uLmAmt", 0f)
             vec("uAtmo", p.rain, p.snow, p.dust, p.embers)
@@ -554,7 +555,7 @@ internal class CineGradeShaderProgram(
             val primOn = (p.lift + p.gamma + p.gain + p.offset).any { it != 0f }
             f("uPrimOn", if (primOn) 1f else 0f)
             v4("uLift", p.lift, 0); v4("uGammaW", p.gamma, 0); v4("uGainW", p.gain, 0); v4("uOffsetW", p.offset, 0)
-            program.setFloatsUniform("uPrinter", floatArrayOf(p.printer[0] / 12f, p.printer[1] / 12f, p.printer[2] / 12f))
+            fl("uPrinter", floatArrayOf(p.printer[0] / 12f, p.printer[1] / 12f, p.printer[2] / 12f))
             val lsOn = p.lumSat.any { it != 0f }
             f("uLumSatOn", if (lsOn) 1f else 0f)
             v4("uLumSat", p.lumSat, 0); f("uLumSat4", p.lumSat[4])
@@ -564,16 +565,27 @@ internal class CineGradeShaderProgram(
             val useRef = split > 0f && holder.splitSrc == 1 && holder.refStill != null && ensureRef()
             f("uSplit", split)
             f("uSplitSrc", if (useRef) 1f else 0f)
-            program.setSamplerTexIdUniform("uRefTex", if (useRef) refTex else curveTex, 10)
+            samp("uRefTex", if (useRef) refTex else curveTex, 10)
             f("uFalse", if (prev && holder.falseColor) 1f else 0f)
 
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()
             if (prev) runCatching { feedScopes() }
-        } catch (e: GlUtil.GlException) {
-            throw VideoFrameProcessingException(e, presentationTimeUs)
+        } catch (e: Exception) {
+            // Never lose the picture: log once, then draw the frame with whatever was set.
+            if (!loggedDrawError) { loggedDrawError = true; com.cineforge.app.CrashLog.error("grade-draw", e) }
+            try { program.use(); program.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4) }
+            catch (e2: Exception) { throw VideoFrameProcessingException(e2, presentationTimeUs) }
         }
+    }
+
+    private var loggedDrawError = false
+    private fun samp(name: String, tex: Int, unit: Int) {
+        try { program.setSamplerTexIdUniform(name, tex, unit) } catch (e: Exception) { }
+    }
+    private fun fl(name: String, v: FloatArray) {
+        try { program.setFloatsUniform(name, v) } catch (e: Exception) { }
     }
 
     private fun vec2(name: String, a: Float, b: Float) {
@@ -583,7 +595,7 @@ internal class CineGradeShaderProgram(
     private fun vec(name: String, a: Float, b: Float, c: Float, d: Float, pr: GlProgram = program) {
         try {
             pr.setFloatsUniform(name, floatArrayOf(a, b, c, d))
-        } catch (e: NullPointerException) {
+        } catch (e: Exception) {
             // uniform not present
         }
     }
@@ -594,7 +606,7 @@ internal class CineGradeShaderProgram(
             program.setFloatsUniform(
                 name, floatArrayOf(list[offset], list[offset + 1], list[offset + 2], list[offset + 3]),
             )
-        } catch (e: NullPointerException) {
+        } catch (e: Exception) {
             // uniform not present
         }
     }
@@ -602,7 +614,7 @@ internal class CineGradeShaderProgram(
     private fun f(name: String, value: Float, pr: GlProgram = program) {
         try {
             pr.setFloatUniform(name, value)
-        } catch (e: NullPointerException) {
+        } catch (e: Exception) {
             // uniform not present
         }
     }
