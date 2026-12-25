@@ -241,6 +241,11 @@ data class Project(
     val shutterDeg: Int = 0,
     /** True 24p: 30/60 fps clips are resampled onto film cadence by motion, not dropped frames. */
     val cine24: Boolean = false,
+    /** Auto Grade settings last used (genre name, strength, bars, film finish). */
+    val autoGenre: String? = null,
+    val autoStrength: Float = 0.8f,
+    val autoBars: Boolean = false,
+    val autoFinish: Boolean = true,
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 

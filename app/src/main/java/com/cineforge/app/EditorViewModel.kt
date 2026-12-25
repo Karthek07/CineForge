@@ -3730,6 +3730,55 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- auto grade
+    var gradeBusy by mutableStateOf<String?>(null)
+        private set
+    /** Shot measurements by clip (uri + trim), so changing the style or strength is instant. */
+    private val shotCache = HashMap<String, com.cineforge.app.engine.AutoGrade.Shot?>()
+    var autoScenes by mutableStateOf<Map<String, com.cineforge.app.engine.AutoGrade.Scene>>(emptyMap())
+        private set
+
+    private fun shotKey(c: com.cineforge.app.model.VideoClip) = "${c.uri}|${c.startMs}|${c.endMs}"
+
+    /** Grades every clip: corrected to a matched neutral base, then the film style for its scene. */
+    fun autoGrade(genre: com.cineforge.app.engine.AutoGrade.Genre, strength: Float, bars: Boolean, finish: Boolean) {
+        val p = project ?: return
+        if (p.clips.isEmpty()) { message = "Add some clips first."; return }
+        if (gradeBusy != null) return
+        gradeBusy = "Looking at your shots…"
+        viewModelScope.launch {
+            try {
+                val todo = p.clips.filter { !shotCache.containsKey(shotKey(it)) }
+                todo.forEachIndexed { i, c ->
+                    gradeBusy = "Looking at your shots… ${i + 1}/${todo.size}"
+                    shotCache[shotKey(c)] = withContext(Dispatchers.IO) { com.cineforge.app.engine.AutoGrade.analyze(ctx, c) }
+                }
+                val cur = project ?: return@launch
+                val scenes = HashMap<String, com.cineforge.app.engine.AutoGrade.Scene>()
+                val clips = cur.clips.map { c ->
+                    val s = shotCache[shotKey(c)] ?: return@map c
+                    scenes[c.id] = s.scene
+                    val keep = c.grade ?: cur.grade
+                    val corr = com.cineforge.app.engine.AutoGrade.correction(s, keep.inputLut != null)
+                    val look = com.cineforge.app.engine.AutoGrade.look(genre, s.scene, finish)
+                    c.copy(grade = com.cineforge.app.engine.AutoGrade.combine(corr, look, strength, bars, keep))
+                }
+                // New clips you add later start from the same style.
+                val base = com.cineforge.app.engine.AutoGrade.combine(GradeParams(), com.cineforge.app.engine.AutoGrade.look(genre, com.cineforge.app.engine.AutoGrade.Scene.DAY, finish), strength, bars, cur.grade)
+                lastGradeUndoAt = 0L
+                commit(cur.copy(clips = clips, grade = base, autoGenre = genre.name, autoStrength = strength, autoBars = bars, autoFinish = finish), rebuild = false)
+                syncHolder(project ?: return@launch)
+                redraw()
+                autoScenes = scenes
+                val nNight = scenes.values.count { it == com.cineforge.app.engine.AutoGrade.Scene.NIGHT }
+                val nGold = scenes.values.count { it == com.cineforge.app.engine.AutoGrade.Scene.GOLDEN }
+                message = "${genre.label} grade on ${clips.size} clips" + (if (nNight + nGold > 0) " ($nGold golden hour, $nNight night shots adapted)" else "") + ". Undo to go back."
+            } catch (e: Throwable) {
+                CrashLog.error("autograde", e); message = "Auto grade didn't work: ${e.message ?: e.javaClass.simpleName}"
+            } finally { gradeBusy = null }
+        }
+    }
+
     // ---------------------------------------------------------------- multicam
     var mcBusy by mutableStateOf<String?>(null)
         private set

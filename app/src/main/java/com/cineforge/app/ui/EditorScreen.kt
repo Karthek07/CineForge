@@ -750,6 +750,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Trailer", Glyph.PLAY, enabled = hasClips) { onTool(Tool.TRAILER) },
                         )),
                         Sec("Look", Glyph.FILTERS, listOf(
+                            ToolItem("Auto Grade", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.AUTOGRADE) },
                             ToolItem("Film looks", Glyph.CINEMA, enabled = hasClips) { gradeTool(Tool.FILM) },
                             ToolItem("Filters", Glyph.FILTERS) { gradeTool(Tool.FILTERS) },
                             ToolItem("Effects", Glyph.EFFECTS) { gradeTool(Tool.EFFECTS) },
@@ -758,6 +759,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FOCUS) },
                         )),
                         Sec("Colour", Glyph.WHEELS, listOf(
+                            ToolItem("Auto Grade", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.AUTOGRADE) },
                             ToolItem("Adjust", Glyph.ADJUST) { gradeTool(Tool.ADJUST) },
                             ToolItem("Wheels", Glyph.WHEELS) { gradeTool(Tool.WHEELS) },
                             ToolItem("Pro grade", Glyph.WHEELS) { gradeTool(Tool.PRIMARIES) },
@@ -944,6 +946,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.FILM_MOTION -> PanelShell(title, reset, onDone) { FilmMotionPanel(vm) }
         Tool.LOOK_STILL -> PanelShell(title, reset, onDone) { LookStillPanel(vm) }
         Tool.FREEZE -> PanelShell(title, null, onDone) { FreezePanel(vm) }
+        Tool.AUTOGRADE -> PanelShell(title, null, onDone) { AutoGradePanel(vm) }
         Tool.DENOISE -> PanelShell(title, reset, onDone) { DenoisePanel(vm) }
         Tool.RELIGHT -> PanelShell(title, reset, onDone) { RelightPanel(vm) }
         Tool.SKIN -> PanelShell(title, reset, onDone) { SkinPanel(vm) }
