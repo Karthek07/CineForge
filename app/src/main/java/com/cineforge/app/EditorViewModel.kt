@@ -3035,6 +3035,77 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setClipSpeed(id: String, speed: Float) = updateClip(id) { it.copy(speed = speed.coerceIn(0.25f, 4f)) }
 
+    // ---- Auto-edit: best moments, on the beat, with a Hollywood look
+    var autoBusy by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Builds a new project from the clips and the music: the best moments (sharp, steady, well lit,
+     * colourful) cut on the beat with a cinematic rhythm ([pace] 0 calm, 1 cinematic, 2 fast),
+     * Hollywood transitions and the [look] template. [maxSec] 0 = the length of the song.
+     * The original project is kept unchanged.
+     */
+    fun autoEdit(look: com.cineforge.app.ui.Template?, pace: Int, maxSec: Int) {
+        val p = project ?: return
+        if (autoBusy != null) return
+        val music = p.audio.firstOrNull { it.kind == com.cineforge.app.model.AudioClip.KIND_MUSIC } ?: run {
+            message = "Add a music track first (Audio → Music & sound). Auto-edit cuts your clips to its beat."; return
+        }
+        val sources = p.clips.distinctBy { it.uri }
+        if (sources.isEmpty()) { message = "Add some clips first."; return }
+        autoBusy = "Listening to the music…"
+        viewModelScope.launch {
+            try {
+                val beats = withContext(Dispatchers.IO) { com.cineforge.app.engine.SoundDesign.beats(ctx, music.uri) }
+                    ?: run { message = "Couldn't read the beat of this song."; return@launch }
+                val sc = HashMap<String, FloatArray>()
+                sources.forEachIndexed { i, c ->
+                    autoBusy = "Finding the best moments… ${i + 1}/${sources.size}"
+                    sc[c.uri] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AutoEdit.score(ctx, c) }
+                }
+                autoBusy = "Building the edit…"
+                // Beat times on the new timeline (the music keeps its position).
+                val bt = beats.timesSec.map { (music.offsetMs + it * 1000 - music.startMs).toLong() }
+                    .filter { it >= 0 && it <= music.offsetMs + music.lengthMs }
+                val songEnd = music.offsetMs + music.lengthMs
+                val end = if (maxSec > 0) min(songEnd, maxSec * 1000L) else songEnd
+                val pattern = when (pace) { 0 -> intArrayOf(4, 4, 8); 2 -> intArrayOf(1, 2, 1, 1, 2); else -> intArrayOf(2, 4, 2, 2, 4) }
+                val bounds = ArrayList<Long>()
+                var bi = bt.indexOfFirst { it >= 800 }.coerceAtLeast(0)
+                var k = 0
+                while (bi < bt.size && bt[bi] <= end) { bounds += bt[bi]; bi += pattern[k % pattern.size]; k++ }
+                if (bounds.isEmpty() || bounds.last() < end - 400) bounds += end
+                val slots = ArrayList<Long>(); var prev = 0L
+                for (b in bounds) { if (b - prev >= 400) { slots += b - prev; prev = b } }
+                val picks = com.cineforge.app.engine.AutoEdit.pick(sources, sc, slots)
+                if (picks.isEmpty()) { message = "Not enough footage for an edit to this song. Add more clips or choose a shorter length."; return@launch }
+                val clips = picks.map { pk ->
+                    pk.clip.copy(id = com.cineforge.app.model.newId(), startMs = pk.startMs, endMs = (pk.startMs + pk.lenMs).coerceAtMost(pk.clip.sourceDurationMs),
+                        speed = 1f, rampPreset = 0, keyframes = emptyList(), grade = null, stab = null)
+                }
+                val tType = if (pace == 2) "swhip" else "dissolve"
+                val tMs = when (pace) { 0 -> 1000L; 2 -> 450L; else -> 700L }
+                val every = if (pace == 0) 2 else 4
+                val trans = clips.mapIndexedNotNull { i, c -> if (i > 0 && i % every == 0) Transition(c.id, tType, tMs) else null }
+                val np = p.copy(
+                    id = com.cineforge.app.model.newId(), name = "${p.name} · Auto-edit", createdAt = System.currentTimeMillis(),
+                    clips = clips, transitions = trans, overlays = emptyList(),
+                    intro = Transition(Transition.INTRO, "dip", 1200L), outro = Transition(Transition.OUTRO, "dip", 1600L),
+                    transitionSfx = if (pace == 2) 1 else p.transitionSfx,
+                )
+                withContext(Dispatchers.IO) { store.save(np) }
+                open(np)
+                look?.let { applyTemplate(it, keepColours = false, cinemaBars = true, wholeVideo = true) }
+                message = "Auto-edit ready: ${clips.size} shots cut to the beat (${beats.bpm.toInt()} BPM)${look?.let { " with the ${it.name} look" } ?: ""}. Your original project is unchanged."
+            } catch (e: Throwable) {
+                CrashLog.error("autoedit", e)
+                message = "Auto-edit didn't work: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                autoBusy = null
+            }
+        }
+    }
+
     // ---- cut to the beat
     var beatBusy by mutableStateOf(false)
         private set

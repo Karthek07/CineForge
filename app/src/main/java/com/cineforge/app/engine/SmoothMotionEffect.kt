@@ -76,6 +76,8 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
     private val pending = ArrayDeque<Int>() // 1..factor-1 = in-between j, 0 = the real frame
     private var endPending = false
     private var steps = 1
+    /** Something failed: pass frames through unchanged from now on. */
+    private var broken = false
 
     init {
         try {
@@ -171,10 +173,11 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
             cur = inputTexture
             curPts = presentationTimeUs
             pending.clear()
-            val g = grayOf(inputTexture.texId)
+            if (broken) { pending.add(0); pump(); return }
+            val g = try { grayOf(inputTexture.texId) } catch (e: Exception) { broken = true; com.cineforge.app.CrashLog.log("smooth", e); pending.add(0); pump(); return }
             val pg = prevGray
             val gap = presentationTimeUs - prevPts
-            if (pg != null && prevPts != C.TIME_UNSET && gap in 1_000L..400_000L && factor > 1) {
+            if (pg != null && prevPts != C.TIME_UNSET && gap in 1_000L..400_000L && factor > 1) try {
                 val a = Mat(); val b = Mat()
                 dis.calc(pg, g, a)
                 dis.calc(g, pg, b)
@@ -185,6 +188,11 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
                 // Enough in-betweens to reach ~60 fps for this gap (none where a ramp runs fast).
                 steps = kotlin.math.ceil(gap / 16_667.0).toInt().coerceIn(1, factor)
                 for (j in 1 until steps) pending.add(j)
+            } catch (e: Exception) {
+                // Motion estimation failed on this clip: keep playing without in-between frames.
+                broken = true
+                pending.clear()
+                com.cineforge.app.CrashLog.log("smooth", e)
             }
             pending.add(0)
             pg?.release()
@@ -246,6 +254,8 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
                     inputListener.onInputFrameProcessed(input)
                     free[slot] = false
                     outputListener.onOutputFrameAvailable(out, curPts)
+                } else if (broken) {
+                    continue
                 } else {
                     val t = j.toFloat() / steps
                     uploadFlowAt(t)

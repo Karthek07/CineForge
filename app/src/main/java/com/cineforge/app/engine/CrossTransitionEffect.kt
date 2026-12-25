@@ -67,6 +67,7 @@ private class CrossTransitionProgram(
     private var h = 1
     private var warmedOther = false
     private var warmedSelf = false
+    private var otherBroken = false
 
     init {
         try {
@@ -143,7 +144,12 @@ private class CrossTransitionProgram(
                 val o = s.other
                 val srcUs = if (s.side > 0) (o.srcAtCutUs + (local * o.speed).toLong()).coerceIn(0L, max(0L, o.sourceDurationUs - 1_000L))
                 else max(0L, o.srcAtCutUs - ((len - local) * o.speed).toLong())
-                otherTex = renderOther(o, srcUs, t)
+                otherTex = if (otherBroken) -1 else try { renderOther(o, srcUs, t) } catch (e: Exception) {
+                    // The other shot can't be decoded here: blend with this shot instead of failing playback.
+                    otherBroken = true
+                    com.cineforge.app.CrashLog.log("cross", e)
+                    -1
+                }
                 if (otherTex < 0) otherTex = inputTexId // no frame: hold this shot rather than flash black
             }
 

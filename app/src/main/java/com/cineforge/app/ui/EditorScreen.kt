@@ -700,6 +700,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     listOf(
                         Sec("Edit", Glyph.SPLIT, listOf(
                             ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
+                            ToolItem("Auto-edit", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.AUTOEDIT) },
                             ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
                             ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { clipTool(Tool.CLIP_TRIM) },
                             ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { clipTool(Tool.CLIP_SPEED) },
@@ -882,6 +883,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.LENS -> PanelShell(title, reset, onDone) { ParamStrip(vm, LENS_PARAMS) }
         Tool.CINEMA -> PanelShell(title, reset, onDone) { CinemaPanel(vm) }
         Tool.FOCUS -> PanelShell(title, null, onDone) { FocusPanel(vm) }
+        Tool.AUTOEDIT -> PanelShell(title, null, onDone) { AutoEditPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
         Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }
         Tool.PRESETS -> PanelShell(title, reset, onDone) { PresetsPanel(vm, thumb) }

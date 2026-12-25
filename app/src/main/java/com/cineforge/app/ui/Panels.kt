@@ -92,6 +92,7 @@ enum class Tool(val label: String) {
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
     OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
+    AUTOEDIT("Auto-edit"),
 }
 
 class ParamDef(
@@ -204,6 +205,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         )
         Tool.CINEMA -> vm.update(p.copy(bars = 0f))
         Tool.FOCUS -> vm.clearCinematicFocus()
+        Tool.AUTOEDIT -> Unit
         Tool.CURVES -> vm.update(p.copy(curves = d.curves))
         Tool.MASKS -> { vm.update(p.copy(masks = emptyList())); vm.selectMask(null) }
         Tool.PRESETS -> vm.resetAll()
@@ -853,5 +855,42 @@ fun FocusPanel(vm: EditorViewModel) {
                 }
             }
         }
+    }
+}
+
+
+/** Auto-edit: pick a look, a pace and a length; the app builds a new edit on the music's beat. */
+@Composable
+fun AutoEditPanel(vm: EditorViewModel) {
+    val looks = TEMPLATES.filter { it.category == HOLLYWOOD }
+    var look by remember { mutableStateOf(looks.firstOrNull()?.name) }
+    var pace by remember { mutableIntStateOf(1) }
+    var len by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
+        Text(
+            "Uses your clips and the music track: the best moments (sharp, steady, well lit), cut on the beat, with Hollywood transitions and a look. It makes a new project; this one stays as it is.",
+            fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
+        )
+        Text("Look", fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("No look", look == null) { look = null }
+            looks.forEach { t -> Pill(t.name, look == t.name) { look = t.name } }
+        }
+        Text("Pace", fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Calm", "Cinematic", "Fast").forEachIndexed { i, n -> Pill(n, pace == i) { pace = i } }
+        }
+        Text("Length", fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "Whole song", 30 to "30 s", 60 to "60 s", 90 to "90 s").forEach { (v, n) -> Pill(n, len == v) { len = v } }
+        }
+        Spacer(Modifier.height(16.dp))
+        val busy = vm.autoBusy
+        Box(
+            Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(46.dp).clip(RoundedCornerShape(23.dp))
+                .background(if (busy != null) ChipBg else White)
+                .clickable(enabled = busy == null) { vm.autoEdit(looks.firstOrNull { it.name == look }, pace, len) },
+            contentAlignment = Alignment.Center,
+        ) { Text(busy ?: "Build my edit", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (busy != null) White else Bg) }
     }
 }
