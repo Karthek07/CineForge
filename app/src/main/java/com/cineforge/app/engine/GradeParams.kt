@@ -146,8 +146,6 @@ class ParamsHolder {
     @Volatile var refVersion: Int = 0
     /** Preview only: false colour exposure view. */
     @Volatile var falseColor: Boolean = false
-    /** Preview only: receives small graded frames (RGBA, top-down) for the scopes; null = scopes off. */
-    @Volatile var scopeSink: ((IntArray, Int, Int) -> Unit)? = null
     /** Preview only: one full-size graded frame wanted (Grab still). */
     @Volatile var stillSink: ((android.graphics.Bitmap) -> Unit)? = null
     /** Linear value of SDR reference white inside Media3's HDR working space. */

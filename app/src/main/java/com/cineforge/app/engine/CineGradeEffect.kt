@@ -111,7 +111,6 @@ internal class CineGradeShaderProgram(
     private var scTex = 0
     private var scW = 0
     private var scH = 0
-    private var lastScope = 0L
 
     private fun ensureRef(): Boolean {
         val b = holder.refStill ?: return false
@@ -127,15 +126,10 @@ internal class CineGradeShaderProgram(
         return true
     }
 
-    /** Copies the graded frame (downscaled) for the scopes, or full-size once for Grab still. */
+    /** Copies the graded frame once, full size (≤1920 wide), for Grab still. */
     private fun feedScopes() {
-        val still = holder.stillSink
-        val sink = holder.scopeSink
-        if (still == null && sink == null) return
-        val now = android.os.SystemClock.uptimeMillis()
-        if (still == null && now - lastScope < 110) return
-        lastScope = now
-        val tw = if (still != null) minOf(width, 1920) else 256
+        val still = holder.stillSink ?: return
+        val tw = minOf(width, 1920)
         val th = (tw.toLong() * height / width.coerceAtLeast(1)).toInt().coerceAtLeast(8)
         if (scTex == 0 || scW != tw || scH != th) {
             if (scTex != 0) { GlUtil.deleteFbo(scFbo); GlUtil.deleteTexture(scTex) }
@@ -163,10 +157,8 @@ internal class CineGradeShaderProgram(
                     px[y * tw + x] = (0xFF shl 24) or ((buf.get(o).toInt() and 255) shl 16) or ((buf.get(o + 1).toInt() and 255) shl 8) or (buf.get(o + 2).toInt() and 255)
                 }
             }
-            if (still != null) {
-                holder.stillSink = null
-                still(android.graphics.Bitmap.createBitmap(px, tw, th, android.graphics.Bitmap.Config.ARGB_8888))
-            } else sink?.invoke(px, tw, th)
+            holder.stillSink = null
+            still(android.graphics.Bitmap.createBitmap(px, tw, th, android.graphics.Bitmap.Config.ARGB_8888))
         } finally {
             while (GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* a blit the driver refused: skip this frame */ }
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])

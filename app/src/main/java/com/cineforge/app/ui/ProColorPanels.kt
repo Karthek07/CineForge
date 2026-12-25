@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import com.cineforge.app.EditorViewModel
 import com.cineforge.app.engine.HSL_BANDS
-import com.cineforge.app.engine.Scopes
+import com.cineforge.app.engine.ScopeMode
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -43,72 +43,26 @@ import kotlin.math.sqrt
 
 // ===================================================================== scopes
 
-/** The scope picture with its graticule (lines and targets), drawn at any size. */
-@Composable
-fun ScopeView(vm: EditorViewModel, modifier: Modifier) {
-    val img = vm.scopeImage
-    val mode = vm.scopeMode
-    Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xE6000000))) {
-        if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = if (mode == 3) ContentScale.Fit else ContentScale.FillBounds,
-            filterQuality = FilterQuality.Low)
-        Canvas(Modifier.fillMaxSize()) {
-            if (mode == 3) {
-                val s = minOf(size.width, size.height)
-                val c = Offset(size.width / 2, size.height / 2)
-                drawCircle(Color(0x55FFFFFF), s * 0.45f, c, style = Stroke(1f))
-                drawCircle(Color(0x33FFFFFF), s * 0.225f, c, style = Stroke(1f))
-                drawLine(Color(0x33FFFFFF), Offset(c.x - s / 2, c.y), Offset(c.x + s / 2, c.y))
-                drawLine(Color(0x33FFFFFF), Offset(c.x, c.y - s / 2), Offset(c.x, c.y + s / 2))
-                // Skin-tone line (~123°)
-                val a = Math.toRadians(123.0)
-                drawLine(Color(0x99FFC9A0), c, Offset(c.x + (cos(a) * s * 0.45).toFloat(), c.y - (sin(a) * s * 0.45).toFloat()), 1.5f)
-                // 75 % colour targets
-                listOf(Triple(0.75f, 0f, 0f), Triple(0.75f, 0.75f, 0f), Triple(0f, 0.75f, 0f), Triple(0f, 0.75f, 0.75f), Triple(0f, 0f, 0.75f), Triple(0.75f, 0f, 0.75f)).forEach { (r, g, b) ->
-                    val (fx, fy) = Scopes.vecPos(r, g, b)
-                    val o = Offset(c.x - s / 2 + fx * s, c.y - s / 2 + fy * s)
-                    drawRect(Color(0x88FFFFFF), Offset(o.x - 4, o.y - 4), androidx.compose.ui.geometry.Size(8f, 8f), style = Stroke(1f))
-                }
-            } else {
-                listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { v ->
-                    val y = size.height * (1f - v)
-                    drawLine(if (v == 0f || v == 1f) Color(0x66FFFFFF) else Color(0x2EFFFFFF), Offset(0f, y), Offset(size.width, y), 1f)
-                }
-                if (mode == 2) for (k in 1..2) {
-                    val x = size.width * k / 3
-                    drawLine(Color(0x44FFFFFF), Offset(x, 0f), Offset(x, size.height), 1f)
-                }
-            }
-        }
-        if (img == null) Text("Play or move the playhead", fontSize = 10.sp, color = Muted, modifier = Modifier.align(Alignment.Center))
-        if (mode != 3) {
-            Text("100", fontSize = 8.sp, color = Muted, modifier = Modifier.align(Alignment.TopStart).padding(start = 3.dp))
-            Text("0", fontSize = 8.sp, color = Muted, modifier = Modifier.align(Alignment.BottomStart).padding(start = 3.dp))
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ScopesPanel(vm: EditorViewModel) {
-    LaunchedEffect(Unit) { vm.loadStills(); if (vm.scopeMode == 0) vm.setScope(1) }
+    LaunchedEffect(Unit) { vm.loadStills(); if (vm.scopeMode == ScopeMode.OFF) vm.setScopeMode(ScopeMode.WAVEFORM) }
     DisposableEffect(Unit) { onDispose { vm.endCompare() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Waveform", vm.scopeMode == 1) { vm.setScope(1) }
-            Pill("RGB parade", vm.scopeMode == 2) { vm.setScope(2) }
-            Pill("Vectorscope", vm.scopeMode == 3) { vm.setScope(3) }
+            ScopeMode.entries.forEach { m -> Pill(m.label, vm.scopeMode == m) { vm.setScopeMode(m) } }
             Pill("False colour", vm.falseColor) { vm.setFalseColour(!vm.falseColor) }
-            Pill("Keep on preview", vm.scopePinned) { vm.scopePinned = !vm.scopePinned }
         }
-        ScopeView(vm, Modifier.padding(horizontal = 18.dp, vertical = 10.dp).fillMaxWidth().height(if (vm.scopeMode == 3) 170.dp else 130.dp))
         Text(
             when {
                 vm.falseColor -> "False colour on the preview: purple/blue = crushed, green = 18 % grey, pink = skin, yellow = near clipping, red = clipped."
-                vm.scopeMode == 3 -> "Vectorscope: distance from centre = saturation, angle = hue. Skin tones should sit on the skin line."
-                vm.scopeMode == 2 -> "Parade: red, green and blue side by side. Equal heights on a white or grey object = neutral balance."
+                vm.scopeMode == ScopeMode.OFF -> "The scope shows at the top-left of the preview and stays on while you use other colour tools."
+                vm.scopeMode == ScopeMode.HISTOGRAM -> "Histogram: how many pixels at each brightness, shadows left, highlights right."
+                vm.scopeMode == ScopeMode.VECTORSCOPE -> "Vectorscope: distance from centre = saturation, angle = hue. Skin tones should sit on the skin line."
+                vm.scopeMode == ScopeMode.PARADE -> "Parade: red, green and blue side by side. Equal heights on a white or grey object = neutral balance."
                 else -> "Waveform: brightness across the frame, 0 (black) to 100 (white). Keep highlights below 100 and blacks just above 0."
             },
-            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp),
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
         )
 
         Text("Compare", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))

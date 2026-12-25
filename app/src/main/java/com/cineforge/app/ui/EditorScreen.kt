@@ -473,9 +473,6 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             },
         ) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
-            if (vm.scopePinned && vm.scopeMode != 0 && tool != Tool.SCOPES) {
-                ScopeView(vm, Modifier.align(Alignment.TopEnd).padding(8.dp).size(if (vm.scopeMode == 3) 96.dp else 150.dp, if (vm.scopeMode == 3) 96.dp else 76.dp))
-            }
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask

@@ -2506,8 +2506,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         previewSurface = surface?.let { WeakReference(it) }
     }
 
-    fun cycleScope() {
-        scopeMode = scopeMode.next()
+    fun cycleScope() = setScopeMode(scopeMode.next())
+
+    fun setScopeMode(m: ScopeMode) {
+        if (m == scopeMode && m != ScopeMode.OFF) return
+        scopeMode = m
         scopeJob?.cancel()
         scopeImage = null
         if (scopeMode == ScopeMode.OFF) return
@@ -3238,14 +3241,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- scopes, compare, stills
-    /** 0 off, 1 waveform, 2 RGB parade, 3 vectorscope. */
-    var scopeMode by mutableIntStateOf(0)
-        private set
-    /** Keep a small scope on the preview while using other colour tools. */
-    var scopePinned by mutableStateOf(false)
-    var scopeImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
-        private set
-    @Volatile private var scopeBusy = false
     /** 0 off, 1 before / after, 2 reference still. */
     var compare by mutableIntStateOf(0)
         private set
@@ -3257,22 +3252,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var refStillFile by mutableStateOf<java.io.File?>(null)
         private set
-
-    fun setScope(mode: Int) {
-        scopeMode = mode
-        if (mode == 0) { holder.scopeSink = null; scopeImage = null; return }
-        holder.scopeSink = { px, w, h ->
-            if (!scopeBusy) {
-                scopeBusy = true
-                viewModelScope.launch(Dispatchers.Default) {
-                    val img = runCatching { com.cineforge.app.engine.Scopes.render(scopeMode, px, w, h) }.getOrNull()
-                    withContext(Dispatchers.Main) { if (scopeMode != 0 && img != null) scopeImage = img }
-                    scopeBusy = false
-                }
-            }
-        }
-        redraw()
-    }
 
     fun setCompareMode(m: Int) {
         val mode = if (m == 2 && holder.refStill == null) 1 else m
@@ -3290,11 +3269,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFalseColour(on: Boolean) { falseColor = on; holder.falseColor = on; redraw() }
 
-    /** Leaving the scopes panel: back to the normal picture (a pinned scope keeps running). */
+    /** Leaving the scopes panel: back to the normal picture (the scope on the preview stays). */
     fun endCompare() {
         setCompareMode(0)
         if (falseColor) setFalseColour(false)
-        if (!scopePinned) setScope(0)
     }
 
     private val stillDir get() = java.io.File(ctx.filesDir, "stills").also { it.mkdirs() }
