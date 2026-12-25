@@ -128,3 +128,58 @@ fun MulticamPanel(vm: EditorViewModel) {
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
     }
 }
+
+/** Sky replacement. */
+@Composable
+fun SkyPanel(vm: EditorViewModel) {
+    val p = vm.params
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { u ->
+        if (u != null) vm.setSkyImage(u)
+    }
+    val onPickPhoto = { picker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Text("AI finds the sky in every frame and swaps it. The scene below takes a little of the new sky's light.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Off" to 0, "Golden hour" to 1, "Clear blue" to 2, "Storm" to 3, "Night" to 4, "Pink dusk" to 5).forEach { (n, k) ->
+                Pill(n, p.skyType == k) { vm.update(vm.params.copy(skyType = k)) }
+            }
+            Pill("Your photo…", p.skyType == 6) { onPickPhoto() }
+        }
+        if (p.skyType > 0) {
+            ValueSlider("Amount", "${(p.skyAmt * 100).roundToInt()}", p.skyAmt, 0f..1f) { vm.update(vm.params.copy(skyAmt = it)) }
+            ValueSlider("Scene relight", "${(p.skyRelight * 100).roundToInt()}", p.skyRelight, 0f..1f) { vm.update(vm.params.copy(skyRelight = it)) }
+        }
+        Text("Works best with a clear sky edge (horizon, buildings, trees). The new sky stays still while clouds drift, so it suits locked-off and slow shots best.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
+    }
+}
+
+/** Depth (AI): 2.5D moves, dolly zoom, rack focus, depth fog. */
+@Composable
+fun DepthPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        if (!vm.depthAvailable) {
+            Text("The depth AI model isn't in this build.", fontSize = 12.sp, color = White, modifier = Modifier.padding(20.dp))
+            return@Column
+        }
+        Text("An AI depth map of every frame (what's near, what's far) drives real camera tricks.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+        Text("Moves (on the clip at the playhead)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("2.5D slide", false) { vm.depthMove(0) }
+            Pill("2.5D rise", false) { vm.depthMove(1) }
+            Pill("Vertigo", false) { vm.depthMove(2) }
+            Pill("Reverse vertigo", false) { vm.depthMove(3) }
+            Pill("Rack focus", false) { vm.depthMove(4) }
+            Pill("Remove", false) { vm.depthMove(5) }
+        }
+        Text("2.5D: near things move more than far ones, like a real camera move. Vertigo: the background grows while your subject keeps its size (the Jaws / Vertigo shot).",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
+        ValueSlider("Depth fog", "${(p.depthFog * 100).roundToInt()}", p.depthFog, 0f..1f) { vm.update(vm.params.copy(depthFog = it)) }
+        ValueSlider("Depth blur", "${(p.depthBlur * 100).roundToInt()}", p.depthBlur, 0f..1f) { vm.update(vm.params.copy(depthBlur = it)) }
+        if (p.depthBlur > 0f) ValueSlider("Focus distance", if (p.depthFocus > 0.66f) "near" else if (p.depthFocus > 0.33f) "middle" else "far", p.depthFocus, 0f..1f) { vm.update(vm.params.copy(depthFocus = it)) }
+        Text("Small amounts look real. The first frames take a moment while the AI computes depth.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
+    }
+}

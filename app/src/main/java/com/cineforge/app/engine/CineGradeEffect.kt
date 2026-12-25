@@ -104,6 +104,80 @@ internal class CineGradeShaderProgram(
         return Size(inputWidth, inputHeight)
     }
 
+    // ---- depth + sky replacement maps (AI, per frame)
+    private var depth: LiveDepth? = null
+    private var depthTex = 0
+    private var depthUploaded = -1
+    private var skyLive: LiveMasks? = null
+    private var skyTex = 0
+    private var skyUploaded = -1
+    private var skyImgTex = 0
+    private var skyImgKey: String? = null
+    private val skyMasks = listOf(Mask(id = "sky-replace", type = MaskType.AISKY.id))
+
+    private fun greyTex(old: Int, data: FloatArray, n: Int): Int {
+        val buf = ByteBuffer.allocateDirect(n * n * 4)
+        for (k in 0 until n * n) { val b = (data[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte(); buf.put(b); buf.put(b); buf.put(b); buf.put(-1) }
+        buf.rewind()
+        var tex = old
+        if (tex == 0) {
+            tex = newTex()
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        return tex
+    }
+
+    private fun ensureDepth(inputTexId: Int): Int {
+        val ctx = holder.appContext ?: return 0
+        if (!LiveDepth.available(ctx)) return 0
+        val d = depth ?: LiveDepth(ctx).also { depth = it }
+        val res = runCatching { d.frame({ grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() } }
+            .onFailure { com.cineforge.app.CrashLog.error("depth", it) }.getOrNull() ?: return if (depthTex != 0 && depthUploaded >= 0) depthTex else 0
+        if (depthUploaded != d.version || depthTex == 0) { depthTex = greyTex(depthTex, res, LiveDepth.N); depthUploaded = d.version }
+        return depthTex
+    }
+
+    private fun ensureSky(inputTexId: Int): Int {
+        val ctx = holder.appContext ?: return 0
+        val l = skyLive ?: LiveMasks(ctx).also { skyLive = it }
+        val res = runCatching { l.frame(skyMasks, { grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() } }
+            .onFailure { com.cineforge.app.CrashLog.error("sky", it) }.getOrNull()
+        val m = res?.getOrNull(0) ?: return if (skyUploaded >= 0) skyTex else 0
+        if (skyUploaded != l.version || skyTex == 0) { skyTex = greyTex(skyTex, m, LiveMasks.N); skyUploaded = l.version }
+        return skyTex
+    }
+
+    private fun ensureSkyImage(uri: String?): Int {
+        if (uri == null) return 0
+        if (skyImgTex != 0 && skyImgKey == uri) return skyImgTex
+        val ctx = holder.appContext ?: return 0
+        val bmp = runCatching {
+            val src = android.graphics.ImageDecoder.createSource(ctx.contentResolver, android.net.Uri.parse(uri))
+            android.graphics.ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+                val s = 2048f / maxOf(info.size.width, info.size.height)
+                if (s < 1f) dec.setTargetSize((info.size.width * s).toInt().coerceAtLeast(1), (info.size.height * s).toInt().coerceAtLeast(1))
+                dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        }.getOrNull() ?: return 0
+        val m = android.graphics.Matrix().apply { postScale(1f, -1f) }
+        val f = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        if (skyImgTex == 0) skyImgTex = newTex()
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, skyImgTex)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, f, 0)
+        f.recycle(); bmp.recycle()
+        skyImgKey = uri
+        return skyImgTex
+    }
+
     // ---- preview scopes, split view and stills
     private var refTex = 0
     private var refUploaded = -1
@@ -317,7 +391,14 @@ internal class CineGradeShaderProgram(
                 m.sharpness < -0.002f && m.kind.isRaster && ((liveSlots[i] && liveTex != 0) || (m.raster != null && raster))
             } else null
             val pm = pmSlot?.let { i -> Triple(if (liveSlots[i]) liveTex else rasterTex[0], i, masks[i].invert) }
-            val blurTex = if (maxBlur > 0.002f) renderBlur(inputTexId, maxBlur, pm) else 0
+            // Depth (AI) and sky replacement maps for this frame.
+            val wantDepth = p.depthFog > 0.001f || p.depthBlur > 0.001f || p.parX != 0f || p.parY != 0f || p.dolly != 0f
+            val depthTex = if (wantDepth) ensureDepth(inputTexId) else 0
+            val skyTex = if (p.skyType > 0) ensureSky(inputTexId) else 0
+            val skyImg = if (p.skyType == 6) ensureSkyImage(p.skyImage) else 0
+            val dBlur = if (depthTex != 0) p.depthBlur.coerceIn(0f, 1f) else 0f
+            val blurAmt = maxOf(maxBlur, dBlur)
+            val blurTex = if (blurAmt > 0.002f) renderBlur(inputTexId, blurAmt, if (dBlur > 0f) null else pm) else 0
             val streakTex = if (p.lightStreaks > 0.001f) renderStreak(inputTexId) else 0
 
             program.use()
@@ -370,7 +451,7 @@ internal class CineGradeShaderProgram(
                 vec("uMPB$i", Math.toRadians(m.partRotation.toDouble()).toFloat(), m.partFeather, m.partType.toFloat(), if (m.partInvert) 1f else 0f)
                 vec("uMPC$i", m.partMode.toFloat(), 0f, 0f, 0f)
                 sharp[i] = m.sharpness.coerceAtLeast(0f)
-                blur[i] = if (maxBlur > 0.002f) (-m.sharpness).coerceAtLeast(0f) / maxBlur else 0f
+                blur[i] = if (blurAmt > 0.002f) (-m.sharpness).coerceAtLeast(0f) / blurAmt else 0f
             }
             vec("uMSharp", sharp[0], sharp[1], sharp[2], sharp[3])
             vec("uMBlur", blur[0], blur[1], blur[2], blur[3])
@@ -431,6 +512,15 @@ internal class CineGradeShaderProgram(
             v4("uHslS0", p.hslSat, 0); v4("uHslS1", p.hslSat, 4)
             v4("uHslL0", p.hslLum, 0); v4("uHslL1", p.hslLum, 4)
 
+            f("uDepthOn", if (depthTex != 0) 1f else 0f)
+            program.setSamplerTexIdUniform("uDepthTex", if (depthTex != 0) depthTex else curveTex, 11)
+            vec("uDepthP", p.depthFog, if (blurAmt > 0.002f) dBlur / blurAmt else 0f, p.depthFocus, p.dolly)
+            vec2("uParallax", p.parX, p.parY)
+            f("uSkyOn", if (skyTex != 0) p.skyType.toFloat() else 0f)
+            program.setSamplerTexIdUniform("uSkyMask", if (skyTex != 0) skyTex else curveTex, 12)
+            program.setSamplerTexIdUniform("uSkyImg", if (skyImg != 0) skyImg else curveTex, 13)
+            vec2("uSkyP", p.skyAmt, p.skyRelight)
+            f("uToneMap", p.toneMap.toFloat())
             vec("uAtmo", p.rain, p.snow, p.dust, p.embers)
             vec2("uAtmo2", p.fog, p.leak)
             f("uTime", ((presentationTimeUs / 1000L) % 600_000L) / 1000f)
@@ -746,6 +836,7 @@ internal class CineGradeShaderProgram(
         super.release()
         runCatching { for (t in rasterTex) if (t != 0) GlUtil.deleteTexture(t) }
         runCatching { if (liveTex2 != 0) GlUtil.deleteTexture(liveTex2) }
+        runCatching { for (t in intArrayOf(depthTex, skyTex, skyImgTex)) if (t != 0) GlUtil.deleteTexture(t) }
         runCatching { if (refTex != 0) GlUtil.deleteTexture(refTex); if (scTex != 0) { GlUtil.deleteFbo(scFbo); GlUtil.deleteTexture(scTex) } }
         runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
         try {
@@ -1001,6 +1092,15 @@ uniform sampler2D uLiveTex;   // live AI masks in videos (one channel per slot)
 uniform vec4 uLiveSel;
 uniform float uPrimOn;
 uniform vec4 uAtmo;    // rain, snow, dust, embers
+uniform float uDepthOn;
+uniform sampler2D uDepthTex;  // AI depth, 1 = near (top-down rows)
+uniform vec4 uDepthP;         // fog, blur weight scale, focus depth, dolly
+uniform vec2 uParallax;
+uniform float uSkyOn;         // sky type (0 off)
+uniform sampler2D uSkyMask;   // AI sky coverage (top-down rows)
+uniform sampler2D uSkyImg;    // your sky photo
+uniform vec2 uSkyP;           // amount, relight
+uniform float uToneMap;
 uniform vec2 uAtmo2;   // fog, light leak
 uniform float uTime;
 uniform vec4 uLift;
@@ -1075,6 +1175,74 @@ float flakeLayer(vec2 q, float t, float scale, vec2 vel, float sway, float size,
   float d = length(f - c);
   return on * smoothstep(r, r * 0.25, d);
 }
+// Scene-linear → display (gamma 2.2), with the chosen display transform (SDR only).
+vec3 toDisp(vec3 x) {
+  vec3 sl = max(x, 0.0);
+  if (uToneMap > 0.5 && uHdr < 0.5) {
+    if (uToneMap < 1.5) {
+      // ACES filmic (RRT + ODT fit, S. Hill), exposure-matched so mid grey stays put.
+      vec3 v = sl * 1.8;
+      vec3 a = v * (v + 0.0245786) - 0.000090537;
+      vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+      sl = clamp(a / b, 0.0, 1.0);
+    } else {
+      // Film shoulder: untouched below 0.6, highlights roll off smoothly instead of clipping.
+      vec3 k = max(sl - 0.6, 0.0);
+      sl = min(sl, 0.6) + k / (1.0 + k / 0.55);
+    }
+  }
+  return pow(sl, vec3(1.0 / 2.2));
+}
+
+// ---- procedural skies (display-referred), uv y up
+vec3 skyGen(vec2 uv, float t, float type) {
+  float asp = uTexelY / uTexelX;
+  float hgt = clamp((uv.y - 0.3) / 0.7, 0.0, 1.0);
+  vec2 q = vec2(uv.x * asp, uv.y);
+  vec3 c;
+  if (type < 1.5) {          // golden hour
+    c = mix(vec3(1.0, 0.62, 0.32), vec3(0.28, 0.42, 0.68), pow(hgt, 0.7));
+    vec2 sp = vec2(0.72 * asp, 0.42);
+    float sd = length(q - sp);
+    c += vec3(1.0, 0.75, 0.45) * (exp(-sd * 9.0) * 1.4 + exp(-sd * 2.5) * 0.35);
+    float cl = smoothstep(0.55, 0.85, fbmA(vec2(q.x * 2.0 + t * 0.01, q.y * 6.0)));
+    c = mix(c, vec3(1.0, 0.7, 0.5) * (0.75 + 0.4 * exp(-sd * 2.0)), cl * 0.55 * (1.0 - hgt * 0.4));
+  } else if (type < 2.5) {   // clear blue with a few high clouds
+    c = mix(vec3(0.78, 0.86, 0.95), vec3(0.2, 0.45, 0.86), pow(hgt, 0.6));
+    float cl = smoothstep(0.6, 0.9, fbmA(vec2(q.x * 1.5 + t * 0.008, q.y * 5.0)));
+    c = mix(c, vec3(0.97), cl * 0.6);
+  } else if (type < 3.5) {   // storm: heavy rolling cloud
+    float n = fbmA(q * 3.0 + vec2(t * 0.03, 0.0));
+    float n2 = fbmA(q * 7.0 - vec2(t * 0.05, t * 0.01));
+    c = mix(vec3(0.16, 0.17, 0.2), vec3(0.5, 0.52, 0.56), smoothstep(0.3, 0.8, n * 0.75 + n2 * 0.35));
+    c *= 0.85 + 0.3 * (1.0 - hgt);
+  } else if (type < 4.5) {   // night: stars and a moon glow
+    c = mix(vec3(0.05, 0.07, 0.15), vec3(0.008, 0.012, 0.04), pow(hgt, 0.5));
+    vec2 g = floor(q * 260.0);
+    float s = step(0.996, hash12(g)) * (0.5 + 0.5 * sin(t * 2.0 + hash12(g + 3.1) * 40.0));
+    c += vec3(s) * 0.9 * smoothstep(0.0, 0.3, hgt);
+    vec2 mp = vec2(0.25 * asp, 0.78);
+    float md = length(q - mp);
+    c += vec3(0.85, 0.9, 1.0) * (smoothstep(0.035, 0.03, md) * 0.9 + exp(-md * 8.0) * 0.25);
+  } else if (type < 5.5) {   // pink dusk
+    c = mix(vec3(1.0, 0.58, 0.55), vec3(0.58, 0.45, 0.75), smoothstep(0.0, 0.5, hgt));
+    c = mix(c, vec3(0.15, 0.16, 0.36), smoothstep(0.45, 1.0, hgt));
+    float cl = smoothstep(0.55, 0.85, fbmA(vec2(q.x * 2.2 + t * 0.01, q.y * 6.0)));
+    c = mix(c, vec3(1.0, 0.62, 0.7), cl * 0.45);
+  } else {                   // your photo: its top part fills the sky
+    c = texture2D(uSkyImg, vec2(uv.x, 0.35 + uv.y * 0.65)).rgb;
+  }
+  return c;
+}
+vec3 skyTint(float type) {
+  if (type < 1.5) return vec3(1.12, 0.98, 0.85);
+  if (type < 2.5) return vec3(0.96, 1.0, 1.06);
+  if (type < 3.5) return vec3(0.92, 0.95, 1.0);
+  if (type < 4.5) return vec3(0.75, 0.85, 1.2);
+  if (type < 5.5) return vec3(1.1, 0.94, 1.02);
+  return vec3(1.0);
+}
+
 vec3 atmosphere(vec3 d, vec2 uv, float t) {
   float asp = uTexelY / uTexelX;
   vec2 q = vec2(uv.x * asp, uv.y);           // y up (GL)
@@ -1475,6 +1643,15 @@ vec3 lut3d(vec3 c) {
 
 void main() {
   vec2 uv = clamp(vTexCoords + uWeave, vec2(0.0), vec2(1.0));
+  float dep = 0.5;
+  if (uDepthOn > 0.5) {
+    dep = texture2D(uDepthTex, vec2(vTexCoords.x, 1.0 - vTexCoords.y)).r;
+    // 2.5D parallax: near things move more than far things.
+    uv += uParallax * (dep - 0.5) * 0.05;
+    // Dolly zoom (Vertigo): the background grows while the near subject keeps its size.
+    if (abs(uDepthP.w) > 0.001) uv = 0.5 + (uv - 0.5) / (1.0 + uDepthP.w * 0.4 * (1.0 - dep));
+    uv = clamp(uv, vec2(0.0), vec2(1.0));
+  }
   if (uBypass > 0.5) {
     gl_FragColor = vec4(texture2D(uTexSampler, uv).rgb, 1.0);
     return;
@@ -1499,9 +1676,9 @@ void main() {
     vec3 o = toOk(lin);
     lin = max(mix(lin, fromOk(o * uMatchMul + uMatchAdd), uMatchAmt), 0.0);
   }
-  vec3 d = pow(max(lin * gain, 0.0), vec3(1.0 / 2.2));
+  vec3 d = toDisp(lin * gain);
 
-  if (dot(uAtmo, vec4(1.0)) + uAtmo2.x + uAtmo2.y > 0.001) d = atmosphere(d, uv, uTime);
+
 
   // Mask weights (shape x luma qualifier), measured on the exposed, white-balanced image
   vec4 W = vec4(0.0);
@@ -1525,12 +1702,13 @@ void main() {
   float bw = 0.0;
   if (uBlurOn > 0.5) {
     bw = clamp(dot(W, uMBlur), 0.0, 1.0);
+    if (uDepthOn > 0.5 && uDepthP.y > 0.001) bw = max(bw, smoothstep(0.04, 0.3, abs(dep - uDepthP.z)) * uDepthP.y);
     if (bw > 0.001) {
       vec4 b4 = texture2D(uBlur, uv);
       vec3 bl = b4.rgb;
       if (uHdr < 0.5) bl = pow(max(bl, 0.0), vec3(2.2));  // SDR blur is stored gamma-encoded (8-bit)
       if (uBlurPm > 0.5) bl = bl / max(b4.a, 0.03);         // background-only (premultiplied) blur
-      d = pow(max(mix(lin, bl, bw) * gain, 0.0), vec3(1.0 / 2.2));
+      d = toDisp(mix(lin, bl, bw) * gain);
     }
   }
 
@@ -1600,6 +1778,24 @@ void main() {
     sg *= sg;   // decode sqrt
     streak = max(sg.r - sg.g * 7.5, 0.0) * uAnaGain * (1.0 - self * 0.85);
   }
+
+  // Scene: new sky, depth fog, weather (the grade below sits on top)
+  if (uSkyOn > 0.5) {
+    float mr = texture2D(uSkyMask, vec2(uv.x, 1.0 - uv.y)).r;
+    // Crisp edge, and the old sky's bright rim around trees / hair near the mask edge becomes sky too.
+    float m = max(smoothstep(0.35, 0.75, mr), smoothstep(0.08, 0.45, mr) * smoothstep(0.5, 0.8, luma(clamp(d, 0.0, 1.0))));
+    m *= uSkyP.x;
+    vec3 sky = skyGen(uv, uTime, uSkyOn);
+    // The scene under the new sky takes a little of its light.
+    d *= mix(vec3(1.0), skyTint(uSkyOn), (1.0 - m) * uSkyP.y);
+    d = mix(d, sky, m);
+  }
+  if (uDepthOn > 0.5 && uDepthP.x > 0.001) {
+    float far = pow(1.0 - dep, 1.5);
+    vec3 fogC = vec3(0.74, 0.77, 0.8);
+    d = mix(d, fogC, far * uDepthP.x * 0.85);
+  }
+  if (dot(uAtmo, vec4(1.0)) + uAtmo2.x + uAtmo2.y > 0.001) d = atmosphere(d, uv, uTime);
 
   // Tone
   float l = luma(d);

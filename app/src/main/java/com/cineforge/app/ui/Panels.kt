@@ -90,7 +90,7 @@ enum class Tool(val label: String) {
     CLIP_TRIM("Trim clip"), CLIP_SPEED("Speed"), CLIP_VOLUME("Clip volume"),
     AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
-    FILM("Film looks"), SCOPES("Scopes & compare"), TITLES("Titles"), ATMOSPHERE("Atmosphere"), MULTICAM("Multicam"), TRAILER_SFX("Trailer sounds"), TRAILER("Trailer builder"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
+    FILM("Film looks"), SCOPES("Scopes & compare"), TITLES("Titles"), ATMOSPHERE("Atmosphere"), SKY("Sky replacement"), DEPTH("Depth moves"), MULTICAM("Multicam"), TRAILER_SFX("Trailer sounds"), TRAILER("Trailer builder"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
@@ -209,6 +209,8 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.AUTOEDIT -> Unit
         Tool.MATCH -> vm.clearMatch()
         Tool.SCOPES, Tool.TITLES, Tool.TRAILER_SFX, Tool.TRAILER, Tool.MULTICAM -> Unit
+        Tool.SKY -> vm.update(p.copy(skyType = 0))
+        Tool.DEPTH -> vm.update(p.copy(depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f))
         Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
         Tool.PRIMARIES -> vm.update(p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, printer = d.printer, lumSat = d.lumSat,
             hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))

@@ -30,6 +30,14 @@ jobs:
           # sanity: the model is ~715 kB
           test $(stat -c%s app/src/main/assets/models/vittrack.onnx) -gt 500000
 
+      - name: Fetch AI depth model (MiDaS v2.1 small, MIT)
+        run: |
+          mkdir -p app/src/main/assets/models
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/midas_small.onnx \
+            https://huggingface.co/simonguest/midas_v21_small_256x256-ONNX/resolve/main/onnx/model.onnx
+          ls -l app/src/main/assets/models
+          test $(stat -c%s app/src/main/assets/models/midas_small.onnx) -gt 30000000
+
       - name: Build release APK
         run: |
           chmod +x gradlew

@@ -663,6 +663,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Templates", Glyph.EFFECTS) { onTool(Tool.TEMPLATES) },
                         ToolItem("Film looks", Glyph.CINEMA) { onTool(Tool.FILM) },
                         ToolItem("Atmosphere", Glyph.EFFECTS) { onTool(Tool.ATMOSPHERE) },
+                        ToolItem("Sky", Glyph.FILTERS) { onTool(Tool.SKY) },
+                        ToolItem("Depth", Glyph.LENS) { onTool(Tool.DEPTH) },
                         ToolItem("Focus", Glyph.LENS) { onTool(Tool.FOCUS) },
                         ToolItem("Match", Glyph.WHEELS, enabled = v) { onTool(Tool.MATCH) },
                         ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
@@ -737,6 +739,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Titles", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TITLES) },
                             ToolItem("Trailer", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRAILER) },
                             ToolItem("Atmosphere", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.ATMOSPHERE) },
+                            ToolItem("Sky", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.SKY) },
+                            ToolItem("Depth", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.DEPTH) },
                             ToolItem("Film looks", Glyph.CINEMA, enabled = hasClips) { gradeTool(Tool.FILM) },
                             ToolItem("Focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FOCUS) },
                             ToolItem("Effects", Glyph.LENS) { gradeTool(Tool.EFFECTS) },
@@ -915,6 +919,8 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.SCOPES -> PanelShell(title, null, onDone) { ScopesPanel(vm) }
         Tool.TITLES -> PanelShell(title, null, onDone) { TitlesPanel(vm) }
         Tool.ATMOSPHERE -> PanelShell(title, reset, onDone) { AtmospherePanel(vm) }
+        Tool.SKY -> PanelShell(title, reset, onDone) { SkyPanel(vm) }
+        Tool.DEPTH -> PanelShell(title, reset, onDone) { DepthPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

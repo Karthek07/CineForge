@@ -71,6 +71,21 @@ data class GradeParams(
     val embers: Float = 0f,
     val fog: Float = 0f,
     val leak: Float = 0f,
+    /** Sky replacement: 0 off, 1 golden hour, 2 clear blue, 3 storm, 4 night, 5 pink dusk, 6 your photo. */
+    val skyType: Int = 0,
+    val skyAmt: Float = 1f,
+    val skyImage: String? = null,
+    /** How much the new sky's light tints the scene below it (0..1). */
+    val skyRelight: Float = 0.35f,
+    /** Depth (AI): fog by distance, lens blur by distance from the focus depth, 2.5D parallax, dolly zoom. */
+    val depthFog: Float = 0f,
+    val depthBlur: Float = 0f,
+    val depthFocus: Float = 0.85f,
+    val parX: Float = 0f,
+    val parY: Float = 0f,
+    val dolly: Float = 0f,
+    /** Display transform: 0 standard, 1 ACES filmic, 2 film highlight roll-off. */
+    val toneMap: Int = 0,
     val hslHue: List<Float> = List(8) { 0f },
     val hslSat: List<Float> = List(8) { 0f },
     val hslLum: List<Float> = List(8) { 0f },

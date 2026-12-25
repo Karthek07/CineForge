@@ -218,6 +218,17 @@ fun PrimariesPanel(vm: EditorViewModel) {
     val p = vm.params
     var hueTab by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+        Text("Colour management", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Standard", p.toneMap == 0) { vm.update(vm.params.copy(toneMap = 0)) }
+            Pill("ACES filmic", p.toneMap == 1) { vm.update(vm.params.copy(toneMap = 1)) }
+            Pill("Film roll-off", p.toneMap == 2) { vm.update(vm.params.copy(toneMap = 2)) }
+        }
+        Text(when (p.toneMap) {
+            1 -> "ACES filmic display transform: bright skies and lights roll off like film instead of clipping, with richer contrast. HDR exports keep their full range."
+            2 -> "Mids untouched; only highlights get a soft film shoulder. Rescues bright skies without changing the look."
+            else -> "Plain Rec.709. Grade by eye; highlights can clip."
+        }, fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             PrimaryWheel("Lift", p.lift) { vm.update(vm.params.copy(lift = it)) }
             PrimaryWheel("Gamma", p.gamma) { vm.update(vm.params.copy(gamma = it)) }

@@ -3403,6 +3403,42 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- depth moves / sky
+    val depthAvailable: Boolean get() = com.cineforge.app.engine.LiveDepth.available(ctx)
+
+    /** One-tap camera moves made from AI depth, as keyframes over the clip (edit them in Keyframes → Graph). */
+    fun depthMove(kind: Int) {
+        val p = project ?: return
+        if (!depthAvailable) { message = "The depth AI model isn't in this build."; return }
+        val c = selectedClip?.takeIf { p.clips.any { x -> x.id == it.id } } ?: p.clips.firstOrNull { playheadInside(it) } ?: run { message = "Put the playhead on a clip first."; return }
+        val a = c.startMs * 1000L; val b = c.sourceUsAt(c.lengthMs)
+        fun tr(id: String, v0: Float, v1: Float) = KeyTrack(id, listOf(Keyframe(a, v0, Ease.SMOOTH), Keyframe(b, v1, Ease.SMOOTH)))
+        val ids = setOf("parX", "parY", "dolly", "depthFocus")
+        val (tracks, base) = when (kind) {
+            0 -> listOf(tr("parX", -1f, 1f)) to null                                    // slide: orbit feel
+            1 -> listOf(tr("parY", 1f, -1f)) to null                                    // rise
+            2 -> listOf(tr("dolly", 0f, 1f)) to null                                    // vertigo: background grows
+            3 -> listOf(tr("dolly", 1f, 0f)) to null                                    // reverse vertigo
+            4 -> listOf(tr("depthFocus", 0.92f, 0.2f)) to { g: GradeParams -> g.copy(depthBlur = maxOf(g.depthBlur, 0.5f)) }   // rack focus near → far
+            else -> emptyList<KeyTrack>() to null
+        }
+        val keep = c.keyframes.filter { it.id !in ids }
+        val g0 = c.grade ?: inheritedGrade(c)
+        val g = (base?.invoke(g0) ?: g0).let { if (kind == 5) it.copy(parX = 0f, parY = 0f, dolly = 0f, depthBlur = 0f) else it }
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = keep + tracks, grade = if (base != null || kind == 5 || c.grade != null) g else c.grade))
+        selection = Selection.Clip(c.id)
+        message = when (kind) {
+            5 -> "Depth moves removed from this clip."
+            else -> "Added to clip ${p.clips.indexOf(c) + 1}. The first preview frames compute depth; shape the move in Keyframes → Graph."
+        }
+    }
+
+    fun setSkyImage(uri: Uri) {
+        persist(uri)
+        update(params.copy(skyType = 6, skyImage = uri.toString()))
+    }
+
     // ---------------------------------------------------------------- multicam
     var mcBusy by mutableStateOf<String?>(null)
         private set
