@@ -78,6 +78,56 @@ class PowersTest {
             TestKit.log("${if (d >= 1.0) "OK  " else "FAIL"} export powers cinema: change=${"%.2f".format(d)} in ${(System.currentTimeMillis() - t0) / 1000}s")
         } catch (e: Throwable) { failures.add("cinema export: ${e.message}"); TestKit.log("ERR  export powers cinema: ${e.message}") }
 
+        // New powers: freeze the world, dust, clones; locked to the scene; touch-up brush.
+        step("lock to the scene", 300, busy, { if (vm.project!!.clips[0].powers?.lock != true || vm.project!!.clips[0].powers?.cam == null) "not locked / no camera track" else null }) {
+            vm.testSetPosition(500L); vm.lockToScene(true)
+        }
+        step("portal locked to the scene", 60, busy, { if (vm.project!!.clips[0].powers?.events?.lastOrNull()?.f0 != true) "portal not in scene coordinates" else null }) {
+            vm.testSetPosition(600L); vm.addPower(PowerEvent.PORTAL, 0, 1, 30f, 1f, 0.3f)
+        }
+        step("freeze the world", 120, busy, { if (vm.project!!.clips[0].powers?.events?.lastOrNull()?.let { it.kind == PowerEvent.FREEZE && it.image != null && it.image2 != null } != true) "no frozen frame" else null }) {
+            vm.testSetPosition(1800L); vm.addPower(PowerEvent.FREEZE, 0, 0, 1.5f)
+        }
+        step("disintegrate to dust", 60, busy, { if (vm.project!!.clips[0].powers?.events?.lastOrNull()?.kind != PowerEvent.DUST) "dust not added" else null }) {
+            vm.testSetPosition(3000L); vm.addPower(PowerEvent.DUST, 0, 0, 1f)
+        }
+        step("clone army", 60, busy, { if (vm.project!!.clips[0].powers?.events?.lastOrNull()?.kind != PowerEvent.CLONES) "clones not added" else null }) {
+            vm.testSetPosition(200L); vm.addPower(PowerEvent.CLONES, 0, 0, 3f, 1f, 4f)
+        }
+        step("touch-up brush", 10, { false }, { if (vm.project!!.clips[0].powers?.fixes?.isNotEmpty() != true) "no touch-up saved" else null }) {
+            vm.testSetPosition(1000L); vm.setShowSelection(true)
+            vm.fixAdd = true; vm.fixStrokes.add(floatArrayOf(0.5f, 0.5f, 0.05f)); vm.fixStrokes.add(floatArrayOf(0.52f, 0.5f, 0.05f)); vm.saveFix(2f)
+            vm.setShowSelection(false)
+        }
+        try {
+            var comp: androidx.media3.transformer.Composition? = null
+            TestKit.main { vm.setCinemaFx(false); vm.testReleasePreview(); comp = vm.testComposition(360) }
+            val f = try { TestKit.export(comp ?: error("no composition"), "powers2") } finally { TestKit.main { vm.testRestorePreview() } }
+            for (us in longArrayOf(1_000_000L, 2_200_000L, 3_500_000L)) {
+                val a = TestKit.frame(u1, us); val b = TestKit.frame(Uri.fromFile(f), us)
+                TestKit.save(b, "powers2_${us / 1000}")
+                val d = TestKit.diff(a, b)
+                if (d < 1.0) failures.add("powers2 export at ${us / 1000} ms looks like the source ($d)")
+                TestKit.log("${if (d >= 1.0) "OK  " else "FAIL"} export powers2 @${us / 1000}ms: change=${"%.2f".format(d)}")
+            }
+        } catch (e: Throwable) { failures.add("powers2 export: ${e.message}"); TestKit.log("ERR  export powers2: ${e.message}") }
+
+        // Auto captions on synthetic speech ("hello world, this is a test of automatic captions").
+        runCatching { TestKit.ctx.assets.open("speech.mp4").close() }.onSuccess {
+            val sp = TestKit.asset("speech.mp4")
+            step("speech model download", 600, { vm.captionBusy != null }, { if (!vm.captionsReady) "model not ready" else null }) { vm.downloadCaptionModel() }
+            if (vm.captionsReady) {
+                val segs = com.cineforge.app.engine.Captions.transcribe(TestKit.ctx, sp.toString(), 0L, 6000L, "en", {})
+                val txt = segs.joinToString(" | ") { "${it.startMs}-${it.endMs}: ${it.text}" }
+                TestKit.log("captions: $txt")
+                val low = txt.lowercase()
+                if (!(low.contains("hello") || low.contains("test") || low.contains("caption"))) failures.add("captions don't match the speech: $txt")
+                TestKit.main { vm.createProject(listOf(sp), Project.ASPECT_16_9) }
+                TestKit.waitFor(60) { vm.project?.clips?.size == 1 && vm.project?.clips?.first()?.uri == sp.toString() }
+                step("make captions", 600, { vm.captionBusy != null }, { if (vm.captionCount == 0) "no captions added" else null }) { vm.makeCaptions("en", "bold") }
+            }
+        }.onFailure { TestKit.log("(no speech asset: captions not tested)") }
+
         // Genre trailer (needs more footage than two 4 s takes: add copies).
         TestKit.main { vm.addClips(listOf(u1, u2, u1, u2, u1, u2)) }
         TestKit.waitFor(60) { vm.project!!.clips.size >= 8 }

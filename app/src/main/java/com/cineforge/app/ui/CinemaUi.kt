@@ -279,3 +279,27 @@ fun MoviePanel(vm: EditorViewModel) {
         Text("Takes about a minute (longer with many clips). Everything stays editable afterwards.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
     }
 }
+
+
+/** Paint layer for touching up the superpowers' selection (green = add, red = take away). */
+@Composable
+fun FixPaintLayer(vm: EditorViewModel, aspect: Float) {
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize().pointerInput(aspect) {
+        fun frame(): androidx.compose.ui.geometry.Rect {
+            val bw = size.width.toFloat(); val bh = size.height.toFloat()
+            val (fw, fh) = if (bw / bh > aspect) bh * aspect to bh else bw to bw / aspect
+            return androidx.compose.ui.geometry.Rect((bw - fw) / 2f, (bh - fh) / 2f, (bw + fw) / 2f, (bh + fh) / 2f)
+        }
+        fun add(o: androidx.compose.ui.geometry.Offset) {
+            val r = frame()
+            vm.fixStrokes.add(floatArrayOf(((o.x - r.left) / r.width).coerceIn(0f, 1f), ((o.y - r.top) / r.height).coerceIn(0f, 1f), vm.fixBrush))
+        }
+        detectDragGestures(onDragStart = { add(it) }) { ch, _ -> ch.consume(); add(ch.position) }
+    }) {
+        val bw = size.width; val bh = size.height
+        val (fw, fh) = if (bw / bh > aspect) bh * aspect to bh else bw to bw / aspect
+        val l = (bw - fw) / 2f; val t = (bh - fh) / 2f
+        val col = if (vm.fixAdd) androidx.compose.ui.graphics.Color(0x6630FF60) else androidx.compose.ui.graphics.Color(0x66FF3030)
+        for (s in vm.fixStrokes) drawCircle(col, s[2] * fh, androidx.compose.ui.geometry.Offset(l + s[0] * fw, t + s[1] * fh))
+    }
+}

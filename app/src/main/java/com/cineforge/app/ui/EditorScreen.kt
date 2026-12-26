@@ -478,6 +478,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
             if (tool == Tool.REMOVE || tool == Tool.CINEMAGRAPH || tool == Tool.TWINS) RemovePaintLayer(vm, frameAspect)
+            if (tool == Tool.POWERS && vm.fixPainting) FixPaintLayer(vm, frameAspect)
             if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS || tool == Tool.DIOPTER || tool == Tool.VFX || tool == Tool.FLARES || tool == Tool.EXPLOSION || tool == Tool.POWERS)) PointPickLayer(vm, frameAspect)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
@@ -730,6 +731,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Fire & sparks", Glyph.EFFECTS) { onTool(Tool.VFX) },
                         ToolItem("Explosions & guns", Glyph.EFFECTS) { onTool(Tool.EXPLOSION) },
                         ToolItem("Superpowers", Glyph.EFFECTS, enabled = v) { onTool(Tool.POWERS) },
+                        ToolItem("Auto captions", Glyph.CINEMA) { onTool(Tool.CAPTIONS) },
                         ToolItem("Lens flares", Glyph.LENS) { onTool(Tool.FLARES) },
                         ToolItem("Hyperlapse", Glyph.SPEED, enabled = v) { onTool(Tool.HYPERLAPSE) },
                         ToolItem("3D titles", Glyph.CINEMA) { onTool(Tool.TRACKED_TITLE) },
@@ -859,6 +861,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Fire & sparks", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.VFX) },
                             ToolItem("Explosions & guns", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.EXPLOSION) },
                             ToolItem("Superpowers", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.POWERS) },
+                            ToolItem("Auto captions", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.CAPTIONS) },
                             ToolItem("Lens flares", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FLARES) },
                             ToolItem("Hyperlapse", Glyph.SPEED, enabled = hasClips) { onTool(Tool.HYPERLAPSE) },
                             ToolItem("3D titles", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRACKED_TITLE) },
@@ -1072,6 +1075,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.SELFTEST -> PanelShell(title, null, onDone) { SelfTestPanel(vm) }
         Tool.EXPLOSION -> PanelShell(title, null, onDone) { ExplosionPanel(vm) }
         Tool.POWERS -> PanelShell(title, null, onDone) { PowersPanel(vm) }
+        Tool.CAPTIONS -> PanelShell(title, null, onDone) { CaptionsPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

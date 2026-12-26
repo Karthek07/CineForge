@@ -643,8 +643,25 @@ internal class CineGradeShaderProgram(
             f("uStormSeed", fl.seed)
             vec("uHaze", p.haze, p.neon, p.hazeTint, 0f)
             f("uLensRain", p.lensRain)
-            vec("uVfxA", p.vfxType.toFloat(), p.vfxX, 1f - p.vfxY, p.vfxSize)
-            vec("uVfxB", p.vfx2Type.toFloat(), p.vfx2X, 1f - p.vfx2Y, p.vfx2Size)
+            // Locked to the scene: the points move with the camera (track from the clip's superpowers).
+            val lockPw = clipId?.let { holder.anim[it] }?.let { an -> an.powers?.takeIf { it.p.lock && it.cam != null }?.let { an to it } }
+            fun locked(x: Float, y: Float): FloatArray {
+                val (an, rt) = lockPw ?: return floatArrayOf(x, y)
+                val s0 = an.timing.sourceUs(presentationTimeUs)
+                val h0 = Powers.camAt(rt.cam, rt.p.lockAtUs) ?: return floatArrayOf(x, y)
+                val h1 = Powers.camAt(rt.cam, s0) ?: return floatArrayOf(x, y)
+                // frame → source (fitted) → first frame → now → frame
+                val fa = an.canvasW / an.canvasH; val sa = an.srcW / an.srcH
+                val dw: Float; val dh: Float
+                if (sa > fa) { dw = 1f; dh = fa / sa } else { dh = 1f; dw = sa / fa }
+                val sx = (x - (1f - dw) / 2f) / dw; val sy = (y - (1f - dh) / 2f) / dh
+                val f0 = Geometry.apply(Geometry.inv(h0), sx.toDouble(), sy.toDouble())
+                val q = Geometry.apply(h1, f0[0], f0[1])
+                return floatArrayOf((q[0] * dw + (1f - dw) / 2f).toFloat(), (q[1] * dh + (1f - dh) / 2f).toFloat())
+            }
+            val va = locked(p.vfxX, p.vfxY); val vb = locked(p.vfx2X, p.vfx2Y)
+            vec("uVfxA", p.vfxType.toFloat(), va[0], 1f - va[1], p.vfxSize)
+            vec("uVfxB", p.vfx2Type.toFloat(), vb[0], 1f - vb[1], p.vfx2Size)
             vec("uVfxAmt", if (p.vfxType > 0) p.vfxAmt else 0f, if (p.vfx2Type > 0) p.vfx2Amt else 0f, 0f, 0f)
             val sh = Shake.at(presentationTimeUs / 1_000_000f, p.shakeType, p.shake)
             vec("uShake", sh.dx, sh.dy, sh.rot, sh.zoom)

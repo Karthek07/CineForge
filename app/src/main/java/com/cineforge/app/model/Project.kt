@@ -225,7 +225,19 @@ data class ClipPowers(
     /** Plate canvas in first-frame coordinates (x0, y0, x1, y1; the frame is 0..1). */
     val plateBox: List<Float> = listOf(0f, 0f, 1f, 1f),
     val events: List<PowerEvent> = emptyList(),
+    /** Hand touch-ups of the AI selection. */
+    val fixes: List<MaskFix> = emptyList(),
+    /** Effects stay locked to the scene (camera track [cam]); [lockAtUs] = when the grade effects were placed. */
+    val lock: Boolean = false,
+    val lockAtUs: Long = 0L,
 )
+
+/**
+ * A brush touch-up of the selection around [atUs] (± [holdUs]). Strokes are x, y, r triples: relative to the
+ * target's box (follow it) when [rel], else first-frame coordinates (follow the camera) or source coordinates.
+ */
+@Serializable
+data class MaskFix(val atUs: Long, val holdUs: Long, val add: Boolean, val strokes: List<Float>, val rel: Boolean = false, val f0: Boolean = false)
 
 /** One power at a source time [atUs] (µs) lasting [durUs]. */
 @Serializable
@@ -241,10 +253,19 @@ data class PowerEvent(
     val x: Float = 0.5f,
     val y: Float = 0.55f,
     val size: Float = 0.32f,
-    /** Portal: what's on the other side (image uri). */
+    /** Portal: what's on the other side (image uri). Freeze: the still frame. */
     val image: String? = null,
+    /** Freeze: the target's mask in the still frame. */
+    val image2: String? = null,
+    /** Position (x, y) is in first-frame coordinates: it stays put in the scene as the camera moves. */
+    val f0: Boolean = false,
 ) {
-    companion object { const val REMOVE = 1; const val CLOAK = 2; const val TELEPORT = 3; const val TRAILS = 4; const val PORTAL = 5 }
+    companion object {
+        const val REMOVE = 1; const val CLOAK = 2; const val TELEPORT = 3; const val TRAILS = 4; const val PORTAL = 5
+        const val FREEZE = 6; const val DUST = 7; const val CLONES = 8
+        /** Powers that take the target away (need the clean background). */
+        fun needsPlate(k: Int) = k == REMOVE || k == CLOAK || k == TELEPORT || k == FREEZE || k == DUST
+    }
 }
 
 /** Mastering: target loudness (LUFS), measured make-up gain, peak ceiling (dBTP), dialogue EQ. */

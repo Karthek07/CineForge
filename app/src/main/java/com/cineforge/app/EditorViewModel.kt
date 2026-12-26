@@ -3593,10 +3593,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
         val at = c.sourceUsAt(local)
         val E = com.cineforge.app.model.PowerEvent
-        val needPlate = kind == E.REMOVE || kind == E.CLOAK || kind == E.TELEPORT
-        val pp = if (kind == E.PORTAL) toSource(c, portalPos[0], portalPos[1]) else floatArrayOf(0.5f, 0.55f)
-        val ev = com.cineforge.app.model.PowerEvent(kind, if (kind == E.REMOVE) c.startMs * 1000L else at, (durSec * 1e6f).toLong(),
-            style, color, strength, pp[0], pp[1], size, if (kind == E.PORTAL) portalImage else null)
+        val needPlate = E.needsPlate(kind)
+        var pp = if (kind == E.PORTAL) toSource(c, portalPos[0], portalPos[1]) else floatArrayOf(0.5f, 0.55f)
+        var ppF0 = false
+        // Locked to the scene: the portal is placed in first-frame coordinates, so it stays put as the camera moves.
+        c.powers?.takeIf { it.lock && it.cam != null }?.let { pw0 ->
+            if (kind == E.PORTAL) com.cineforge.app.engine.Powers.loadCam(File(pw0.cam!!))?.let { cam ->
+                com.cineforge.app.engine.Powers.camAt(cam, at)?.let { h ->
+                    val f = com.cineforge.app.engine.Geometry.apply(com.cineforge.app.engine.Geometry.inv(h), pp[0].toDouble(), pp[1].toDouble())
+                    pp = floatArrayOf(f[0].toFloat(), f[1].toFloat()); ppF0 = true
+                }
+            }
+        }
+        var ev = com.cineforge.app.model.PowerEvent(kind, if (kind == E.REMOVE) c.startMs * 1000L else at, (durSec * 1e6f).toLong(),
+            style, color, strength, pp[0], pp[1], size, if (kind == E.PORTAL) portalImage else null, f0 = ppF0)
         val cur = c.powers
         val fresh = cur == null || cur.target != powerTarget || (powerTarget != 0 && powerTapNew)
         val tapSrc = tap?.let { toSource(c, it[0], it[1]) }
@@ -3634,6 +3644,32 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     pw = pw.copy(plate = pl.plate.absolutePath, cam = pl.cam?.absolutePath, plateBox = pl.box)
                 }
+                if (kind == E.FREEZE) {
+                    // The still: the frame at the playhead and where the target is in it.
+                    powerBusy = "Freezing the moment…"
+                    val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
+                    val files = withContext(Dispatchers.Default) {
+                        val r = android.media.MediaMetadataRetriever()
+                        val bmp = try {
+                            r.setDataSource(ctx, Uri.parse(c.uri))
+                            val sw = if (c.width > 0) c.width else 1920; val sh = if (c.height > 0) c.height else 1080
+                            val k = minOf(1f, 3840f / maxOf(sw, sh))
+                            r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST, (sw * k).toInt(), (sh * k).toInt()) ?: error("couldn't read the frame")
+                        } finally { r.release() }
+                        val small = Bitmap.createScaledBitmap(bmp, 640, (640 * bmp.height / bmp.width).coerceAtLeast(16), true)
+                        val mt = if (pw.target != 2 && com.cineforge.app.engine.Matting.available(ctx)) com.cineforge.app.engine.Matting(ctx) else null
+                        val m = if (mt != null) mt.alpha(small, 0.5f, passes = 3).also { a ->
+                            if (pw.target == 1) com.cineforge.app.engine.Powers.boxAt(box, at)?.let { b -> com.cineforge.app.engine.Powers.gate(a, small.width, small.height, b) } }
+                        else com.cineforge.app.engine.Powers.maskFor(ctx, small, pw.target, com.cineforge.app.engine.Powers.boxAt(box, at), false)
+                        val px = IntArray(m.size) { i -> val v = (m[i].coerceIn(0f, 1f) * 255).toInt(); (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+                        val mb = Bitmap.createBitmap(px, small.width, small.height, Bitmap.Config.ARGB_8888); small.recycle()
+                        val st = System.currentTimeMillis()
+                        val fi = File(dir, "freeze_$st.jpg").also { f -> f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) } }; bmp.recycle()
+                        val fm = File(dir, "freeze_mask_$st.png").also { f -> f.outputStream().use { mb.compress(Bitmap.CompressFormat.PNG, 100, it) } }; mb.recycle()
+                        fi to fm
+                    }
+                    ev = ev.copy(image = files.first.absolutePath, image2 = files.second.absolutePath)
+                }
                 val now = project ?: return@launch
                 val evs = (now.clips.firstOrNull { it.id == c.id }?.powers?.events ?: pw.events).let { old ->
                     if (kind == E.REMOVE) old.filter { it.kind != E.REMOVE } + ev else old + ev
@@ -3644,7 +3680,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     E.CLOAK -> if (style == 1) "Cloak on from the playhead: light bends around them." else if (style == 2) "They reappear at the playhead." else "They vanish from the playhead."
                     E.TELEPORT -> if (style == 0) "Teleport out at the playhead (energy builds up first)." else "Teleport in at the playhead."
                     E.TRAILS -> "Speed trails for ${"%.1f".format(durSec)}s from the playhead."
-                    else -> "Portal opens at the playhead."
+                    E.FREEZE -> "The world freezes at the playhead for ${"%.1f".format(durSec)}s; only they keep moving."
+                    E.DUST -> "They crumble to dust from the playhead."
+                    E.CLONES -> "${size.toInt()} clones join them from the playhead."
+                    else -> if (ppF0) "Portal opens at the playhead, locked to the scene." else "Portal opens at the playhead."
                 }
             } catch (e: Throwable) {
                 CrashLog.error("powers", e); message = "Couldn't add it: ${e.message ?: e.javaClass.simpleName}"
@@ -3698,6 +3737,151 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Throwable) { CrashLog.error("lama", e); message = "Couldn't download it: ${e.message ?: e.javaClass.simpleName}" }
             finally { lamaProgress = null }
         }
+    }
+
+    // ------------------------------------------------ auto captions
+    var captionBusy by mutableStateOf<String?>(null)
+        private set
+    val captionsReady: Boolean get() = com.cineforge.app.engine.Captions.ready(ctx)
+    val captionCount: Int get() = project?.overlays?.count { it.clip.name == "Caption" } ?: 0
+
+    fun downloadCaptionModel() {
+        if (captionBusy != null) return
+        captionBusy = "Downloading the speech model…"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { com.cineforge.app.engine.Captions.download(ctx) { f -> captionBusy = "Downloading the speech model… ${(f * 100).toInt()}%" } }
+                message = "Speech model ready: captions now work offline."
+            } catch (e: Throwable) { CrashLog.error("captions", e); message = "Couldn't download it: ${e.message ?: e.javaClass.simpleName}" }
+            finally { captionBusy = null }
+        }
+    }
+
+    /**
+     * Listens to the clips' sound (and voice layers) and adds timed captions on the overlay track.
+     * [language] null = detect; [style] "", "cinema" or "bold". Earlier auto captions are replaced.
+     */
+    fun makeCaptions(language: String?, style: String) {
+        val p = project ?: return
+        if (captionBusy != null) return
+        if (!com.cineforge.app.engine.Captions.ready(ctx)) { message = "Get the speech model first (once, ~80 MB)."; return }
+        if (player.isPlaying) player.pause()
+        captionBusy = "Listening…"
+        viewModelScope.launch {
+            try {
+                class Src(val uri: String, val fromMs: Long, val toMs: Long, val at: Long, val speed: Float)
+                val srcs = ArrayList<Src>()
+                p.clips.forEachIndexed { i, c -> if (!c.isImage && c.hasAudio && c.volume > 0.01f) srcs += Src(c.uri, c.startMs, c.endMs, p.clipStartMs(i), c.speed) }
+                p.audio.filter { it.kind == AudioClip.KIND_VOICE }.forEach { a -> srcs += Src(a.uri, a.startMs, a.endMs, a.offsetMs, 1f) }
+                if (srcs.isEmpty()) { message = "Nothing with sound to caption."; return@launch }
+                val timed = ArrayList<com.cineforge.app.engine.Captions.Segment>()
+                srcs.forEachIndexed { i, s ->
+                    val segs = withContext(Dispatchers.Default) {
+                        com.cineforge.app.engine.Captions.transcribe(ctx, s.uri, s.fromMs, s.toMs, language, { f -> captionBusy = "Listening… ${((i + f) * 100 / srcs.size).toInt()}%" })
+                    }
+                    for (g in com.cineforge.app.engine.Captions.lines(segs)) {
+                        val a = s.at + ((g.startMs - s.fromMs) / s.speed).toLong(); val b = s.at + ((g.endMs - s.fromMs) / s.speed).toLong()
+                        if (b > a + 150) timed += com.cineforge.app.engine.Captions.Segment(a, b, g.text)
+                    }
+                }
+                if (timed.isEmpty()) { message = "No speech found."; return@launch }
+                captionBusy = "Writing ${timed.size} captions…"
+                val fa = frameAspect(p)
+                val ovs = withContext(Dispatchers.Default) {
+                    timed.sortedBy { it.startMs }.map { g ->
+                        val f = com.cineforge.app.engine.Titles.render(ctx, com.cineforge.app.engine.Titles.Style.CAPTION, g.text, style, fa, 1920)
+                        val len = (g.endMs - g.startMs).coerceAtLeast(400L)
+                        OverlayClip(clip = VideoClip(uri = Uri.fromFile(f).toString(), name = "Caption", sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
+                            startMs = 0L, endMs = len, width = 1920, height = (1920 / fa).toInt(), isImage = true, hasAudio = false, transform = ClipTransform(autoFill = false)),
+                            offsetMs = g.startMs, layer = 1, anim = com.cineforge.app.model.OverlayAnim(inType = 1, inMs = 120L, outType = 1, outMs = 120L))
+                    }
+                }
+                val now = project ?: return@launch
+                commit(now.copy(overlays = now.overlays.filter { it.clip.name != "Caption" } + ovs))
+                message = "${ovs.size} captions added. Remove or edit any on the overlay track; tap Make captions again to redo them."
+            } catch (e: Throwable) { CrashLog.error("captions", e); message = "Captions didn't work: ${e.message ?: e.javaClass.simpleName}" }
+            finally { captionBusy = null }
+        }
+    }
+
+    fun removeCaptions() {
+        val p = project ?: return
+        commit(p.copy(overlays = p.overlays.filter { it.clip.name != "Caption" })); message = "Captions removed."
+    }
+
+    // ------------------------------------------------ locked to the scene
+    /** Tracks the camera through the clip so portals, fire, sparks and explosions stay put in the scene. */
+    fun lockToScene(on: Boolean = true) {
+        val p = project ?: return
+        val c = shotClip() ?: return
+        if (c.isImage) { message = "Put the playhead on a video clip."; return }
+        if (!on) { commit(p.mapClip(c.id) { it.copy(powers = it.powers?.copy(lock = false)) }); message = "Effects follow the frame again."; return }
+        if (powerBusy != null) return
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val at = c.sourceUsAt(local)
+        powerBusy = "Getting ready…"
+        viewModelScope.launch {
+            try {
+                var pw = c.powers ?: com.cineforge.app.model.ClipPowers(target = powerTarget)
+                if (pw.cam == null) {
+                    val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
+                    val f = withContext(Dispatchers.Default) {
+                        val t = com.cineforge.app.engine.Powers.trackCamera(ctx, c, box, { powerBusy = it }, { false })
+                        File(File(ctx.filesDir, "powers").also { it.mkdirs() }, "cam_${System.currentTimeMillis()}.bin").also { com.cineforge.app.engine.Powers.saveCam(t, it) }
+                    }
+                    pw = pw.copy(cam = f.absolutePath)
+                }
+                val now = project ?: return@launch
+                commit(now.mapClip(c.id) { it.copy(powers = (it.powers ?: pw).copy(cam = pw.cam, lock = true, lockAtUs = at)) })
+                message = "Locked to the scene: fire, sparks, explosions and new portals now stay put as the camera moves (place them, then lock)."
+            } catch (e: Throwable) { CrashLog.error("powers", e); message = "Couldn't track the camera: ${e.message ?: e.javaClass.simpleName}" }
+            finally { powerBusy = null }
+        }
+    }
+
+    // ------------------------------------------------ touch-up brush
+    val fixStrokes = androidx.compose.runtime.mutableStateListOf<FloatArray>()
+    var fixAdd by mutableStateOf(true)
+    var fixBrush by androidx.compose.runtime.mutableFloatStateOf(0.03f)
+    var fixPainting by mutableStateOf(false)
+    var showSelection by mutableStateOf(false)
+        private set
+
+    fun setShowSelection(on: Boolean) { showSelection = on; holder.showPowerMask = on; redraw() }
+
+    /** Saves the painted touch-up for this moment (± [holdSec]; a negative value = the whole clip). */
+    fun saveFix(holdSec: Float) {
+        val p = project ?: return
+        val c = shotClip() ?: return
+        val pw = c.powers ?: run { message = "Add a power first, then touch up its selection."; return }
+        if (fixStrokes.isEmpty()) { message = "Paint on the picture first."; return }
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val at = c.sourceUsAt(local)
+        val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
+        val cam = pw.cam?.let { com.cineforge.app.engine.Powers.loadCam(File(it)) }
+        val b = box?.let { bt -> bt.indexAt(at).takeIf { it >= 0 }?.let { i -> floatArrayOf(bt.cx[i], bt.cy[i], bt.h[i].coerceAtLeast(0.02f)) } }
+        val hm = if (b == null) com.cineforge.app.engine.Powers.camAt(cam, at)?.let { com.cineforge.app.engine.Geometry.inv(it) } else null
+        val fa = frameAspect(p)
+        val sa = if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height else fa
+        val dh = if (sa > fa) fa / sa else 1f
+        val out = ArrayList<Float>()
+        for (st in fixStrokes) {
+            val q = toSource(c, st[0], st[1]); val r = st[2] / dh
+            if (b != null) { out += (q[0] - b[0]) / b[2]; out += (q[1] - b[1]) / b[2]; out += r / b[2] }
+            else if (hm != null) { val f = com.cineforge.app.engine.Geometry.apply(hm, q[0].toDouble(), q[1].toDouble()); out += f[0].toFloat(); out += f[1].toFloat(); out += r }
+            else { out += q[0]; out += q[1]; out += r }
+        }
+        val hold = if (holdSec < 0) Long.MAX_VALUE / 4 else (holdSec * 1e6f).toLong()
+        val fix = com.cineforge.app.model.MaskFix(at, hold, fixAdd, out, rel = b != null, f0 = b == null && hm != null)
+        commit(p.mapClip(c.id) { it.copy(powers = pw.copy(fixes = pw.fixes + fix)) })
+        fixStrokes.clear()
+        message = (if (fixAdd) "Added to the selection" else "Taken out of the selection") + (if (holdSec < 0) " for the whole clip." else " around this moment.") + (if (b != null) " It follows them." else "")
+    }
+
+    fun clearFixes() {
+        val p = project ?: return
+        val c = shotClip() ?: return
+        commit(p.mapClip(c.id) { it.copy(powers = it.powers?.copy(fixes = emptyList())) }); message = "Touch-ups removed."
     }
 
     fun undoLastPower() {

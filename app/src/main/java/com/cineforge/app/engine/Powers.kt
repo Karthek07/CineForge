@@ -59,7 +59,7 @@ import kotlin.math.roundToInt
 
 /** Loaded data for a clip's powers (what the GPU effect needs on every frame). */
 class PowerRuntime(val p: ClipPowers, val box: BoxTrack?, val cam: PlaneTrack?) {
-    val needsPlate: Boolean get() = p.events.any { it.kind == PowerEvent.REMOVE || it.kind == PowerEvent.CLOAK || it.kind == PowerEvent.TELEPORT }
+    val needsPlate: Boolean get() = p.events.any { PowerEvent.needsPlate(it.kind) }
 }
 
 /**
@@ -104,7 +104,7 @@ object Powers {
     }.getOrNull()
 
     fun runtime(p: ClipPowers?): PowerRuntime? {
-        if (p == null || p.events.isEmpty()) return null
+        if (p == null || (p.events.isEmpty() && !p.lock)) return null
         val box = p.track?.let { BoxTrack.load(File(it)) }
         val cam = p.cam?.let { loadCam(File(it)) }
         return PowerRuntime(p, box, cam)
@@ -387,6 +387,57 @@ object Powers {
         }
     }
 
+    /** The camera's movement through [c] (first frame → each frame), for effects locked to the scene. */
+    fun trackCamera(ctx: Context, c: VideoClip, box: BoxTrack?, progress: (String) -> Unit, cancelled: () -> Boolean): PlaneTrack {
+        check(OpenCVLoader.initLocal())
+        val fromUs = c.startMs * 1000L; val toUs = c.endMs * 1000L
+        val times = ArrayList<Long>(); val hs = ArrayList<DoubleArray>()
+        var prev: Mat? = null
+        var acc = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        try {
+            VideoFrames.decode(ctx, Uri.parse(c.uri), fromUs, toUs, 640, color = false, isCancelled = cancelled) { t, gray ->
+                val gw = gray.cols().toDouble(); val gh = gray.rows().toDouble()
+                prev?.let { p -> step(p, gray, boxAt(box, t))?.let { acc = Geometry.mul(it, acc) }; p.release() }
+                prev = gray
+                val nm = doubleArrayOf(acc[0], acc[1] * gh / gw, acc[2] / gw, acc[3] * gw / gh, acc[4], acc[5] / gh, acc[6] * gw, acc[7] * gh, acc[8])
+                times.add(t); hs.add(DoubleArray(9) { nm[it] / nm[8] })
+                if (times.size % 10 == 0) progress("Following the camera… ${(100f * (t - fromUs) / max(1L, toUs - fromUs)).toInt()}%")
+            }
+        } catch (e: VideoFrames.Cancelled) { throw Cancelled() } finally { prev?.release() }
+        val order = times.indices.sortedBy { times[it] }
+        return PlaneTrack(order.map { times[it] }, order.flatMap { i -> hs[i].map { it.toFloat() } })
+    }
+
+    /** First frame → frame at [us] (normalised), or null (locked-off / no track). */
+    fun camAt(cam: PlaneTrack?, us: Long): DoubleArray? = cam?.let { PlaneTracker.at(it, us) }
+
+    /** Paints the touch-ups active at [s] into [m] (w × h, top row first). */
+    fun applyFixes(m: FloatArray, w: Int, h: Int, fixes: List<com.cineforge.app.model.MaskFix>, s: Long, box: BoxTrack?, cam: PlaneTrack?) {
+        for (f in fixes) {
+            val d = abs(s - f.atUs)
+            if (d > f.holdUs) continue
+            val fade = if (f.holdUs <= 0L) 1f else (1f - ((d.toFloat() / f.holdUs) - 0.7f).coerceAtLeast(0f) / 0.3f).coerceIn(0f, 1f)
+            val b = if (f.rel) box?.let { bt -> bt.indexAt(s).takeIf { it >= 0 }?.let { i -> floatArrayOf(bt.cx[i], bt.cy[i], bt.h[i]) } } else null
+            val hm = if (f.f0) camAt(cam, s) else null
+            var k = 0
+            while (k + 2 < f.strokes.size) {
+                var x = f.strokes[k]; var y = f.strokes[k + 1]; var r = f.strokes[k + 2]; k += 3
+                if (f.rel && b != null) { x = b[0] + x * b[2]; y = b[1] + y * b[2]; r *= b[2] }
+                else if (hm != null) { val q = Geometry.apply(hm, x.toDouble(), y.toDouble()); x = q[0].toFloat(); y = q[1].toFloat() }
+                val cx = x * w; val cy = y * h; val rr = r * h; val fr = rr * 1.25f
+                val x0 = (cx - fr).toInt().coerceAtLeast(0); val x1 = (cx + fr).toInt().coerceAtMost(w - 1)
+                val y0 = (cy - fr).toInt().coerceAtLeast(0); val y1 = (cy + fr).toInt().coerceAtMost(h - 1)
+                for (yy in y0..y1) for (xx in x0..x1) {
+                    val dd = hypot(xx - cx, yy - cy)
+                    val a = (if (dd <= rr) 1f else (1f - (dd - rr) / (fr - rr)).coerceIn(0f, 1f)) * fade
+                    if (a <= 0f) continue
+                    val i = yy * w + xx
+                    m[i] = if (f.add) max(m[i], a) else m[i] * (1f - a)
+                }
+            }
+        }
+    }
+
     /** prev → cur homography (px) of the background (the target's box left out). */
     private fun step(prev: Mat, cur: Mat, box: FloatArray?): DoubleArray? {
         val w = prev.cols(); val h = prev.rows()
@@ -421,8 +472,12 @@ object Powers {
     class State {
         var hide = 0f; var dissolve = false; var shimmer = 0f; var charge = 0f; var flash = 0f; var flashAge = 9f
         var trail = 0f; var trailStyle = 0; var col = COLORS[0]; var trailCol = COLORS[0]
-        var portal = 0f; var portalX = 0.5f; var portalY = 0.5f; var portalR = 0.3f; var portalImg: String? = null; var portalCol = COLORS[1]
-        val needsMask get() = hide > 0.001f || shimmer > 0.001f || charge > 0.001f || flash > 0.001f || trail > 0.001f || portal > 0.001f
+        var portal = 0f; var portalX = 0.5f; var portalY = 0.5f; var portalR = 0.3f; var portalImg: String? = null; var portalCol = COLORS[1]; var portalF0 = false
+        var freeze = 0f; var freezeAge = 0f; var freezeImg: String? = null; var freezeMask: String? = null; var freezeAt = 0L
+        var dust = 0f; var dustDir = 0
+        var clones = 0f; var cloneCount = 0
+        val needsMask get() = hide > 0.001f || shimmer > 0.001f || charge > 0.001f || flash > 0.001f || trail > 0.001f || portal > 0.001f ||
+            freeze > 0.001f || dust > 0.001f || clones > 0.001f
     }
 
     private fun ease(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3 - 2 * t) }
@@ -463,7 +518,19 @@ object Powers {
                 }
                 PowerEvent.PORTAL -> if (dt >= 0 && dt <= dur) {
                     val a = min(ease(dt / 0.9f), ease((dur - dt) / 0.6f))
-                    if (a > st.portal) { st.portal = a; st.portalX = e.x; st.portalY = e.y; st.portalR = e.size; st.portalImg = e.image; st.portalCol = COLORS[e.color % 5] }
+                    if (a > st.portal) { st.portal = a; st.portalX = e.x; st.portalY = e.y; st.portalR = e.size; st.portalImg = e.image; st.portalCol = COLORS[e.color % 5]; st.portalF0 = e.f0 }
+                }
+                PowerEvent.FREEZE -> if (dt >= 0 && dt <= dur && e.image != null) {
+                    st.freeze = 1f; st.freezeAge = dt; st.freezeImg = e.image; st.freezeMask = e.image2; st.freezeAt = e.atUs
+                }
+                PowerEvent.DUST -> if (dt >= 0) {
+                    val p = (dt / dur).coerceIn(0f, 1f)
+                    if (p > st.dust) { st.dust = p; st.dustDir = e.style }
+                    if (p >= 1f) st.hide = 1f
+                }
+                PowerEvent.CLONES -> if (dt >= 0 && dt <= dur) {
+                    val a = min(ease(dt / 0.6f), ease((dur - dt) / 0.4f))
+                    if (a > st.clones) { st.clones = a; st.cloneCount = e.size.roundToInt().coerceIn(2, 8) }
                 }
             }
         }
@@ -493,6 +560,8 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     private var gain = floatArrayOf(1f, 1f, 1f)
     private var centroid = floatArrayOf(0.5f, 0.5f, 0f)
     private var mw = 1; private var mh = 1
+    private var frozenTex = 0; private var frozenMaskTex = 0; private var frozenFile: String? = null
+    private val histTex = IntArray(4); private val histFbo = IntArray(4); private var hw = 0; private var hh = 0; private var histCur = 0
     @Volatile private var latestW = 0; @Volatile private var latestH = 0
     private var matting: Matting? = null
     private var mattingTried = false
@@ -550,7 +619,9 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     private fun computeMask(rt: PowerRuntime, bmp: Bitmap, s: Long, stream: Boolean): FloatArray {
         val ctx = holder.appContext ?: return FloatArray(bmp.width * bmp.height)
         if (!mattingTried) { mattingTried = true; matting = runCatching { if (Matting.available(ctx)) Matting(ctx) else null }.getOrNull() }
-        return Powers.maskFor(ctx, bmp, rt.p.target, Powers.boxAt(rt.box, s), stream, matting)
+        val m = Powers.maskFor(ctx, bmp, rt.p.target, Powers.boxAt(rt.box, s), stream, matting)
+        if (rt.p.fixes.isNotEmpty()) Powers.applyFixes(m, bmp.width, bmp.height, rt.p.fixes, s, rt.box, rt.cam)
+        return m
     }
 
     /** Plate colour vs the frame around the target (auto exposure drifts): a per-channel gain. */
@@ -601,6 +672,17 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
     }
 
+    private fun ensureHist() {
+        val ww = max(16, w / 2); val h2 = max(16, h / 2)
+        if (histTex[0] != 0 && hw == ww && hh == h2) return
+        for (i in 0..3) if (histTex[i] != 0) { GlUtil.deleteFbo(histFbo[i]); GlUtil.deleteTexture(histTex[i]) }
+        for (i in 0..3) { histTex[i] = GlUtil.createTexture(ww, h2, false); histFbo[i] = GlUtil.createFboForTexture(histTex[i]) }
+        hw = ww; hh = h2
+        val saved = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        for (i in 0..3) { GlUtil.focusFramebufferUsingCurrentContext(histFbo[i], hw, hh); GlUtil.clearFocusedBuffers() }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
+    }
+
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             val a = holder.anim[clipId]
@@ -615,7 +697,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             lastUs = presentationTimeUs; frameNo++
             if (blankTex == 0) { blankTex = tex(); GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.allocateDirect(4)) }
             var hInv: DoubleArray? = null
-            val plateOn = rt != null && rt.p.plate != null && (st.hide > 0.001f || st.shimmer > 0.001f)
+            val plateOn = rt != null && rt.p.plate != null && (st.hide > 0.001f || st.shimmer > 0.001f || st.freeze > 0.001f || st.dust > 0.001f)
             if (rt != null && rt.p.plate != null && plateFile != rt.p.plate) {
                 loadBitmap(rt.p.plate, 8192)?.let { b ->
                     if (plateTex == 0) plateTex = tex(); upload(plateTex, b)
@@ -677,6 +759,32 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
                 trailProg.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 accCur = write; accRead = accTex[accCur]
             }
+            // Clone army: a ring of 4 past frames of the target (half size, alpha = target).
+            if (st.clones > 0.001f && maskTex != 0) {
+                ensureHist()
+                if (jumped) for (i in 0..3) { GlUtil.focusFramebufferUsingCurrentContext(histFbo[i], hw, hh); GlUtil.clearFocusedBuffers() }
+                if (jumped || frameNo % 6 == 0) {
+                    histCur = (histCur + 1) % 4
+                    GlUtil.focusFramebufferUsingCurrentContext(histFbo[histCur], hw, hh)
+                    trailProg.use()
+                    trailProg.setSamplerTexIdUniform("uTex", inputTexId, 0)
+                    trailProg.setSamplerTexIdUniform("uAcc", blankTex, 1)
+                    trailProg.setSamplerTexIdUniform("uMask", maskTex, 2)
+                    trailProg.setFloatUniform("uDecay", 0f); trailProg.setFloatUniform("uStamp", 1f)
+                    trailProg.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                    // Fill the ring at the start so every clone has someone.
+                    if (jumped) for (i in 0..3) if (i != histCur) {
+                        GlUtil.focusFramebufferUsingCurrentContext(histFbo[i], hw, hh)
+                        trailProg.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                    }
+                }
+            }
+            // Freeze: the still frame and where the target was in it.
+            if (st.freeze > 0.001f && st.freezeImg != null && frozenFile != st.freezeImg) {
+                loadBitmap(st.freezeImg!!, 4096)?.let { b -> if (frozenTex == 0) frozenTex = tex(); upload(frozenTex, b); b.recycle() }
+                st.freezeMask?.let { mf -> loadBitmap(mf, 2048)?.let { b -> if (frozenMaskTex == 0) frozenMaskTex = tex(); upload(frozenMaskTex, b); b.recycle() } }
+                frozenFile = st.freezeImg
+            }
             // Portal world.
             if (st.portal > 0.001f && st.portalImg != null && worldUri != st.portalImg) {
                 loadBitmap(st.portalImg!!, 1280)?.let { b -> if (worldTex == 0) worldTex = tex(); upload(worldTex, b); b.recycle(); worldUri = st.portalImg }
@@ -711,6 +819,34 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             main.setFloatsUniform("uPortalCol", st.portalCol)
             main.setFloatUniform("uHasWorld", if (worldTex != 0 && st.portalImg != null) 1f else 0f)
             main.setFloatUniform("uFront", if (rt != null && rt.p.target != 2 && st.portal > 0f) 1f else 0f)
+            main.setFloatUniform("uPortalF0", if (st.portalF0) 1f else 0f)
+            main.setFloatUniform("uShow", if (holder.realtime && holder.showPowerMask && maskTex != 0) 1f else 0f)
+            // Freeze
+            val fOn = st.freeze > 0.001f && frozenTex != 0
+            main.setSamplerTexIdUniform("uFrozen", if (fOn) frozenTex else blankTex, 5)
+            main.setSamplerTexIdUniform("uFrozenMask", if (fOn && frozenMaskTex != 0) frozenMaskTex else blankTex, 6)
+            main.setFloatUniform("uFreeze", if (fOn) 1f else 0f); main.setFloatUniform("uFreezeAge", st.freezeAge)
+            val ht = (if (fOn) rt?.cam?.let { Powers.camAt(it, st.freezeAt) }?.let { Geometry.inv(it) } else null) ?: doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+            main.setFloatsUniform("uHT0", floatArrayOf(ht[0].toFloat(), ht[1].toFloat(), ht[2].toFloat()))
+            main.setFloatsUniform("uHT1", floatArrayOf(ht[3].toFloat(), ht[4].toFloat(), ht[5].toFloat()))
+            main.setFloatsUniform("uHT2", floatArrayOf(ht[6].toFloat(), ht[7].toFloat(), ht[8].toFloat()))
+            // Dust
+            main.setFloatUniform("uDust", st.dust)
+            main.setFloatsUniform("uDustDir", when (st.dustDir) { 1 -> floatArrayOf(-1f, -0.35f); 2 -> floatArrayOf(0.15f, -1f); else -> floatArrayOf(1f, -0.35f) })
+            // Clones: back row first, then the front row (dx, dy, scale, ring slot).
+            val cOn = st.clones > 0.001f && histTex[0] != 0
+            main.setFloatUniform("uClones", if (cOn) st.clones else 0f)
+            val lay = listOf(floatArrayOf(-0.1f, -0.045f, 0.8f), floatArrayOf(0.1f, -0.045f, 0.8f), floatArrayOf(-0.27f, -0.045f, 0.8f), floatArrayOf(0.27f, -0.045f, 0.8f),
+                floatArrayOf(-0.19f, 0f, 1f), floatArrayOf(0.19f, 0f, 1f), floatArrayOf(-0.37f, 0f, 1f), floatArrayOf(0.37f, 0f, 1f))
+            val n = if (cOn) st.cloneCount else 0
+            // The front row is used first; extra clones go to the back row.
+            val used = (4 until 8).take(min(4, n)) + (0 until 4).take(max(0, n - 4))
+            for (i in 0 until 8) {
+                val k = used.sorted().getOrNull(i)
+                val v = if (k == null) floatArrayOf(0f, 0f, 0f, 0f) else floatArrayOf(lay[k][0], lay[k][1], lay[k][2], ((histCur + 1 + i) % 4).toFloat())
+                main.setFloatsUniform("uC$i", v)
+            }
+            for (i in 0..3) main.setSamplerTexIdUniform("uHist$i", if (cOn) histTex[i] else blankTex, 7 + i)
             main.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         } catch (e: Exception) {
@@ -722,7 +858,8 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     override fun release() {
         super.release()
         runCatching {
-            for (t in intArrayOf(maskTex, plateTex, worldTex, blankTex)) if (t != 0) GlUtil.deleteTexture(t)
+            for (t in intArrayOf(maskTex, plateTex, worldTex, blankTex, frozenTex, frozenMaskTex)) if (t != 0) GlUtil.deleteTexture(t)
+            for (i in 0..3) if (histTex[i] != 0) { GlUtil.deleteFbo(histFbo[i]); GlUtil.deleteTexture(histTex[i]) }
             if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }
             for (i in 0..1) if (accTex[i] != 0) { GlUtil.deleteFbo(accFbo[i]); GlUtil.deleteTexture(accTex[i]) }
             plateSmall?.recycle()
@@ -796,7 +933,14 @@ uniform float uHide; uniform float uDissolve; uniform float uShimmer; uniform fl
 uniform float uFlash; uniform float uFlashAge;
 uniform vec3 uCol; uniform vec3 uCentroid;
 uniform float uTrail; uniform float uTrailStyle; uniform vec3 uTrailCol;
-uniform float uPortal; uniform vec3 uPortalP; uniform vec3 uPortalCol; uniform float uHasWorld; uniform float uFront;
+uniform float uPortal; uniform vec3 uPortalP; uniform vec3 uPortalCol; uniform float uHasWorld; uniform float uFront; uniform float uPortalF0;
+uniform float uShow;
+uniform sampler2D uFrozen; uniform sampler2D uFrozenMask; uniform float uFreeze; uniform float uFreezeAge;
+uniform vec3 uHT0; uniform vec3 uHT1; uniform vec3 uHT2;
+uniform float uDust; uniform vec2 uDustDir;
+uniform float uClones;
+uniform vec4 uC0; uniform vec4 uC1; uniform vec4 uC2; uniform vec4 uC3; uniform vec4 uC4; uniform vec4 uC5; uniform vec4 uC6; uniform vec4 uC7;
+uniform sampler2D uHist0; uniform sampler2D uHist1; uniform sampler2D uHist2; uniform sampler2D uHist3;
 varying vec2 vTexCoords;
 
 vec3 toD(vec3 c) { return uHdr > 0.5 ? pow(clamp(max(c, 0.0) / uWhite, 0.0, 1.0), vec3(1.0 / 2.2)) : c; }
@@ -825,11 +969,27 @@ float maskR(vec2 q, vec2 uv) {
   // Only refine the edge band; solid inside / outside stay as they are.
   return mix(m0, r, smoothstep(0.02, 0.2, m0) * (1.0 - smoothstep(0.8, 0.98, m0)));
 }
-vec3 plate(vec2 q) {
-  vec3 f = vec3(dot(uH0, vec3(q, 1.0)), dot(uH1, vec3(q, 1.0)), dot(uH2, vec3(q, 1.0)));
-  vec2 p0 = f.xy / f.z;
+vec2 toF0(vec2 q) { vec3 f = vec3(dot(uH0, vec3(q, 1.0)), dot(uH1, vec3(q, 1.0)), dot(uH2, vec3(q, 1.0))); return f.xy / f.z; }
+vec3 plateF0(vec2 p0) {
   vec2 pc = (p0 - uBox.xy) / (uBox.zw - uBox.xy);
   return texture2D(uPlate, clamp(pc, 0.0, 1.0)).rgb * uGain;
+}
+vec3 plate(vec2 q) { return plateF0(toF0(q)); }
+vec4 histAt(float k, vec2 uv) {
+  if (k < 0.5) return texture2D(uHist0, uv);
+  if (k < 1.5) return texture2D(uHist1, uv);
+  if (k < 2.5) return texture2D(uHist2, uv);
+  return texture2D(uHist3, uv);
+}
+vec3 cloneLayer(vec3 col, vec4 C, vec2 q, vec2 F) {
+  if (C.z <= 0.0) return col;
+  vec2 p = F + (q - (F + C.xy)) / C.z;
+  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return col;
+  vec4 v = histAt(C.w, vec2(p.x, 1.0 - p.y));
+  float a = clamp(v.a * uClones, 0.0, 1.0);
+  vec3 rgb = toD(v.rgb / max(v.a, 0.004));
+  rgb *= 0.9 + 0.1 * C.z;                     // the back row a touch darker (depth)
+  return mix(col, rgb, a);
 }
 
 void main() {
@@ -837,7 +997,7 @@ void main() {
   vec2 q = vec2(uv.x, 1.0 - uv.y);           // picture coordinates (top row first)
   vec2 asp = vec2(uAspect, 1.0);
   float e = 1.5 / 192.0;
-  float m = (uHide > 0.001 || uFront > 0.5 || uShimmer > 0.001) ? maskR(q, uv) : mask(q);
+  float m = (uHide > 0.001 || uFront > 0.5 || uShimmer > 0.001 || uFreeze > 0.5 || uClones > 0.001 || uDust > 0.001 || uShow > 0.5) ? maskR(q, uv) : mask(q);
   float mg = length(vec2(mask(q + vec2(e, 0.0)) - mask(q - vec2(e, 0.0)), mask(q + vec2(0.0, e)) - mask(q - vec2(0.0, e))));
   vec2 grad = vec2(mask(q + vec2(e, 0.0)) - mask(q - vec2(e, 0.0)), mask(q + vec2(0.0, e)) - mask(q - vec2(0.0, e)));
 
@@ -853,7 +1013,24 @@ void main() {
   }
   vec3 c = src(uv);
   vec3 bg = uHasPlate > 0.5 ? plate(q) : c;
-  vec3 col = c;
+  // Freeze the world: the still frame (target replaced by the clean background), the live target on top.
+  vec3 base = c;
+  if (uFreeze > 0.5) {
+    vec3 fz = toD(texture2D(uFrozen, q).rgb);
+    float fm = texture2D(uFrozenMask, q).r;
+    if (uHasPlate > 0.5) {
+      vec3 f = vec3(dot(uHT0, vec3(q, 1.0)), dot(uHT1, vec3(q, 1.0)), dot(uHT2, vec3(q, 1.0)));
+      fz = mix(fz, plateF0(f.xy / f.z), smoothstep(0.15, 0.55, fm));
+    }
+    float dl = length((q - uCentroid.xy) * asp);
+    float front = uFreezeAge * 2.2;
+    float wave = smoothstep(front + 0.03, front - 0.03, dl);
+    vec3 drained = mix(fz, vec3(dot(fz, vec3(0.299, 0.587, 0.114))) * vec3(0.9, 0.97, 1.08), 0.35);
+    fz = mix(fz, drained, wave);
+    fz += vec3(0.6, 0.8, 1.0) * exp(-pow((dl - front) * 30.0, 2.0)) * 0.35 * step(uFreezeAge, 1.2);
+    base = mix(fz, c, smoothstep(0.1, 0.6, m));
+  }
+  vec3 col = base;
 
   // Vanish: dissolve (glowing burning edge + embers) or straight replacement.
   float hide = uHide;
@@ -865,13 +1042,44 @@ void main() {
     edgeGlow = (1.0 - smoothstep(0.0, 0.035, abs(t - n))) * step(0.001, uHide) * step(uHide, 0.999);
   }
   float h = hide * m;
-  col = mix(c, bg, h);
+  col = mix(base, bg, h);
   col = mix(col, uCol * 1.6 + 0.15, clamp(edgeGlow * m, 0.0, 1.0));
   // Embers drifting up off the dissolving edge.
   if (uDissolve > 0.5 && uHide > 0.01 && uHide < 0.99) {
     vec2 g = vec2(q.x * 140.0 * uAspect, q.y * 90.0 + uTime * 40.0);
     float sp = step(0.985, hash(floor(g))) * smoothstep(0.2, 0.9, mask(q + vec2(0.0, 0.03 + 0.04 * hash(floor(g) + 1.0))));
     col += uCol * sp * 1.6 * (1.0 - uHide);
+  }
+
+  // Disintegrate: the target crumbles into ash that drifts away.
+  if (uDust > 0.001) {
+    vec2 dir = normalize(uDustDir);
+    float field = fbm(q * asp * 12.0) * 0.55 + noise(q * asp * 45.0) * 0.15 + dot(q - cen, -dir) * 1.1 + 0.15;
+    float t = uDust * 1.9 - 0.2;
+    float gone = smoothstep(field - 0.015, field + 0.015, t) * m;
+    col = mix(col, bg, gone);
+    float edge = (1.0 - smoothstep(0.0, 0.04, abs(t - field))) * m * step(uDust, 0.995);
+    col = mix(col, col * 0.35 + vec3(0.12, 0.09, 0.07), edge * 0.8);
+    for (int k = 1; k <= 4; k++) {
+      float fk = float(k);
+      vec2 wob = vec2(noise(q * 30.0 + fk) - 0.5, noise(q * 30.0 - fk) - 0.5) * 0.02 * fk;
+      vec2 p = q - (dir * 0.035 * fk + wob) * (0.6 + uDust * 1.4);
+      float mp = mask(p);
+      float fp = fbm(p * asp * 12.0) * 0.55 + noise(p * asp * 45.0) * 0.15 + dot(p - cen, -dir) * 1.1 + 0.15;
+      float dissolved = step(fp, t - 0.06 * fk);
+      float grain = step(0.86 + 0.02 * fk, hash(floor(p * vec2(300.0 * uAspect, 300.0)) + fk * 7.0));
+      float a = mp * dissolved * grain * (1.0 - fk / 5.0) * (1.0 - smoothstep(0.85, 1.0, uDust));
+      vec3 pc = src(vec2(p.x, 1.0 - p.y)) * 0.65 + vec3(0.05);
+      col = mix(col, pc, clamp(a, 0.0, 1.0));
+    }
+  }
+
+  // Clone army: copies of the target from a moment ago, back row first, the real one in front.
+  if (uClones > 0.001) {
+    vec2 F = vec2(cen.x, min(0.99, cen.y + (cen.y - uCentroid.z)));
+    col = cloneLayer(col, uC0, q, F); col = cloneLayer(col, uC1, q, F); col = cloneLayer(col, uC2, q, F); col = cloneLayer(col, uC3, q, F);
+    col = cloneLayer(col, uC4, q, F); col = cloneLayer(col, uC5, q, F); col = cloneLayer(col, uC6, q, F); col = cloneLayer(col, uC7, q, F);
+    col = mix(col, base, smoothstep(0.15, 0.6, m));
   }
 
   // Glass shimmer (the cloak that bends light).
@@ -919,7 +1127,8 @@ void main() {
 
   // Portal: a ring of sparks opening onto another world.
   if (uPortal > 0.001) {
-    vec2 d = (q - uPortalP.xy) * vec2(uAspect * 1.25, 1.0);
+    vec2 pq = uPortalF0 > 0.5 ? toF0(q) : q;
+    vec2 d = (pq - uPortalP.xy) * vec2(uAspect * 1.25, 1.0);
     float r = uPortalP.z * uPortal;
     float dl = length(d);
     float ang = atan(d.y, d.x);
@@ -945,6 +1154,8 @@ void main() {
     col = mix(pc, col, front);
   }
 
+  // Preview: show what the AI (and your touch-ups) selected.
+  if (uShow > 0.5) col = mix(col, vec3(0.25, 0.6, 1.0), 0.45 * m);
   gl_FragColor = vec4(fromD(clamp(col, 0.0, 4.0)), 1.0);
 }
 """

@@ -59,7 +59,7 @@ fun TitlesPanel(vm: EditorViewModel) {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Titles.Style.entries.forEach { s -> Pill(s.label, style == s) { style = s } }
+            Titles.Style.entries.filter { it != Titles.Style.CAPTION }.forEach { s -> Pill(s.label, style == s) { style = s } }
         }
         if (style != Titles.Style.CRAWL) {
             Box(Modifier.padding(horizontal = 18.dp, vertical = 10.dp).fillMaxWidth().aspectRatio(aspect.coerceIn(0.5f, 2.4f))

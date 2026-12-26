@@ -26,6 +26,8 @@ object Titles {
         LOWER_THIRD("Lower third", "Name", "Role", false, "Karthek", "Director"),
         MINIMAL("Minimal", "Text", "Second line (optional)", false, "somewhere in between", ""),
         CRAWL("End credits", "Title (optional)", "", false, "", ""),
+        /** Auto captions (second line = style: "", "cinema", "bold"). */
+        CAPTION("Caption", "Text", "", false, "", ""),
     }
 
     const val W = 3840
@@ -50,6 +52,7 @@ object Titles {
     }
 
     fun render(ctx: Context, style: Style, l1: String, l2: String, aspect: Float): File = save(ctx, draw(style, l1, l2, aspect, W))
+    fun render(ctx: Context, style: Style, l1: String, l2: String, aspect: Float, w: Int): File = save(ctx, draw(style, l1, l2, aspect, w))
 
     /** The title drawn on a transparent bitmap [w] wide (all sizes scale with it). */
     fun draw(style: Style, l1: String, l2: String, aspect: Float, w: Int): Bitmap {
@@ -122,6 +125,20 @@ object Titles {
                 if (l2.isNotBlank()) { val q = paint(tf(sans, 300), hs * 0.024f, 0.1f, 200, h); fit(q, l2, maxW); c.centred(l2, cx, cy + p.textSize * 0.33f + hs * 0.06f, q) }
             }
             Style.CRAWL -> {}
+            Style.CAPTION -> {
+                // Subtitles: bottom centre, inside the safe area; "cinema" = soft yellow serif-free italic, "bold" = big with a box.
+                val bold = l2 == "bold"; val cinema = l2 == "cinema"
+                val p = paint(tf(sans, if (bold) 700 else 500, italic = false), hs * (if (bold) 0.052f else 0.042f), 0.01f, h = h)
+                if (cinema) p.color = Color.rgb(255, 236, 170)
+                fit(p, l1, maxW)
+                val y = safeBottom - hs * 0.02f
+                if (bold) {
+                    val tw = p.measureText(l1); val pad = hs * 0.018f
+                    val box = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 0, 0, 0) }
+                    c.drawRoundRect(cx - tw / 2 - pad, y - p.textSize - pad * 0.4f, cx + tw / 2 + pad, y + pad * 0.9f, pad, pad, box)
+                } else p.setShadowLayer(hs * 0.008f, 0f, hs * 0.002f, Color.argb(220, 0, 0, 0))
+                c.centred(l1, cx, y, p)
+            }
         }
         return bmp
     }

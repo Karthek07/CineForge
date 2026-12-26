@@ -39,6 +39,16 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Synthetic speech for the captions test
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg >/dev/null
+          espeak-ng -s 140 -w /tmp/speech.wav "Hello world. This is a test of automatic captions."
+          ffmpeg -y -loglevel error -loop 1 -i app/src/androidTest/assets/scene.png -i /tmp/speech.wav -t 6 -r 30 -vf scale=640:360 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 -shortest app/src/androidTest/assets/speech.mp4 || \
+          ffmpeg -y -loglevel error -loop 1 -i app/src/androidTest/assets/scene.png -i /tmp/speech.wav -t 6 -r 30 -vf scale=640:360 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 app/src/androidTest/assets/speech.mp4
+          ls -l app/src/androidTest/assets/speech.mp4
+
       - name: Fetch AI models
         run: |
           mkdir -p app/src/main/assets/models

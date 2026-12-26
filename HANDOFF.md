@@ -566,3 +566,15 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - Clean plate: frames kept as JPEG, canvas built band by band (up to 6000 px in cinema, source res up to 4K),
   LaMa for never-seen holes when downloaded.
 - Project.cinemaFx (holder.cinemaFx, export only). Powers panel: Fast / Cinema quality, Rebuild backgrounds, LaMa download.
+
+## v9.1 — touch-up brush, scene lock, auto captions, freeze / dust / clones
+- ClipPowers.fixes (MaskFix): brush add / take-away on the selection, relative to the target box (follows it) or in
+  first-frame coords; applied to the mask on the CPU (Powers.applyFixes). Show selection = holder.showPowerMask (preview).
+- Locked to the scene: Powers.trackCamera → ClipPowers.cam + lock/lockAtUs. Portal events with f0 = true are drawn in
+  first-frame coordinates (perspective follows); grade VFX points (fire, sparks, smoke, explosion, muzzle) are moved by
+  the camera track in CineGradeEffect.
+- New events: FREEZE (still frame + its target mask saved at add time; live target over the frozen world, time-stop wave),
+  DUST (directional crumble + back-advected ash particles), CLONES (ring of 4 half-size past frames, up to 8 copies).
+- engine/Captions.kt: Whisper base int8 (onnx-community, downloaded once), log-mel in Kotlin, greedy decoding with
+  timestamp rules, captions as Titles.Style.CAPTION overlays named "Caption". Panel: Auto captions.
+- Device test: PowersTest covers all of it; test.yml makes a speech clip with espeak-ng for the captions check.

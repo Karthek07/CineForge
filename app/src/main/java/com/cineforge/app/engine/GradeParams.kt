@@ -226,6 +226,8 @@ class ParamsHolder {
     @Volatile var appContext: android.content.Context? = null
     /** Superpowers in cinema quality (export only): full-size AI masks and edges. */
     @Volatile var cinemaFx: Boolean = false
+    /** Preview only: tint what the superpowers' AI selected (touch-up mode). */
+    @Volatile var showPowerMask: Boolean = false
     /** Preview only: a live AI mask finished in the background; redraw the paused frame. */
     @Volatile var onLiveMask: (() -> Unit)? = null
 

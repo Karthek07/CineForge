@@ -653,6 +653,32 @@ fun PowersPanel(vm: EditorViewModel) {
         Head("Colour")
         PillRow { com.cineforge.app.engine.Powers.COLOR_NAMES.forEachIndexed { i, n -> Pill(n, color == i) { color = i } } }
 
+        Head("Touch up the selection")
+        PillRow {
+            Pill("Show selection", vm.showSelection) { vm.setShowSelection(!vm.showSelection) }
+            Pill("Paint", vm.fixPainting) { vm.fixPainting = !vm.fixPainting; if (vm.fixPainting) { vm.pickPoint = null; if (!vm.showSelection) vm.setShowSelection(true) } }
+        }
+        if (vm.fixPainting) {
+            PillRow {
+                Pill("Add to it", vm.fixAdd) { vm.fixAdd = true }
+                Pill("Take away", !vm.fixAdd) { vm.fixAdd = false }
+                if (vm.fixStrokes.isNotEmpty()) Pill("Clear paint", false) { vm.fixStrokes.clear() }
+            }
+            ValueSlider("Brush", "${(vm.fixBrush * 100).roundToInt()}", vm.fixBrush, 0.008f..0.1f) { vm.fixBrush = it }
+            PillRow {
+                Pill("Save: this moment", false) { vm.saveFix(0.4f) }
+                Pill("± 2 s", false) { vm.saveFix(2f) }
+                Pill("Whole clip", false) { vm.saveFix(-1f) }
+            }
+        }
+        Note("Blue = what the AI picked. Paint what it missed (or take away what it grabbed by mistake), then save it for this moment or the whole clip. Touch-ups follow the person or object as they move.", 4)
+        if ((vm.powerClipInfo?.fixes?.size ?: 0) > 0) PillRow { Pill("Remove touch-ups (${vm.powerClipInfo?.fixes?.size})", false) { vm.clearFixes() } }
+
+        Head("Locked to the scene")
+        val locked = vm.powerClipInfo?.lock == true
+        PillRow { Pill(if (locked) "Locked ✓ (tap to unlock)" else "Lock effects to the scene", locked) { vm.lockToScene(!locked) } }
+        Note("Tracks the camera so portals, fire, sparks, smoke and explosions stay in their place in the scene (with perspective) while the camera moves. Place them first, then lock.", 4)
+
         Head("Remove")
         PillRow { Pill("Erase from the whole clip", false) { vm.addPower(E.REMOVE) } }
         Note("Gone from every frame, with the background filled in behind them.", 4)
@@ -681,6 +707,32 @@ fun PowersPanel(vm: EditorViewModel) {
         }
         Note("Ghost copies follow them, or a crackling lightning streak. Best on someone running across the frame.", 4)
 
+        Head("Freeze the world")
+        var freezeSec by remember { mutableFloatStateOf(3f) }
+        ValueSlider("Length", "%.1fs".format(freezeSec), freezeSec, 0.5f..10f) { freezeSec = it }
+        PillRow { Pill("Freeze here", false) { vm.addPower(E.FREEZE, 0, color, freezeSec) } }
+        Note("Everything stops at the playhead with a time-stop wave, except them: they keep moving through the frozen world. Best on a tripod or a steady shot.", 4)
+
+        Head("Disintegrate to dust")
+        var dustSec by remember { mutableFloatStateOf(2.5f) }
+        var dustDir by remember { mutableIntStateOf(0) }
+        ValueSlider("Length", "%.1fs".format(dustSec), dustSec, 0.8f..6f) { dustSec = it }
+        PillRow {
+            Pill("Drift right", dustDir == 0) { dustDir = 0 }
+            Pill("Drift left", dustDir == 1) { dustDir = 1 }
+            Pill("Rise up", dustDir == 2) { dustDir = 2 }
+        }
+        PillRow { Pill("Crumble here", false) { vm.addPower(E.DUST, dustDir, color, dustSec) } }
+        Note("They crumble into ash from one side and drift away on the wind.", 4)
+
+        Head("Clone army")
+        var clones by remember { mutableFloatStateOf(4f) }
+        var cloneSec by remember { mutableFloatStateOf(4f) }
+        ValueSlider("Clones", "${clones.roundToInt()}", clones, 2f..8f) { clones = it }
+        ValueSlider("Length", "%.1fs".format(cloneSec), cloneSec, 1f..12f) { cloneSec = it }
+        PillRow { Pill("Clones here", false) { vm.addPower(E.CLONES, 0, color, cloneSec, 1f, clones.roundToInt().toFloat()) } }
+        Note("Copies of them stand around them, each a moment behind, with a back row for depth. Best with one person and room around them.", 4)
+
         Head("Portal")
         PillRow {
             Pill("Place it (tap)", vm.pickPoint == "portal") { vm.pickPoint = if (vm.pickPoint == "portal") null else "portal" }
@@ -699,5 +751,37 @@ fun PowersPanel(vm: EditorViewModel) {
             Pill("Undo last", false) { vm.undoLastPower() }
             Pill("Remove all", false) { vm.clearPowers() }
         }
+    }
+}
+
+
+/** Auto captions: on-device speech recognition → timed subtitles on the overlay track. */
+@Composable
+fun CaptionsPanel(vm: EditorViewModel) {
+    var lang by remember { mutableStateOf<String?>(null) }
+    var style by remember { mutableStateOf("") }
+    val busy = vm.captionBusy
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        if (busy != null) Note(busy + " (keep the app open)")
+        Note("Listens to everything said in your clips (on the phone, offline) and writes timed captions.")
+        if (!vm.captionsReady) {
+            PillRow { Pill(busy ?: "Get the speech model (~80 MB, once)", false) { vm.downloadCaptionModel() } }
+            Note("OpenAI Whisper, free. Downloaded once over Wi-Fi; after that it works without internet.", 4)
+        }
+        Head("Language")
+        PillRow {
+            listOf(null to "Detect", "en" to "English", "ta" to "Tamil", "hi" to "Hindi", "fr" to "French", "es" to "Spanish", "de" to "German").forEach { (k, n) -> Pill(n, lang == k) { lang = k } }
+        }
+        Head("Style")
+        PillRow {
+            Pill("Clean", style == "") { style = "" }
+            Pill("Cinema", style == "cinema") { style = "cinema" }
+            Pill("Bold box", style == "bold") { style = "bold" }
+        }
+        PillRow {
+            Pill(if (busy != null && vm.captionsReady) busy else "Make captions", false) { vm.makeCaptions(lang, style) }
+            if (vm.captionCount > 0) Pill("Remove captions (${vm.captionCount})", false) { vm.removeCaptions() }
+        }
+        Note("Each caption is its own piece on the overlay track: move, trim or delete any of them.", 4)
     }
 }
