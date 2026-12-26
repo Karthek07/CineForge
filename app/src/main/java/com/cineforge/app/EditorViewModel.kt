@@ -5703,7 +5703,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val beats = com.cineforge.app.engine.SoundDesign.beats(ctx, src) ?: error("couldn't find the beat")
                     soundBusy = "Re-cutting on the beat…"
                     val shifted = beats.timesSec.map { it - o.startMs / 1000.0 }.filter { it >= 0 }.toDoubleArray()
-                    val y = com.cineforge.app.engine.AudioLab.fitMusic(x, shifted, target) ?: error("no good place to cut this song")
+                    val y = com.cineforge.app.engine.AudioLab.fitMusic(x, shifted, target) ?: error("no good place to cut this song (${beats.timesSec.size} beats, song ${"%.1f".format(x.size.toDouble() / com.cineforge.app.engine.AudioLab.RATE)}s, film ${"%.1f".format(target)}s)")
                     val f = soundFile("fit"); com.cineforge.app.engine.AudioLab.write(f, y); f to (y.size * 1000L / com.cineforge.app.engine.AudioLab.RATE)
                 }
                 updateAudio(a.id) { it.copy(uri = Uri.fromFile(f).toString(), original = origTag(it), startMs = 0L, endMs = len, sourceDurationMs = len, fadeOutMs = 0L) }

@@ -50,25 +50,40 @@ object TestKit {
     }
 
     /** Exports [comp] (H.264) and returns the file, or throws with the export error. */
-    fun export(comp: Composition, name: String, sec: Int = 240): File {
+    /**
+     * Exports with progress logged every 15 s. Fails only if the export errors, makes no progress
+     * for [stuckSec] (a real stall), or exceeds [sec] in total (too slow even for the emulator).
+     */
+    fun export(comp: Composition, name: String, sec: Int = 900, stuckSec: Int = 200): File {
         val f = File(out, "$name.mp4"); f.delete()
         val done = CountDownLatch(1)
         var err: ExportException? = null
+        var t: Transformer? = null
         main {
-            Transformer.Builder(ctx)
+            t = Transformer.Builder(ctx)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
-            // Heavy effects (AI depth, first shader build) can take a while per frame: don't abort the export.
-            .setMaxDelayBetweenMuxerSamplesMs(180_000L)
+                .setMaxDelayBetweenMuxerSamplesMs(androidx.media3.common.C.TIME_UNSET)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) { done.countDown() }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) { err = exportException; done.countDown() }
-                }).build().start(comp, f.absolutePath)
+                }).build().also { it.start(comp, f.absolutePath) }
         }
-        check(done.await(sec.toLong(), TimeUnit.SECONDS)) { "export $name timed out" }
+        val start = System.currentTimeMillis()
+        var lastP = -2; var lastChange = start
+        while (!done.await(15, TimeUnit.SECONDS)) {
+            var p = -1
+            main { val ph = androidx.media3.transformer.ProgressHolder(); if (t?.getProgress(ph) == Transformer.PROGRESS_STATE_AVAILABLE) p = ph.progress }
+            val now = System.currentTimeMillis()
+            if (p != lastP) { lastP = p; lastChange = now }
+            log("     export $name: ${(now - start) / 1000}s, $p%")
+            if (now - lastChange > stuckSec * 1000L) { main { t?.cancel() }; error("export $name STUCK at $p% for ${stuckSec}s") }
+            if (now - start > sec * 1000L) { main { t?.cancel() }; error("export $name too slow (${sec}s, at $p%)") }
+        }
         err?.let { throw AssertionError("export $name failed: ${it.errorCodeName}: ${it.message} / ${it.cause}", it) }
         check(f.length() > 1000) { "export $name produced an empty file" }
+        log("     export $name took ${(System.currentTimeMillis() - start) / 1000}s")
         return f
     }
 
