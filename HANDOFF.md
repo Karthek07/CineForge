@@ -520,3 +520,8 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Sound (engine/AudioLab.kt, tested headless: LUFS -3.05 for FS sine, denoise -12 dB noise / tone kept, rooms unit-energy IR, music fit exact length):
   dialogue cleanup (spectral subtraction, noise print from quietest 15%), room & space (8 spaces incl. phone/radio), music fit (beat-aligned cut/repeat with similarity search, keeps ending), mastering (offline LUFS of the mix → MasterProcessor on the composition: gain + dialogue EQ + limiter -1 dB).
 - AudioClip.original = "uri|start|end|dur" of the untouched sound (Restore original).
+
+## v8.7 (build 85): speed-up, self-test, explosions
+- Grade shader variants: 31 effect blocks wrapped in #ifdef F_*; drawFrame collects uniforms (pendF/pendS), featureMask() picks the variant (compiled on first use, LRU 10, absent-uniform cache per program); full program (ALL_DEFINES) is the fallback; failures log "grade-variant". Test tools: ana3.js prepends all defines.
+- Effects self-test (Edit → Self-test): PhotoRenderer.selfTest renders 12 effect sets through the real engine offscreen, checks each changes the picture, reads GPU name / limits; Copy report = self-test + CrashLog snapshot.
+- Explosions & guns: vfx type 5 explosion (phase = vfx2Amt keyed linear over 2.6 s: flash, fireball → smoke, shockwave, debris), gunshot = muzzle flash pulse + recoil shake + sound; TrailerSounds EXPLOSION, GUNSHOT.

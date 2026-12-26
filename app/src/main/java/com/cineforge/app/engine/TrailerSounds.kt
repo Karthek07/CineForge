@@ -28,6 +28,8 @@ object TrailerSounds {
         TICK("Ticking clock", "tick", 12.0, false, "Countdown pulse under a montage."),
         DRONE("Drone bed", "drone", 40.0, false, "Dark atmosphere to sit under the whole trailer."),
         THUNDER("Thunder", "thunder", 7.0, false, "A close crack and a long rolling rumble, for lightning."),
+        EXPLOSION("Explosion", "explosion", 6.0, false, "A big blast: the crack, the boom and debris raining down."),
+        GUNSHOT("Gunshot", "gunshot", 2.0, false, "A sharp gunshot with its echo."),
     }
 
     private const val RATE = 48_000
@@ -48,6 +50,8 @@ object TrailerSounds {
             Kind.TICK -> tick(l, r)
             Kind.DRONE -> drone(l, r)
             Kind.THUNDER -> thunder(l, r)
+            Kind.EXPLOSION -> explosion(l, r)
+            Kind.GUNSHOT -> gunshot(l, r)
         }
         write(f, l, r)
         return f
@@ -97,6 +101,40 @@ object TrailerSounds {
         lowpass(x) { t -> val s = t.toDouble() / RATE; 180.0 + 1400.0 * exp(-s / 0.5) * min(1.0, s / 0.08) }
         for (t in x.indices) { l[t] = x[t]; r[t] = x[t] }
         reverb(l, r, 0.28, 1.3)
+    }
+
+    /** Explosion: a broadband crack, a huge low boom with pitch falling, and gravel / debris rattling down. */
+    private fun explosion(l: DoubleArray, r: DoubleArray) {
+        val n = l.size
+        val crack = DoubleArray(n); val boom = DoubleArray(n); val deb = DoubleArray(n)
+        var ph = 0.0
+        for (t in 0 until n) {
+            val s = t.toDouble() / RATE
+            crack[t] = noise() * (if (s < 0.005) s / 0.005 else exp(-(s - 0.005) / 0.09))
+            val f = 30.0 + 55.0 * exp(-s / 0.35)
+            ph += f / RATE
+            boom[t] = (sin(2 * PI * ph) * 0.8 + noise() * 0.6) * min(1.0, s / 0.01) * exp(-s / 1.1)
+            // Debris: sparse random ticks thinning out.
+            deb[t] = if (s > 0.3 && Math.random() < 0.004 * exp(-(s - 0.3) / 1.5)) noise() * 0.8 else 0.0
+        }
+        lowpass(boom) { t -> 90.0 + 600.0 * exp(-t.toDouble() / RATE / 0.15) }; lowpass(boom) { 220.0 }
+        lowpass(crack) { 7000.0 }
+        lowpass(deb) { 3000.0 }
+        for (t in 0 until n) { val v = crack[t] * 0.6 + boom[t] * 2.2 + deb[t] * 0.5; l[t] = tanh(v * 1.4); r[t] = tanh((v + deb[(t + 37) % n] * 0.2) * 1.4) }
+        reverb(l, r, 0.3, 1.5)
+    }
+
+    /** Gunshot: a very fast crack with a body thump, then the space answering. */
+    private fun gunshot(l: DoubleArray, r: DoubleArray) {
+        val n = l.size
+        val x = DoubleArray(n)
+        for (t in 0 until n) {
+            val s = t.toDouble() / RATE
+            x[t] = noise() * exp(-s / 0.018) + sin(2 * PI * 120.0 * s) * exp(-s / 0.05) * 0.8
+        }
+        lowpass(x) { 9000.0 }
+        for (t in 0 until n) { l[t] = tanh(x[t] * 2.5); r[t] = l[t] }
+        reverb(l, r, 0.35, 1.2)
     }
 
     /** Thunder: a bright tearing crack, then a low rumble that rolls (slow random swells) and fades. */

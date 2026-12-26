@@ -171,6 +171,65 @@ object PhotoRenderer {
         }
     }
 
+    /**
+     * Effects self-test: renders a test picture through the real grade engine with a set of effects
+     * and checks each one changed the picture; reports the GPU and its limits. Runs on the photo GL thread.
+     */
+    suspend fun selfTest(ctx: Context): String = withContext(dispatcher) {
+        val sb = StringBuilder()
+        try {
+            ensureGl()
+            fun gs(e: Int) = runCatching { GLES20.glGetString(e) }.getOrNull() ?: "?"
+            fun gi(e: Int): Int { val v = IntArray(1); GLES20.glGetIntegerv(e, v, 0); return v[0] }
+            sb.append("GPU: ${gs(GLES20.GL_RENDERER)} | ${gs(GLES20.GL_VERSION)} | GLSL ${gs(GLES20.GL_SHADING_LANGUAGE_VERSION)}\n")
+            sb.append("Limits: texture units ${gi(GLES20.GL_MAX_TEXTURE_IMAGE_UNITS)}, fragment uniform vectors ${gi(GLES20.GL_MAX_FRAGMENT_UNIFORM_VECTORS)}, max texture ${gi(GLES20.GL_MAX_TEXTURE_SIZE)}\n")
+            val w = 320; val h = 180
+            val px = IntArray(w * h) { i -> val x = i % w; val y = i / w
+                val r = (x * 255 / w); val g = (y * 255 / h); val b = ((x + y) * 128 / (w + h)) + 60
+                (0xFF shl 24) or (r shl 16) or (g shl 8) or b.coerceAtMost(255) }
+            val src = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+            val tests = listOf(
+                "Exposure +1" to GradeParams(exposure = 1f),
+                "Black & white" to GradeParams(saturation = -1f),
+                "Teal-orange look" to GradeParams(look = 1),
+                "Contrast + wheels" to GradeParams(contrast = 0.5f, shadowAmt = 0.6f, highAmt = 0.6f),
+                "Vignette + grain" to GradeParams(vignette = 1f, grain = 1f),
+                "Clarity + bloom + halation" to GradeParams(clarity = 0.8f, bloom = 0.8f, halation = 0.8f),
+                "Day for night" to GradeParams(night = 1f),
+                "Haze + neon" to GradeParams(haze = 1f, neon = 1f),
+                "Film gate + dust" to GradeParams(filmGate = 3, filmDamage = 1f),
+                "POV thermal" to GradeParams(pov = 2),
+                "Fire" to GradeParams(vfxType = 1, vfxX = 0.5f, vfxY = 0.8f, vfxSize = 0.6f),
+                "Everything at once" to GradeParams(exposure = 0.3f, contrast = 0.3f, saturation = 0.2f, look = 2, vignette = 0.5f, grain = 0.3f,
+                    clarity = 0.3f, bloom = 0.3f, halation = 0.3f, mist = 0.2f, haze = 0.3f, filmGate = 1, filmDamage = 0.3f, shake = 0.5f, lensType = 1),
+            )
+            var pass = 0
+            for ((name, g) in tests) {
+                val t0 = System.nanoTime()
+                val res = runCatching {
+                    val holder = ParamsHolder().also { it.params = g; it.appContext = ctx.applicationContext; it.realtime = false }
+                    val out = renderBlocking(holder, "selftest", src, 320)
+                    val o = IntArray(out.width * out.height); out.getPixels(o, 0, out.width, 0, 0, out.width, out.height); out.recycle()
+                    var d = 0.0
+                    val n = minOf(o.size, px.size)
+                    for (i in 0 until n) { val a = px[i]; val b = o[i]
+                        d += kotlin.math.abs(((a shr 16) and 255) - ((b shr 16) and 255)) + kotlin.math.abs(((a shr 8) and 255) - ((b shr 8) and 255)) + kotlin.math.abs((a and 255) - (b and 255)) }
+                    d / (n * 3.0)
+                }
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                res.onSuccess { d -> val ok = d > 1.5; if (ok) pass++; sb.append("${if (ok) "OK  " else "FAIL"} $name: change ${"%.1f".format(d)} (${ms} ms)\n") }
+                    .onFailure { e -> sb.append("ERR  $name: ${e.javaClass.simpleName}: ${e.message?.take(300)}\n") }
+            }
+            src.recycle()
+            sb.insert(0, "Effects self-test: $pass / ${tests.size} passed\n")
+        } catch (e: Throwable) {
+            sb.append("Self-test could not start: ${e.javaClass.simpleName}: ${e.message}\n")
+        }
+        val r = sb.toString()
+        com.cineforge.app.CrashLog.log("selftest", r)
+        r
+    }
+
     suspend fun render(holder: ParamsHolder, clipId: String, src: Bitmap, maxSide: Int): Bitmap =
         withContext(dispatcher) { renderBlocking(holder, clipId, src, maxSide) }
 

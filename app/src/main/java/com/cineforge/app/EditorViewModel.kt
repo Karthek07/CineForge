@@ -5550,11 +5550,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- shake, film burn, bars slide, desqueeze
     /** Keys on [channel] at the playhead: (ms after the playhead, value) pairs; replaces that channel's keys in the window. */
-    private fun keyPulse(channel: String, pts: List<Pair<Long, Float>>, grade: (GradeParams) -> GradeParams, done: String) {
+    private fun keyPulse(channel: String, pts: List<Pair<Long, Float>>, grade: (GradeParams) -> GradeParams, done: String, ease: Int = Ease.SMOOTH) {
         val c = shotClip() ?: return
         val p = project ?: return
         val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
-        val keys = pts.map { (dt, v) -> Keyframe(c.sourceUsAt((local + dt).coerceIn(0L, c.lengthMs)), v, Ease.SMOOTH) }.distinctBy { it.tUs }
+        val keys = pts.map { (dt, v) -> Keyframe(c.sourceUsAt((local + dt).coerceIn(0L, c.lengthMs)), v, ease) }.distinctBy { it.tUs }
         if (keys.size < 2) { message = "Move the playhead earlier: there's no room left in this clip."; return }
         val lo = keys.minOf { it.tUs }; val hi = keys.maxOf { it.tUs }
         val old = c.keyframes.firstOrNull { it.id == channel }?.keys?.filter { it.tUs < lo || it.tUs > hi } ?: emptyList()
@@ -5838,6 +5838,43 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val o = selectedOverlay ?: return
         commit(p.copy(overlays = p.overlays.map { if (it.id == o.id) it.copy(plane = null) else it }))
+    }
+
+    // ---------------------------------------------------------------- effects self-test
+    var selfTestResult by mutableStateOf<String?>(null)
+    var selfTestBusy by mutableStateOf(false)
+        private set
+    fun runSelfTest() {
+        if (selfTestBusy) return
+        selfTestBusy = true
+        viewModelScope.launch {
+            try {
+                val r = com.cineforge.app.engine.PhotoRenderer.selfTest(ctx)
+                selfTestResult = r + "\n--- app ---\n" + CrashLog.snapshot()
+            } finally { selfTestBusy = false }
+        }
+    }
+
+    // ---------------------------------------------------------------- explosions & gunfire
+    private suspend fun sfxNow(k: com.cineforge.app.engine.TrailerSounds.Kind, at: Long, vol: Float) {
+        val p = project ?: return
+        commit(sfxAt(k, at, vol, p))
+    }
+
+    /** Explosion at the playhead: fireball, shockwave, debris and light (VFX element 2), a violent shake, and the blast sound. */
+    fun explosionAt(x: Float, y: Float, size: Float) {
+        val at = positionMs
+        keyPulse("vfx2Amt", listOf(-40L to 0f, 0L to 0.01f, 2600L to 1f), { it.copy(vfx2Type = 5, vfx2X = x, vfx2Y = y, vfx2Size = size) }, "Explosion added.", Ease.LINEAR)
+        keyPulse("shake", listOf(-40L to 0f, 30L to 1.5f, 400L to 0.6f, 1400L to 0f), { it.copy(shakeType = 2) }, "Explosion added at the playhead.")
+        viewModelScope.launch { sfxNow(com.cineforge.app.engine.TrailerSounds.Kind.EXPLOSION, at, 0.9f) }
+    }
+
+    /** One shot at the playhead: muzzle flash (VFX element 1), a short recoil jolt, the gunshot sound. */
+    fun gunshotAt(x: Float, y: Float, size: Float) {
+        val at = positionMs
+        keyPulse("vfxAmt", listOf(-40L to 0f, 0L to 1f, 45L to 0.6f, 90L to 0f), { it.copy(vfxType = 4, vfxX = x, vfxY = y, vfxSize = size) }, "Shot added.")
+        keyPulse("shake", listOf(-20L to 0f, 15L to 0.45f, 160L to 0f), { it.copy(shakeType = 2) }, "Shot added at the playhead.")
+        viewModelScope.launch { sfxNow(com.cineforge.app.engine.TrailerSounds.Kind.GUNSHOT, at, 0.85f) }
     }
 
     @Volatile private var releasing = false

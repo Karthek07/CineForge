@@ -83,7 +83,7 @@ internal class CineGradeShaderProgram(
 
     init {
         try {
-            program = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+            program = GlProgram(VERTEX_SHADER, ALL_DEFINES + FRAGMENT_SHADER)
             downProgram = GlProgram(VERTEX_SHADER, DOWN_SHADER)
             blurProgram = GlProgram(VERTEX_SHADER, BLUR_SHADER)
             extractProgram = GlProgram(VERTEX_SHADER, EXTRACT_SHADER)
@@ -652,55 +652,112 @@ internal class CineGradeShaderProgram(
             samp("uRefTex", if (useRef) refTex else curveTex, 10)
             f("uFalse", if (prev && holder.falseColor) 1f else 0f)
 
-            program.bindAttributesAndUniforms()
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            drawWith(variant(featureMask()))
             GlUtil.checkGlError()
             if (prev) runCatching { feedScopes() }
         } catch (e: Exception) {
             // Never lose the picture: log once, then draw the frame with whatever was set.
             if (!loggedDrawError) { loggedDrawError = true; com.cineforge.app.CrashLog.error("grade-draw", e) }
-            try { program.use(); program.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4) }
+            try { drawWith(program) }
             catch (e2: Exception) { throw VideoFrameProcessingException(e2, presentationTimeUs) }
         }
     }
 
     private var loggedDrawError = false
-    private fun samp(name: String, tex: Int, unit: Int) {
-        try { program.setSamplerTexIdUniform(name, tex, unit) } catch (e: Exception) { }
+
+    // ---- Uniforms of the main grade are collected for the frame, then the shader variant with only
+    // the effects in use is picked (compiled once, cached) and they're applied to it: unused effects
+    // cost nothing per pixel, and the GPU compiles a much smaller program.
+    private val pendF = HashMap<String, FloatArray>()
+    private val pendS = HashMap<String, IntArray>()
+    private val variants = LinkedHashMap<Long, GlProgram>(16, 0.75f, true)
+    private val badVariants = HashSet<Long>()
+
+    private fun samp(name: String, tex: Int, unit: Int) { pendS[name] = intArrayOf(tex, unit) }
+    private fun fl(name: String, v: FloatArray) { pendF[name] = v }
+    private fun vec2(name: String, a: Float, b: Float) { pendF[name] = floatArrayOf(a, b) }
+    private fun vec(name: String, a: Float, b: Float, c: Float, d: Float, pr: GlProgram? = null) {
+        if (pr == null) { pendF[name] = floatArrayOf(a, b, c, d); return }
+        try { pr.setFloatsUniform(name, floatArrayOf(a, b, c, d)) } catch (e: Exception) { /* optimised away */ }
     }
-    private fun fl(name: String, v: FloatArray) {
-        try { program.setFloatsUniform(name, v) } catch (e: Exception) { }
+    private fun v4(name: String, list: List<Float>, offset: Int) { pendF[name] = floatArrayOf(list[offset], list[offset + 1], list[offset + 2], list[offset + 3]) }
+    private fun f(name: String, value: Float, pr: GlProgram? = null) {
+        if (pr == null) { pendF[name] = floatArrayOf(value); return }
+        try { pr.setFloatUniform(name, value) } catch (e: Exception) { /* optimised away */ }
     }
 
-    private fun vec2(name: String, a: Float, b: Float) {
-        try { program.setFloatsUniform(name, floatArrayOf(a, b)) } catch (e: Exception) { /* optimised away */ }
+    private fun u(name: String, i: Int = 0, def: Float = 0f): Float = pendF[name]?.getOrNull(i) ?: def
+
+    /** Which effect blocks this frame needs (the same tests the shader makes). */
+    private fun featureMask(): Long {
+        val on = BooleanArray(FLAGS.size)
+        fun set(n: String, v: Boolean) { if (v) on[FLAGS.indexOf(n)] = true }
+        val depth = u("uDepthOn") > 0.5f
+        set("F_SHAKE", u("uShake", 3) > 1.0001f)
+        set("F_LENS", u("uLensA", 2) > 0.01f && (kotlin.math.abs(u("uLensA", 0)) + kotlin.math.abs(u("uLensA", 1)) > 1e-5f || kotlin.math.abs(u("uLensA", 2) - 1f) > 1e-5f))
+        set("F_RAIN", u("uLensRain") > 0.001f)
+        set("F_DEPTH", depth)
+        set("F_NIGHT", u("uNight") > 0.001f)
+        set("F_STORM", u("uStorm", 0) + u("uStorm", 1) > 0.001f || u("uStorm", 2) > 0.01f)
+        set("F_MATCH", u("uMatchAmt") > 0.001f)
+        set("F_MASK", u("uMaskN") > 0.5f)
+        set("F_BLUR", u("uBlurOn") > 0.5f)
+        set("F_CLARITY", kotlin.math.abs(u("uClarity")) > 0.001f)
+        set("F_GLOW", u("uHalation") + u("uBloom") + u("uMist") > 0.001f)
+        set("F_STREAK", u("uStreakAmt") > 0.001f)
+        set("F_SKIN", u("uSkin", 0) + u("uSkin", 1) > 0.001f)
+        set("F_SKY", u("uSkyOn") > 0.5f)
+        set("F_RELIGHT", depth && u("uRelight", 0) + u("uRelight", 3) > 0.001f)
+        set("F_FOG", depth && u("uDepthP", 0) > 0.001f)
+        set("F_ATMO", (0..3).sumOf { u("uAtmo", it).toDouble() } + u("uAtmo2", 0) + u("uAtmo2", 1) > 0.001)
+        set("F_PRIM", u("uPrimOn") > 0.5f)
+        set("F_LUMSAT", u("uLumSatOn") > 0.5f)
+        set("F_HSL", u("uHslOn") > 0.5f)
+        set("F_CURVE", u("uCurveOn") > 0.5f)
+        set("F_LOOK", u("uLookAmt") + u("uLutAmt") > 0.001f)
+        set("F_LM", u("uLmAmt") > 0.001f)
+        set("F_RAYS", u("uRays") > 0.001f)
+        set("F_HAZE", u("uHaze", 0) + u("uHaze", 1) > 0.001f)
+        set("F_FLARE", u("uAna") > 0.001f)
+        set("F_GRAIN", u("uGrain") > 0.001f)
+        set("F_POV", u("uPov", 0) > 0.5f && u("uPov", 1) > 0.001f)
+        set("F_FILM", u("uFilm", 1) > 0.001f || u("uFilm", 2) > 0.001f || u("uFilm", 0) > 0.5f)
+        set("F_VFX", u("uVfxAmt", 0) + u("uVfxAmt", 1) > 0.001f)
+        set("F_PREVIEW", u("uFalse") > 0.5f || u("uSplit") > 0.001f || u("uOverlay", 0, -1f) > -0.5f)
+        var m = 0L
+        for (i in on.indices) if (on[i]) m = m or (1L shl i)
+        return m
     }
 
-    private fun vec(name: String, a: Float, b: Float, c: Float, d: Float, pr: GlProgram = program) {
-        try {
-            pr.setFloatsUniform(name, floatArrayOf(a, b, c, d))
+    private fun variant(mask: Long): GlProgram {
+        if (mask in badVariants) return program
+        variants[mask]?.let { return it }
+        val defs = FLAGS.indices.filter { mask and (1L shl it) != 0L }.joinToString("") { "#define ${FLAGS[it]} 1\n" }
+        val pr = try {
+            GlProgram(VERTEX_SHADER, defs + FRAGMENT_SHADER).also {
+                it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+            }
         } catch (e: Exception) {
-            // uniform not present
+            badVariants.add(mask); com.cineforge.app.CrashLog.error("grade-variant", e); return program
         }
+        variants[mask] = pr
+        if (variants.size > 10) {
+            val oldest = variants.keys.first()
+            variants.remove(oldest)?.let { absent.remove(it); runCatching { it.delete() } }
+        }
+        return pr
     }
 
-    /** Sets a float uniform, ignoring it if the GPU driver optimised it away. */
-    private fun v4(name: String, list: List<Float>, offset: Int) {
-        try {
-            program.setFloatsUniform(
-                name, floatArrayOf(list[offset], list[offset + 1], list[offset + 2], list[offset + 3]),
-            )
-        } catch (e: Exception) {
-            // uniform not present
-        }
-    }
-
-    private fun f(name: String, value: Float, pr: GlProgram = program) {
-        try {
-            pr.setFloatUniform(name, value)
-        } catch (e: Exception) {
-            // uniform not present
-        }
+    /** Applies the collected uniforms to [pr] and draws. */
+    private val absent = java.util.IdentityHashMap<GlProgram, HashSet<String>>()
+    private fun drawWith(pr: GlProgram) {
+        pr.use()
+        // Uniforms a variant doesn't have (compiled out) are remembered, so they aren't retried every frame.
+        val miss = absent.getOrPut(pr) { HashSet() }
+        for ((k, v) in pendF) if (k !in miss) try { if (v.size == 1) pr.setFloatUniform(k, v[0]) else pr.setFloatsUniform(k, v) } catch (e: Exception) { miss.add(k) }
+        for ((k, v) in pendS) if (k !in miss) try { pr.setSamplerTexIdUniform(k, v[0], v[1]) } catch (e: Exception) { miss.add(k) }
+        pr.bindAttributesAndUniforms()
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
     /** Bakes Master/R/G/B curves into a 1024x1 RGBA16F lookup texture (10-bit+ precision). */
@@ -1055,6 +1112,7 @@ internal class CineGradeShaderProgram(
         runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
         try {
             program.delete()
+            variants.values.forEach { runCatching { it.delete() } }; variants.clear()
             downProgram.delete()
             blurProgram.delete()
             extractProgram.delete()
@@ -1269,6 +1327,13 @@ void main() {
 }
 """
 
+        /** Effect blocks of the grade shader that are compiled in only when used. */
+        private val FLAGS = listOf(
+            "F_SHAKE", "F_LENS", "F_RAIN", "F_DEPTH", "F_NIGHT", "F_STORM", "F_MATCH", "F_MASK", "F_BLUR", "F_CLARITY", "F_GLOW",
+            "F_STREAK", "F_SKIN", "F_SKY", "F_RELIGHT", "F_FOG", "F_ATMO", "F_PRIM", "F_LUMSAT", "F_HSL", "F_CURVE", "F_LOOK", "F_LM",
+            "F_RAYS", "F_HAZE", "F_FLARE", "F_GRAIN", "F_POV", "F_FILM", "F_VFX", "F_PREVIEW",
+        )
+        private val ALL_DEFINES get() = FLAGS.joinToString("") { "#define $it 1\n" }
         // Split in two: one JVM string constant can hold at most 64 KB.
         private val FRAGMENT_SHADER get() = FRAGMENT_SHADER_A + FRAGMENT_SHADER_B
         private const val FRAGMENT_SHADER_A = """
@@ -1986,6 +2051,40 @@ vec3 vfxElem(vec3 d, vec4 P, float amt, vec2 uv) {
     float dens = smoothstep(0.2, 0.6, n * 0.8 + shape * 0.5) * shape * smoothstep(-0.05, 0.15, q.y) * (1.0 - smoothstep(1.4, 2.6, q.y)) * amt;
     vec3 sc = vec3(0.32 + 0.35 * n) * (0.6 + 0.6 * luma(clamp(d, 0.0, 1.0)));
     d = mix(d, sc, clamp(dens * 1.1, 0.0, 0.92));
+  } else if (P.x > 4.5) {
+    // Explosion (amt = phase 0..1 over ~2.5 s): a flash, a fireball that swells and rolls up into
+    // black smoke, a bright shockwave ring, and debris thrown out on arcs.
+    float e = amt;
+    if (e > 0.995) return d;
+    float r = length(q * vec2(1.0, 1.15) - vec2(0.0, 0.25 * e));
+    float grow = smoothstep(0.0, 0.22, e) * (0.9 + 0.2 * e);
+    float n = vnoise(q * 4.0 + vec2(0.0, -e * 3.0)) * 0.6 + vnoise(q * 9.0 - e * 5.0) * 0.4;
+    float ball = 1.0 - smoothstep(grow * (0.55 + 0.25 * n), grow * (0.75 + 0.25 * n), r);
+    float heat = clamp(1.0 - e * 2.4, 0.0, 1.0);
+    vec3 fire = mix(vec3(0.7, 0.12, 0.0), vec3(1.0, 0.75, 0.3), smoothstep(0.3, 0.9, n * heat + heat * 0.4));
+    vec3 smoke = vec3(0.05 + 0.1 * n) * (0.5 + 0.4 * luma(clamp(d, 0.0, 1.0)));
+    vec3 col = mix(smoke, fire, heat);
+    float alpha = ball * (1.0 - smoothstep(0.75, 1.0, e));
+    d = mix(d, col, clamp(alpha * (0.6 + 0.4 * heat), 0.0, 1.0));
+    d += col * ball * heat * 0.8;
+    // Light from the blast on everything around it.
+    float flash = exp(-e * 9.0) * 2.0 + heat * 0.4;
+    d += d * vec3(1.0, 0.65, 0.3) * flash * exp(-dot(q, q) * 0.3);
+    // Shockwave ring.
+    float ring = exp(-pow((r - e * 2.2) / (0.03 + 0.05 * e), 2.0)) * (1.0 - smoothstep(0.1, 0.45, e));
+    d += vec3(1.0, 0.85, 0.6) * ring * 0.6;
+    // Debris.
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 24; i++) {
+      float fi = float(i);
+      float a = vh1(fi + 11.0) * 6.2831;
+      float sp = 1.2 + 1.8 * vh1(fi + 17.0);
+      vec2 pos = vec2(cos(a), abs(sin(a)) * 1.3 + 0.2) * sp * e - vec2(0.0, 2.5 * e * e);
+      float dl = length(q - pos);
+      float glow = step(0.5, vh1(fi + 23.0));
+      acc += mix(vec3(-0.6), vec3(1.0, 0.55, 0.15) * 2.0, glow) * exp(-dl * 90.0) * (1.0 - e);
+    }
+    d = max(d + acc, vec3(0.0));
   } else {
     // Muzzle flash: a hot star burst with rays and a flash of light over the scene.
     float r = length(q);
@@ -2001,6 +2100,7 @@ vec3 vfxElem(vec3 d, vec4 P, float amt, vec2 uv) {
 
 void main() {
   vec2 uv = clamp(vTexCoords + uWeave, vec2(0.0), vec2(1.0));
+#ifdef F_SHAKE
   if (uShake.w > 1.0001) {
     // Camera shake: rotate / move the picture around the centre, pushed in so no edge shows.
     float asp = uTexelY / uTexelX;
@@ -2009,13 +2109,17 @@ void main() {
     q = vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y) / uShake.w + vec2(uShake.x, -uShake.y);
     uv = clamp(0.5 + q / vec2(asp, 1.0), vec2(0.0), vec2(1.0));
   }
+#endif
+#ifdef F_LENS
   if (uLensA.z > 0.01 && (abs(uLensA.x) + abs(uLensA.y) > 1e-5 || abs(uLensA.z - 1.0) > 1e-5)) {
     // Lens geometry: barrel / mustache distortion (scaled so the corners stay filled) and focus breathing.
     float r2 = lensR2(uv);
     float k = (1.0 + uLensA.x * r2 + uLensA.y * r2 * r2) / max(1.0 + max(uLensA.x + uLensA.y, 0.0), 0.5);
     uv = clamp(0.5 + (uv - 0.5) * k / uLensA.z, vec2(0.0), vec2(1.0));
   }
+#endif
   float wet = 0.0;
+#ifdef F_RAIN
   if (uLensRain > 0.001) {
     // Drops on the glass: two layers of beads (big slow, small dense), each a tiny lens that
     // refracts the scene behind it upside-down; drops come and go slowly.
@@ -2040,7 +2144,9 @@ void main() {
     }
     uv = clamp(uv - off * vec2(1.0 / asp, 1.0) * 1.6, vec2(0.0), vec2(1.0));
   }
+#endif
   float dep = 0.5;
+#ifdef F_DEPTH
   if (uDepthOn > 0.5) {
     vec2 y0 = uv;
     dep = texture2D(uDepthTex, vec2(y0.x, 1.0 - y0.y)).r;
@@ -2084,6 +2190,7 @@ void main() {
       dep = texture2D(uDepthTex, vec2(x.x, 1.0 - x.y)).r;
     }
   }
+#endif
   if (uBypass > 0.5) {
     gl_FragColor = vec4(texture2D(uTexSampler, uv).rgb, 1.0);
     return;
@@ -2104,6 +2211,7 @@ void main() {
   }
   if (uInOn > 0.5) c = fromLog(c);
   vec3 lin = toLin(c);
+#ifdef F_NIGHT
   if (uNight.x > 0.001) {
     // Day for night (the Hollywood trick): ~2.5 stops under, moonlight blue, the eye's night
     // desaturation, the sky darker than the land, far things sink into the dark, lamps stay warm.
@@ -2120,7 +2228,9 @@ void main() {
     if (uDepthOn > 0.5) nl *= mix(0.55, 1.0, smoothstep(0.1, 0.6, dep));
     lin = mix(lin, nl, n);
   }
+#endif
   float skyS = 0.0;
+#ifdef F_STORM
   if (uStorm.x + uStorm.y > 0.001) {
     // Storm: heavy, cold, low-contrast light and a dark sky; lightning floods the scene in
     // blue-white (brightest on the sky and what faces it) for a few frames.
@@ -2133,16 +2243,20 @@ void main() {
     vec3 fc = vec3(0.82, 0.9, 1.0) * uStorm.y;
     lin += lin * fc * 1.4 + fc * (0.02 + skyS * 0.3);
   }
+#endif
+#ifdef F_MATCH
   if (uMatchAmt > 0.001) {
     vec3 o = toOk(lin);
     lin = max(mix(lin, fromOk(o * uMatchMul + uMatchAdd), uMatchAmt), 0.0);
   }
+#endif
   vec3 d = toDisp(lin * gain);
 
 
 
   // Mask weights (shape x luma qualifier), measured on the exposed, white-balanced image
   vec4 W = vec4(0.0);
+#ifdef F_MASK
   if (uMaskN > 0.5) {
     vec4 R = vec4(0.0);
     vec4 R2 = vec4(0.0);
@@ -2158,9 +2272,11 @@ void main() {
     if (uMaskN > 2.5) W.z = maskW(uMA2, uMB2, uMC2, uMF2, R.z, uMPA2, uMPB2, uMPC2, R2.z, uv, d);
     if (uMaskN > 3.5) W.w = maskW(uMA3, uMB3, uMC3, uMF3, R.w, uMPA3, uMPB3, uMPC3, R2.w, uv, d);
   }
+#endif
 
   // Masked lens blur (blended in linear light, like a real defocus)
   float bw = 0.0;
+#ifdef F_BLUR
   if (uBlurOn > 0.5) {
     bw = clamp(dot(W, uMBlur), 0.0, 1.0);
     if (uDepthOn > 0.5 && uDepthP.y > 0.001) {
@@ -2183,6 +2299,7 @@ void main() {
       d = toDisp(mix(lin, bl, bw) * gain);
     }
   }
+#endif
 
   // Sharpening (unsharp mask), global + masked
   float sharpAmt = (uSharpen + dot(W, uMSharp)) * (1.0 - bw);
@@ -2197,6 +2314,7 @@ void main() {
   // Clarity: local (mid-frequency) contrast. Local mean of luma from two rings of taps
   // (≈0.5 % and 1.1 % of the frame height), detail = luma − mean, boosted in the midtones only
   // and applied as a luma ratio so colour stays put. Brings texture back without halos.
+#ifdef F_CLARITY
   if (abs(uClarity) > 0.001) {
     float axc = uTexelX / uTexelY;
     float mean = 0.0;
@@ -2212,10 +2330,12 @@ void main() {
     float nl = max(l0 + (l0 - mean) * uClarity * 1.1 * mid * (1.0 - bw), 0.0);
     d *= nl / max(l0, 1e-4);
   }
+#endif
 
   // Highlight glow sampling for bloom, halation and mist
   vec3 glow = vec3(0.0);
   vec3 avg = d;
+#ifdef F_GLOW
   if (uHalation + uBloom + uMist > 0.001) {
     float ax = uTexelX / uTexelY;
     avg = vec3(0.0);
@@ -2236,6 +2356,7 @@ void main() {
     avg /= 16.0;
     glow /= 8.0;
   }
+#endif
 
   // Anamorphic lens streaks: every very bright point (sun, lamps, speculars) smears into a thin
   // horizontal line, the way an anamorphic lens's cylindrical elements spread light sideways.
@@ -2243,6 +2364,7 @@ void main() {
   // Anamorphic streaks: rendered beforehand at quarter size (bright points smeared sideways in
   // three passes, see renderStreak), so every light, however small, throws its line.
   float streak = 0.0;
+#ifdef F_STREAK
   if (uStreakAmt > 0.001) {
     float b0;
     float self = smoothstep(0.85, 1.0, luma(hdrIn(d, b0)));
@@ -2250,8 +2372,10 @@ void main() {
     sg *= sg;   // decode sqrt
     streak = max(sg.r - sg.g * 7.5, 0.0) * uAnaGain * (1.0 - self * 0.85);
   }
+#endif
 
   // Skin: edge-aware smoothing of blemishes / texture and evening of blotchy tone, only on skin colours.
+#ifdef F_SKIN
   if (uSkin.x + uSkin.y > 0.001) {
     float Y = luma(d);
     float cb = (d.b - Y) * 0.564; float cr = (d.r - Y) * 0.713;
@@ -2284,8 +2408,10 @@ void main() {
       }
     }
   }
+#endif
 
   // Scene: new sky, depth fog, weather (the grade below sits on top)
+#ifdef F_SKY
   if (uSkyOn > 0.5) {
     float mr = texture2D(uSkyMask, vec2(uv.x, 1.0 - uv.y)).r;
     // Crisp edge, and the old sky's bright rim around trees / hair near the mask edge becomes sky too.
@@ -2296,7 +2422,9 @@ void main() {
     d *= mix(vec3(1.0), skyTint(uSkyOn), (1.0 - m) * uSkyP.y);
     d = mix(d, sky, m);
   }
+#endif
   // AI relight: normals from the (smoothed) depth, a virtual key light and a rim light on near subjects.
+#ifdef F_RELIGHT
   if (uDepthOn > 0.5 && uRelight.x + uRelight.w > 0.001) {
     vec2 st = vec2(uv.x, 1.0 - uv.y);
     float e = 2.0 / 256.0;
@@ -2315,12 +2443,17 @@ void main() {
     float rim = pow(clamp(1.0 - n.z, 0.0, 1.0), 1.5) * max(dot(normalize(n.xy + vec2(1e-5)), normalize(L.xy + vec2(1e-5))), 0.0);
     d += uRelight.w * edgeS * rim * col * 0.7;
   }
+#endif
+#ifdef F_FOG
   if (uDepthOn > 0.5 && uDepthP.x > 0.001) {
     float far = pow(1.0 - dep, 1.5);
     vec3 fogC = vec3(0.74, 0.77, 0.8);
     d = mix(d, fogC, far * uDepthP.x * 0.85);
   }
+#endif
+#ifdef F_ATMO
   if (dot(uAtmo, vec4(1.0)) + uAtmo2.x + uAtmo2.y > 0.001) d = atmosphere(d, uv, uTime);
+#endif
 
   // Tone
   float l = luma(d);
@@ -2333,6 +2466,7 @@ void main() {
   d = (d - 0.42) * (1.0 + uContrast) + 0.42;
 
   // Primaries: offset, then lift / gain, then gamma (per channel + master)
+#ifdef F_PRIM
   if (uPrimOn > 0.5) {
     d += (uOffsetW.rgb + uOffsetW.a) * 0.25;
     vec3 lf = (uLift.rgb + uLift.a) * 0.25;
@@ -2341,6 +2475,7 @@ void main() {
     vec3 gm = max(1.0 + (uGammaW.rgb + uGammaW.a) * 0.6, 0.05);
     d = sign(d) * pow(abs(d), 1.0 / gm);
   }
+#endif
 
   // Color wheels (shadows / midtones / highlights)
   l = clamp(luma(d), 0.0, 1.0);
@@ -2356,6 +2491,7 @@ void main() {
   float chroma = max(d.r, max(d.g, d.b)) - min(d.r, min(d.g, d.b));
   float satF = (1.0 + uSat) * (1.0 + uVibrance * (1.0 - clamp(chroma * 2.0, 0.0, 1.0)));
   d = mix(vec3(l), d, max(satF, 0.0));
+#ifdef F_LUMSAT
   if (uLumSatOn > 0.5) {
     float q = clamp(luma(d), 0.0, 1.0) * 4.0;
     float s0 = q < 1.0 ? mix(uLumSat.x, uLumSat.y, q) : (q < 2.0 ? mix(uLumSat.y, uLumSat.z, q - 1.0)
@@ -2363,19 +2499,27 @@ void main() {
     float ll = luma(d);
     d = mix(vec3(ll), d, max(1.0 + s0, 0.0));
   }
+#endif
 
+#ifdef F_HSL
   if (uHslOn > 0.5) d = hslMix(d);
+#endif
+#ifdef F_CURVE
   if (uCurveOn > 0.5) { float bc; d = curves(hdrIn(max(d, 0.0), bc)) * bc; }
+#endif
 
   // Local adjustments (secondaries), before the look so the look sits on top
+#ifdef F_MASK
   if (uMaskN > 0.5) {
     d = applyMask(d, W.x, uMD0, uME0);
     d = applyMask(d, W.y, uMD1, uME1);
     d = applyMask(d, W.z, uMD2, uME2);
     d = applyMask(d, W.w, uMD3, uME3);
   }
+#endif
 
   // Cinematic look and custom LUT
+#ifdef F_LOOK
   if (uLookAmt + uLutAmt > 0.001) {
     float back;
     vec3 e = hdrIn(max(d, 0.0), back);
@@ -2383,11 +2527,14 @@ void main() {
     if (uLutAmt > 0.001) e = mix(e, lut3d(e), uLutAmt);
     d = e * back;
   }
+#endif
+#ifdef F_LM
   if (uLmAmt > 0.001) {
     vec3 ll = pow(max(d, 0.0), vec3(2.2));
     vec3 o = toOk(ll);
     d = mix(d, pow(max(fromOk(o * uLmMul + uLmAdd), 0.0), vec3(1.0 / 2.2)), uLmAmt);
   }
+#endif
 
   // Bloom, film halation (red-orange edge glow) and Pro-Mist diffusion
   // Bloom: screen-blended so it lifts toward white without clipping hard.
@@ -2400,16 +2547,21 @@ void main() {
   d = mix(d, d * 0.94 + 0.03, uMist * 0.5); // softer contrast, lifted blacks
   vec3 tint = uAnaTint < 0.5 ? mix(vec3(0.22, 0.52, 1.0), vec3(0.9, 0.93, 1.0), uAnaTint * 2.0)
                              : mix(vec3(0.9, 0.93, 1.0), vec3(1.0, 0.58, 0.22), uAnaTint * 2.0 - 1.0);
+#ifdef F_STREAK
   if (uStreakAmt > 0.001) {
     vec3 s = tint * streak * uStreakAmt;
     d = d + s * (1.0 - clamp(d, 0.0, 1.0) * 0.5);
   }
+#endif
+#ifdef F_RAYS
   if (uRays.x > 0.001) {
     vec3 r = texture2D(uRaysTex, uv).rgb;
     r *= r;
     vec3 rt = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.8, 0.52), uRays.y);
     d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(r * rt * uRays.x, 0.0, 1.0));   // screen: light in haze
   }
+#endif
+#ifdef F_STORM
   if (uStorm.z > 0.01) {
     // The bolt: a jagged channel from the top of the frame, with a hot core and a wide glow.
     float asp = uTexelY / uTexelX;
@@ -2431,6 +2583,8 @@ void main() {
     float bolt = (exp(-dx * 260.0) + exp(-dx * 22.0) * 0.3) * reach * uStorm.z;
     d += vec3(0.85, 0.9, 1.0) * bolt * 1.6 * smoothstep(0.15, 0.6, skyS);   // behind everything but the sky
   }
+#endif
+#ifdef F_HAZE
   if (uHaze.x + uHaze.y > 0.001) {
     // Blade Runner haze: coloured light bleeding wide through smoky air (neon glow), and the
     // air itself lit by it (lifted, tinted shadows), thicker with distance.
@@ -2458,6 +2612,8 @@ void main() {
     float h = uHaze.x * (0.45 + 0.55 * far);
     d = mix(d, d * 0.8 + wide * 0.22 + hz * 0.06, h);
   }
+#endif
+#ifdef F_FLARE
   if (uAna > 0.001) {
     // Placed anamorphic flare: a thin horizontal streak through the light (sharp core line and a
     // softer wide one), a hot core, a warm halo and three ghosts on the line through the centre —
@@ -2533,9 +2689,12 @@ void main() {
     add *= uAna * 1.25;
     d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(add, 0.0, 1.0)) + max(d - 1.0, 0.0);
   }
+#endif
 
+#ifdef F_VFX
   d = vfxElem(d, uVfxA, uVfxAmt.x, uv);
   d = vfxElem(d, uVfxB, uVfxAmt.y, uv);
+#endif
 
   // Matte fade
   d = d * (1.0 - uFade * 0.12) + uFade * 0.07;
@@ -2546,6 +2705,7 @@ void main() {
 
   // Organic film grain (luminance weighted, animated per frame)
   vec2 px = uv / vec2(uTexelX, uTexelY);
+#ifdef F_GRAIN
   if (uGrain > 0.001) {
     float gscale = max(min(1.0 / uTexelX, 1.0 / uTexelY) / 1080.0, 0.5); // same grain look at 1080p, 4K, 8K
     vec2 gp = px / (max(uGrainSize, 0.5) * gscale);
@@ -2553,7 +2713,9 @@ void main() {
     float gl = clamp(luma(d), 0.0, 1.0);
     d += gn * uGrain * 0.16 * (0.25 + 3.0 * gl * (1.0 - gl));
   }
+#endif
 
+#ifdef F_POV
   if (uPov.x > 0.5 && uPov.y > 0.001) {
     float asp = uTexelY / uTexelX;
     float fr = floor(uTime * 24.0);
@@ -2611,7 +2773,9 @@ void main() {
     }
     d = mix(d, pv, clamp(uPov.y, 0.0, 1.0));
   }
+#endif
 
+#ifdef F_FILM
   if (uFilm.y > 0.001 || uFilm.z > 0.001 || uFilm.x > 0.5) {
     float asp = uTexelY / uTexelX;
     vec2 fc = vTexCoords;
@@ -2672,6 +2836,7 @@ void main() {
       if (uFilm.x > 2.5) d *= 1.0 - 0.35 * smoothstep(0.2, 0.75, length((fc - 0.5) * vec2(asp, 1.0)));
     }
   }
+#endif
 
   // Cinema bars
   if (uBars > 0.5 && uBarsAmt > 0.001) {
@@ -2688,6 +2853,7 @@ void main() {
   }
 
   // Preview only: false colour (exposure zones, IRE)
+#ifdef F_PREVIEW
   if (uFalse > 0.5) {
     float y = luma(clamp(d, 0.0, 1.0));
     vec3 g = vec3(y * 0.75);
@@ -2699,7 +2865,9 @@ void main() {
     else if (y >= 0.995) g = vec3(1.0, 0.1, 0.1);              // clipped
     d = g;
   }
+#endif
   // Preview only: before / after or reference-still split
+#ifdef F_PREVIEW
   if (uSplit > 0.001) {
     if (vTexCoords.x < uSplit) {
       d = uSplitSrc > 0.5 ? texture2D(uRefTex, vTexCoords).rgb
@@ -2707,12 +2875,15 @@ void main() {
     }
     if (abs(vTexCoords.x - uSplit) < uTexelX * 1.5) d = vec3(1.0);
   }
+#endif
 
   // Preview only: show the mask being edited as a red overlay
+#ifdef F_PREVIEW
   if (uOverlay > -0.5) {
     float ow = uOverlay < 0.5 ? W.x : (uOverlay < 1.5 ? W.y : (uOverlay < 2.5 ? W.z : W.w));
     d = mix(d, vec3(1.0, 0.12, 0.12) * (0.35 + 0.65 * luma(clamp(d, 0.0, 1.0))), ow * 0.6);
   }
+#endif
 
   if (uHdr > 0.5) {
     gl_FragColor = vec4(pow(max(d, 0.0), vec3(2.2)) * uHdrWhite, 1.0);

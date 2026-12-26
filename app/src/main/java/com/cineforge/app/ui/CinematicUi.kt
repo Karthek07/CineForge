@@ -569,3 +569,48 @@ fun MasterPanel(vm: EditorViewModel) {
         Note(vm.soundBusy ?: (if (m?.on == true) "Mastered: measured ${"%.1f".format(m.measuredLufs)} LUFS → ${"%.0f".format(m.targetLufs)} LUFS (${"%.1f".format(m.gainDb)} dB)." else "Master after the edit and the music are done; again if you change them."), 8)
     }
 }
+
+@Composable
+fun SelfTestPanel(vm: EditorViewModel) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Runs a test picture through the real effects engine on this phone, checks every effect group changes the picture, and reads the GPU's limits. If effects don't apply, this shows why.")
+        PillRow {
+            Pill(if (vm.selfTestBusy) "Testing…" else "Run the self-test", false) { vm.runSelfTest() }
+            vm.selfTestResult?.let { r ->
+                Pill("Copy report", false) {
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Amarudu self-test", r))
+                }
+            }
+        }
+        vm.selfTestResult?.let { r ->
+            Text(r.substringBefore("--- app ---").trim(), fontSize = 11.sp, color = White,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+        }
+        Note("Copy the report and paste it to me: it includes the self-test and the app's recent events.", 4)
+    }
+}
+
+@Composable
+fun ExplosionPanel(vm: EditorViewModel) {
+    val p = vm.params
+    var size by remember { mutableFloatStateOf(0.45f) }
+    var gunSize by remember { mutableFloatStateOf(0.12f) }
+    DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Action in one tap at the playhead: picture, camera shake and sound together.")
+        Head("Explosion")
+        PillRow { Pill("Place it (tap)", vm.pickPoint == "vfx2") { vm.pickPoint = if (vm.pickPoint == "vfx2") null else "vfx2" } }
+        ValueSlider("Size", "${(size * 100).roundToInt()}", size, 0.15f..1f) { size = it }
+        PillRow { Pill("Explosion here", false) { vm.explosionAt(p.vfx2X, p.vfx2Y, size) } }
+        Note("Flash, a fireball rolling into black smoke, a shockwave, flying debris, a violent shake and the blast.", 4)
+        Head("Gunshot")
+        PillRow { Pill("Place the muzzle (tap)", vm.pickPoint == "vfx1") { vm.pickPoint = if (vm.pickPoint == "vfx1") null else "vfx1" } }
+        ValueSlider("Flash size", "${(gunSize * 100).roundToInt()}", gunSize, 0.05f..0.4f) { gunSize = it }
+        PillRow { Pill("Shot here", false) { vm.gunshotAt(p.vfx1X(), p.vfxY, gunSize) } }
+        Note("Muzzle flash, a recoil jolt and the shot with its echo. Move the playhead a few frames and tap again for bursts.", 4)
+    }
+}
+
+private fun com.cineforge.app.engine.GradeParams.vfx1X() = vfxX

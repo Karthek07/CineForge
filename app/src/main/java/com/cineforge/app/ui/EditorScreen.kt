@@ -478,7 +478,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
             if (tool == Tool.REMOVE || tool == Tool.CINEMAGRAPH || tool == Tool.TWINS) RemovePaintLayer(vm, frameAspect)
-            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS || tool == Tool.DIOPTER || tool == Tool.VFX || tool == Tool.FLARES)) PointPickLayer(vm, frameAspect)
+            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS || tool == Tool.DIOPTER || tool == Tool.VFX || tool == Tool.FLARES || tool == Tool.EXPLOSION)) PointPickLayer(vm, frameAspect)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -728,6 +728,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Miniature", Glyph.LENS) { onTool(Tool.TILT) },
                         ToolItem("Desqueeze", Glyph.RATIO, enabled = v) { onTool(Tool.DESQUEEZE) },
                         ToolItem("Fire & sparks", Glyph.EFFECTS) { onTool(Tool.VFX) },
+                        ToolItem("Explosions & guns", Glyph.EFFECTS) { onTool(Tool.EXPLOSION) },
                         ToolItem("Lens flares", Glyph.LENS) { onTool(Tool.FLARES) },
                         ToolItem("Hyperlapse", Glyph.SPEED, enabled = v) { onTool(Tool.HYPERLAPSE) },
                         ToolItem("3D titles", Glyph.CINEMA) { onTool(Tool.TRACKED_TITLE) },
@@ -772,6 +773,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     listOf(
                         Sec("Edit", Glyph.SPLIT, listOf(
                             ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
+                            ToolItem("Self-test", Glyph.CHECK) { onTool(Tool.SELFTEST) },
                             ToolItem("Make it a movie", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.MOVIE) },
                             ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
                             ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { clipTool(Tool.CLIP_TRIM) },
@@ -854,6 +856,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Miniature", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.TILT) },
                             ToolItem("Desqueeze", Glyph.RATIO, enabled = hasClips) { onTool(Tool.DESQUEEZE) },
                             ToolItem("Fire & sparks", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.VFX) },
+                            ToolItem("Explosions & guns", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.EXPLOSION) },
                             ToolItem("Lens flares", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FLARES) },
                             ToolItem("Hyperlapse", Glyph.SPEED, enabled = hasClips) { onTool(Tool.HYPERLAPSE) },
                             ToolItem("3D titles", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRACKED_TITLE) },
@@ -1064,6 +1067,8 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.ROOM -> PanelShell(title, null, onDone) { RoomSpacePanel(vm) }
         Tool.MUSICFIT -> PanelShell(title, null, onDone) { MusicFitPanel(vm) }
         Tool.MASTER -> PanelShell(title, null, onDone) { MasterPanel(vm) }
+        Tool.SELFTEST -> PanelShell(title, null, onDone) { SelfTestPanel(vm) }
+        Tool.EXPLOSION -> PanelShell(title, null, onDone) { ExplosionPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }
