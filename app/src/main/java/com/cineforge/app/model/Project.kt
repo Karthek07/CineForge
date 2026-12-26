@@ -185,6 +185,8 @@ data class OverlayClip(
     val follow: OverlayFollow? = null,
     /** Graded exactly like this main clip (object-removal patches), live. */
     val gradeLike: String? = null,
+    /** Greyscale mask image (white = show), in the overlay picture's own coordinates (Clone / twins). */
+    val mask: String? = null,
 ) {
     val id: String get() = clip.id
     val endMs: Long get() = offsetMs + clip.lengthMs

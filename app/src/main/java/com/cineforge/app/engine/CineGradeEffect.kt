@@ -438,16 +438,17 @@ internal class CineGradeShaderProgram(
             // Depth (AI) and sky replacement maps for this frame.
             val racking = p.rackAx >= 0f && p.rackBx >= 0f
             val wantDepth = p.depthFog > 0.001f || p.depthBlur > 0.001f || p.parX != 0f || p.parY != 0f || p.dolly != 0f || p.relight > 0.001f || p.rimLight > 0.001f ||
-                racking || kotlin.math.abs(p.vertigo) > 0.001f || p.night > 0.001f
+                racking || kotlin.math.abs(p.vertigo) > 0.001f || p.night > 0.001f || p.haze > 0.001f
             val depthTex = if (wantDepth) ensureDepth(inputTexId) else 0
             // Rack focus: the focus depth follows the depth under point A, then point B.
-            val focusDepth = if (racking && depthCpu != null) {
+            val diop = p.diopter && racking && depthCpu != null
+            val focusDepth = if (diop) depthAt(p.rackAx, p.rackAy) else if (racking && depthCpu != null) {
                 val t = p.rackT.coerceIn(0f, 1f)
                 val e = t * t * (3f - 2f * t)   // a focus puller eases in and out
                 depthAt(p.rackAx, p.rackAy) * (1f - e) + depthAt(p.rackBx, p.rackBy) * e
             } else p.depthFocus
             val rackBlur = if (racking) maxOf(p.depthBlur, 0.45f) else p.depthBlur
-            val skyTex = if (p.skyType > 0 || p.night > 0.001f) ensureSky(inputTexId) else 0
+            val skyTex = if (p.skyType > 0 || p.night > 0.001f || p.storm > 0.001f || p.lightning > 0.001f) ensureSky(inputTexId) else 0
             val skyImg = if (p.skyType == 6) ensureSkyImage(p.skyImage) else 0
             val dBlur = if (depthTex != 0) rackBlur.coerceIn(0f, 1f) else 0f
             val soft = lens.soft * 0.3f
@@ -586,6 +587,19 @@ internal class CineGradeShaderProgram(
             vec("uNight", p.night.coerceIn(0f, 1f), p.nightMoon, if (skyTex != 0) 1f else 0f, 0f)
             vec("uRays", if (raysTex != 0) p.rays else 0f, p.rayWarm, 0f, 0f)
             samp("uRaysTex", if (raysTex != 0) raysTex else curveTex, 14)
+            // Split diopter: seam halfway between A and B; A's side keeps A's focus.
+            if (diop) {
+                val sx = (p.rackAx + p.rackBx) / 2f; val sy = (p.rackAy + p.rackBy) / 2f
+                var ang = Math.toRadians(p.diopterAngle.toDouble()).toFloat()
+                val ax = (p.rackAx - sx); val ay = -(p.rackAy - sy)   // GL y-up
+                if (ax * kotlin.math.cos(ang) + ay * kotlin.math.sin(ang) > 0f) ang += Math.PI.toFloat()
+                vec("uDiopter", sx, 1f - sy, ang, depthAt(p.rackBx, p.rackBy))
+            } else vec("uDiopter", 0.5f, 0.5f, 0f, -1f)
+            val fl = Lightning.flash(presentationTimeUs / 1_000_000f, p.lightning, p.stormSeed)
+            vec("uStorm", p.storm.coerceIn(0f, 1f), fl.light, fl.bolt, fl.x)
+            f("uStormSeed", fl.seed)
+            vec("uHaze", p.haze, p.neon, p.hazeTint, 0f)
+            f("uLensRain", p.lensRain)
             vec2("uParallax", p.parX, p.parY)
             f("uSkyOn", if (skyTex != 0) p.skyType.toFloat() else 0f)
             samp("uSkyMask", if (skyTex != 0) skyTex else curveTex, 12)
@@ -1310,6 +1324,11 @@ uniform vec4 uLensA;          // distortion k1, k2, breathing scale, edge softne
 uniform vec4 uNight;          // amount, moon colour, sky mask on
 uniform vec4 uRays;           // amount, warmth
 uniform sampler2D uRaysTex;
+uniform vec4 uDiopter;        // seam point (GL), angle, B focus depth (< 0 = off)
+uniform vec4 uStorm;          // storm, flash light, bolt, bolt x
+uniform float uStormSeed;
+uniform vec4 uHaze;           // haze, neon, tint
+uniform float uLensRain;
 uniform float uSkyOn;         // sky type (0 off)
 uniform sampler2D uSkyMask;   // AI sky coverage (top-down rows)
 uniform sampler2D uSkyImg;    // your sky photo
@@ -1875,6 +1894,31 @@ void main() {
     float k = (1.0 + uLensA.x * r2 + uLensA.y * r2 * r2) / max(1.0 + max(uLensA.x + uLensA.y, 0.0), 0.5);
     uv = clamp(0.5 + (uv - 0.5) * k / uLensA.z, vec2(0.0), vec2(1.0));
   }
+  float wet = 0.0;
+  if (uLensRain > 0.001) {
+    // Drops on the glass: two layers of beads (big slow, small dense), each a tiny lens that
+    // refracts the scene behind it upside-down; drops come and go slowly.
+    vec2 off = vec2(0.0);
+    float asp = uTexelY / uTexelX;
+    for (int L = 0; L < 2; L++) {
+      float sc = L == 0 ? 7.0 : 16.0;
+      vec2 g = vec2(uv.x * asp, uv.y) * sc;
+      g.y += uTime * (L == 0 ? 0.06 : 0.02);
+      vec2 id = floor(g);
+      vec2 f = fract(g) - 0.5;
+      vec3 n = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9)))) * 43758.5453);
+      float life = fract(n.z * 3.7 + uTime * (0.02 + 0.03 * n.x));
+      float on = step(1.0 - uLensRain * (L == 0 ? 0.85 : 0.45), n.z) * smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.75, 1.0, life));
+      vec2 q = f - (n.xy - 0.5) * 0.5;
+      q.y *= 1.25;
+      float r = (L == 0 ? 0.16 : 0.22) + 0.14 * n.y;
+      float dd = length(q) / r;
+      float m = (1.0 - smoothstep(0.85, 1.0, dd)) * on;
+      off += q / r * m * (L == 0 ? 0.05 : 0.02) * sqrt(max(1.0 - dd * dd, 0.0));
+      wet = max(wet, m);
+    }
+    uv = clamp(uv - off * vec2(1.0 / asp, 1.0) * 1.6, vec2(0.0), vec2(1.0));
+  }
   float dep = 0.5;
   if (uDepthOn > 0.5) {
     vec2 y0 = uv;
@@ -1955,6 +1999,19 @@ void main() {
     if (uDepthOn > 0.5) nl *= mix(0.55, 1.0, smoothstep(0.1, 0.6, dep));
     lin = mix(lin, nl, n);
   }
+  float skyS = 0.0;
+  if (uStorm.x + uStorm.y > 0.001) {
+    // Storm: heavy, cold, low-contrast light and a dark sky; lightning floods the scene in
+    // blue-white (brightest on the sky and what faces it) for a few frames.
+    float Y = dot(lin, LW);
+    skyS = uNight.z > 0.5 ? smoothstep(0.35, 0.75, texture2D(uSkyMask, vec2(uv.x, 1.0 - uv.y)).r)
+                          : smoothstep(0.3, 0.75, Y) * smoothstep(0.35, 0.7, uv.y);
+    vec3 st = mix(lin, vec3(Y), 0.4) * vec3(0.82, 0.92, 1.08) * 0.5;
+    st *= mix(1.0, 0.45, skyS);
+    lin = mix(lin, st, uStorm.x);
+    vec3 fc = vec3(0.82, 0.9, 1.0) * uStorm.y;
+    lin += lin * fc * 1.4 + fc * (0.02 + skyS * 0.3);
+  }
   if (uMatchAmt > 0.001) {
     vec3 o = toOk(lin);
     lin = max(mix(lin, fromOk(o * uMatchMul + uMatchAdd), uMatchAmt), 0.0);
@@ -1985,7 +2042,16 @@ void main() {
   float bw = 0.0;
   if (uBlurOn > 0.5) {
     bw = clamp(dot(W, uMBlur), 0.0, 1.0);
-    if (uDepthOn > 0.5 && uDepthP.y > 0.001) bw = max(bw, smoothstep(0.04, 0.3, abs(dep - uDepthP.z)) * uDepthP.y);
+    if (uDepthOn > 0.5 && uDepthP.y > 0.001) {
+      float fz = uDepthP.z;
+      if (uDiopter.w >= 0.0) {
+        // Split diopter: the half-lens focuses closer; a soft seam where the glass edge sits.
+        float side = dot(vec2((uv.x - uDiopter.x) * uTexelY / uTexelX, uv.y - uDiopter.y), vec2(cos(uDiopter.z), sin(uDiopter.z)));
+        fz = mix(uDepthP.z, uDiopter.w, smoothstep(-0.03, 0.03, side));
+        bw = max(bw, (1.0 - smoothstep(0.0, 0.025, abs(side))) * 0.35 * uDepthP.y);
+      }
+      bw = max(bw, smoothstep(0.04, 0.3, abs(dep - fz)) * uDepthP.y);
+    }
     if (uLensA.w > 0.001) bw = max(bw, smoothstep(0.3, 1.0, lensR2(uv)) * uLensA.w);   // soft lens edges
     if (bw > 0.001) {
       vec4 b4 = texture2D(uBlur, uv);
@@ -2221,6 +2287,54 @@ void main() {
     r *= r;
     vec3 rt = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.8, 0.52), uRays.y);
     d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(r * rt * uRays.x, 0.0, 1.0));   // screen: light in haze
+  }
+  if (uStorm.z > 0.01) {
+    // The bolt: a jagged channel from the top of the frame, with a hot core and a wide glow.
+    float asp = uTexelY / uTexelX;
+    float yy = 1.0 - uv.y;                                   // 0 at the top
+    float path = uStorm.w;
+    float amp = 0.09;
+    for (int i = 0; i < 5; i++) {
+      // Piecewise-linear noise: straight segments with sharp kinks, like a real channel.
+      float fq = 4.0 * pow(2.1, float(i));
+      float y = yy * fq + uStormSeed * (1.3 + float(i));
+      float a0 = fract(sin(floor(y) * 91.7 + float(i) * 13.1) * 43758.5);
+      float a1 = fract(sin((floor(y) + 1.0) * 91.7 + float(i) * 13.1) * 43758.5);
+      path += (mix(a0, a1, fract(y)) - 0.5) * amp;
+      amp *= 0.5;
+    }
+    float bottom = 0.35 + 0.3 * fract(uStormSeed * 0.37);
+    float reach = 1.0 - smoothstep(bottom - 0.05, bottom, yy);
+    float dx = abs(uv.x - path) * asp;
+    float bolt = (exp(-dx * 260.0) + exp(-dx * 22.0) * 0.3) * reach * uStorm.z;
+    d += vec3(0.85, 0.9, 1.0) * bolt * 1.6 * smoothstep(0.15, 0.6, skyS);   // behind everything but the sky
+  }
+  if (uHaze.x + uHaze.y > 0.001) {
+    // Blade Runner haze: coloured light bleeding wide through smoky air (neon glow), and the
+    // air itself lit by it (lifted, tinted shadows), thicker with distance.
+    float ax = uTexelX / uTexelY;
+    vec3 wide = vec3(0.0);
+    vec3 neonG = vec3(0.0);
+    for (int i = 0; i < 12; i++) {
+      float a = float(i) * 0.5236;
+      vec2 o1 = vec2(cos(a) * ax, sin(a)) * 0.045;
+      vec2 o2 = vec2(cos(a + 0.26) * ax, sin(a + 0.26)) * 0.11;
+      float b1; float b2;
+      vec3 s1 = hdrIn(toDisp(samp(uv + o1), gain), b1);
+      vec3 s2 = hdrIn(toDisp(samp(uv + o2), gain), b2);
+      wide += s1 + s2;
+      float c1 = max(s1.r, max(s1.g, s1.b)) - min(s1.r, min(s1.g, s1.b));
+      float c2 = max(s2.r, max(s2.g, s2.b)) - min(s2.r, min(s2.g, s2.b));
+      neonG += s1 * smoothstep(0.3, 0.85, luma(s1)) * (0.1 + c1 * 2.0) + s2 * smoothstep(0.3, 0.85, luma(s2)) * (0.1 + c2 * 2.0) * 0.7;
+    }
+    wide /= 24.0;
+    neonG /= 12.0;
+    vec3 hz = uHaze.z < 0.5 ? mix(vec3(0.35, 0.62, 0.7), vec3(0.9, 0.62, 0.35), uHaze.z * 2.0)
+                            : mix(vec3(0.9, 0.62, 0.35), vec3(0.75, 0.35, 0.85), uHaze.z * 2.0 - 1.0);
+    float far = uDepthOn > 0.5 ? 1.0 - smoothstep(0.15, 0.85, dep) : 0.6;
+    d += neonG * uHaze.y;
+    float h = uHaze.x * (0.45 + 0.55 * far);
+    d = mix(d, d * 0.8 + wide * 0.22 + hz * 0.06, h);
   }
   if (uAna > 0.001) {
     // Placed anamorphic flare: a thin horizontal streak through the light (sharp core line and a

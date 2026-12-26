@@ -4522,7 +4522,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     // Spatial / AI effects can't live in a LUT either.
                     rain = 0f, snow = 0f, dust = 0f, embers = 0f, fog = 0f, leak = 0f, skyType = 0,
                     depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f, relight = 0f, rimLight = 0f, skinSmooth = 0f,
-                    night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0,
+                    night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0, storm = 0f, lightning = 0f, haze = 0f, neon = 0f, lensRain = 0f, diopter = false,
                 )
                 val h = src.also { it.params = g; it.clipParams = if (clip != null) mapOf(clipId to g) else emptyMap(); it.anim = emptyMap(); it.overlays = emptyList() }
                 val n = 33
@@ -5363,6 +5363,181 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             selection = Selection.Clip(c.id)
             positionMs = clipStart + (center * c.lengthMs).toLong()
             message = "Matrix slow motion added. Shape the speed in Speed → Graph."
+        }
+    }
+
+    // ---------------------------------------------------------------- storm, golden hour, cinemagraph, twins
+    /** Thunder for every lightning strike in the clip being graded (or the whole film): close strikes loud and soon, far ones later. */
+    fun addThunder() {
+        val p = project ?: return
+        val c = gradeClip?.takeIf { s -> p.clips.any { it.id == s.id } }
+        val g = c?.let { it.grade ?: inheritedGrade(it) } ?: p.grade
+        if (g.lightning <= 0.001f) { message = "Turn up Lightning first."; return }
+        val from = c?.let { p.startMsOf(it.id) } ?: 0L
+        val to = c?.let { from + it.lengthMs } ?: p.totalMs()
+        viewModelScope.launch {
+            var np = project ?: return@launch
+            np = np.copy(audio = np.audio.filterNot { it.name == "Thunder" && it.offsetMs in from until to })
+            var k = (from / 1000f / com.cineforge.app.engine.Lightning.period(g.lightning)).toInt() - 1
+            var added = 0
+            while (added < 30) {
+                val t = com.cineforge.app.engine.Lightning.strikeAt(k, g.lightning, g.stormSeed)
+                k++
+                if (t * 1000 < from) continue
+                if (t * 1000 >= to) break
+                val power = com.cineforge.app.engine.Lightning.flash(t + 0.001f, g.lightning, g.stormSeed).power
+                val delay = ((1f - power) * 2.2f + 0.15f) * 1000
+                np = sfxAt(com.cineforge.app.engine.TrailerSounds.Kind.THUNDER, (t * 1000 + delay).toLong(), 0.45f + 0.5f * power, np)
+                added++
+            }
+            commit(np)
+            message = if (added == 0) "No strikes in this clip: raise Lightning or use a longer clip." else "Thunder added for $added strikes."
+        }
+    }
+
+    /** Golden hour: a low warm sun from the side (AI relight + rim), warm highlights / cool shadows, glow, optional golden sky. 0 = off. */
+    fun goldenHour(level: Int, sky: Boolean) {
+        val g = params
+        val d = GradeParams()
+        val k = if (level == 2) 1f else 0.6f
+        val ng = if (level == 0) g.copy(relight = d.relight, rimLight = d.rimLight, relightEl = d.relightEl, relightWarm = d.relightWarm, relightAz = d.relightAz,
+            temperature = 0f, highAmt = 0f, shadowAmt = 0f, bloom = 0f, halation = 0f, rays = 0f, skyType = if (g.skyType == 1) 0 else g.skyType)
+        else g.copy(
+            relight = 0.55f * k, relightAz = 160f, relightEl = 0.15f, relightWarm = 1f, rimLight = 0.5f * k,
+            temperature = 0.32f * k, highHue = 0.09f, highAmt = 0.35f * k, shadowHue = 0.55f, shadowAmt = 0.18f * k,
+            bloom = 0.14f * k, halation = 0.1f * k, rays = if (g.rays > 0f) g.rays else 0.25f * k, rayWarm = 0.9f,
+            skyType = if (sky) 1 else g.skyType,
+        )
+        lastGradeUndoAt = 0L
+        update(ng)
+        if (level > 0 && !depthAvailable) message = "Warm grade added (the AI relight needs the depth model, which isn't in this build)."
+    }
+
+    var shotBusy by mutableStateOf<String?>(null)
+        private set
+
+    /** Painted strokes (removeStrokes) → a feathered mask, in the picture of a w×h source fitted in the frame. */
+    private fun strokeMask(w: Int, h: Int, fa: Float, strokes: List<FloatArray>, featherFrac: Double): ByteArray {
+        val sa = w.toFloat() / h
+        val dispW: Float; val dispH: Float
+        if (sa > fa) { dispW = 1f; dispH = fa / sa } else { dispH = 1f; dispW = sa / fa }
+        val mask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(mask)
+        val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+        for (st in strokes) cv.drawCircle(((st[0] - (1f - dispW) / 2f) / dispW) * w, ((st[1] - (1f - dispH) / 2f) / dispH) * h, st[2] / dispH * h, pt)
+        val mi = IntArray(w * h); mask.getPixels(mi, 0, w, 0, 0, w, h); mask.recycle()
+        check(org.opencv.android.OpenCVLoader.initLocal())
+        val m = org.opencv.core.Mat(h, w, org.opencv.core.CvType.CV_8UC1); m.put(0, 0, ByteArray(w * h) { (mi[it] ushr 24).toByte() })
+        val soft = org.opencv.core.Mat()
+        org.opencv.imgproc.Imgproc.GaussianBlur(m, soft, org.opencv.core.Size(0.0, 0.0), h * featherFrac)
+        val out = ByteArray(w * h); soft.get(0, 0, out); m.release(); soft.release()
+        return out
+    }
+
+    private fun plainTransform(c: VideoClip): Boolean {
+        val t = c.transform
+        return kotlin.math.abs(t.scale - 1f) <= 0.01f && t.x == 0f && t.y == 0f && t.rotation == 0f && t.cropX0 == 0f && t.cropY0 == 0f && t.cropX1 == 1f && t.cropY1 == 1f
+    }
+
+    /**
+     * Cinemagraph: the frame at the playhead held for the whole clip, except where you painted: there the
+     * footage keeps moving (hair, water, smoke, a flame). Tripod shots. A graded still on the overlay track.
+     */
+    fun cinemagraph() {
+        val p = project ?: return
+        val i = p.clipIndexAt(positionMs)
+        val c = p.clips.getOrNull(i) ?: return
+        if (c.isImage) { message = "Put the playhead on a video clip."; return }
+        if (removeStrokes.isEmpty()) { message = "Paint what should keep moving first."; return }
+        if (!plainTransform(c)) { message = "Cinemagraphs need the clip without zoom, move or crop (reset Transform first)."; return }
+        if (player.isPlaying) player.pause()
+        val strokes = removeStrokes.toList()
+        val fa = frameAspect(p)
+        val clipStart = p.clipStartMs(i)
+        val local = (positionMs - clipStart).coerceIn(0L, c.lengthMs)
+        shotBusy = "Making the cinemagraph…"
+        viewModelScope.launch {
+            try {
+                val (f, w, h) = withContext(Dispatchers.Default) {
+                    val r = android.media.MediaMetadataRetriever()
+                    try {
+                        r.setDataSource(ctx, Uri.parse(c.uri))
+                        val sw = if (c.width > 0) c.width else 1920; val sh = if (c.height > 0) c.height else 1080
+                        val k = minOf(1f, 3840f / maxOf(sw, sh))
+                        val b = r.getScaledFrameAtTime(c.sourceUsAt(local), android.media.MediaMetadataRetriever.OPTION_CLOSEST,
+                            (sw * k).toInt().coerceAtLeast(16), (sh * k).toInt().coerceAtLeast(16)) ?: error("no frame")
+                        val w = b.width; val h = b.height
+                        val m = strokeMask(w, h, fa, strokes, 0.012)
+                        val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h); b.recycle()
+                        for (q in px.indices) px[q] = ((255 - (m[q].toInt() and 255)) shl 24) or (px[q] and 0xFFFFFF)
+                        val out = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+                        val file = java.io.File(java.io.File(ctx.filesDir, "patches").also { it.mkdirs() }, "cinemagraph_${System.currentTimeMillis()}.png")
+                        file.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        out.recycle()
+                        Triple(file, w, h)
+                    } finally { runCatching { r.release() } }
+                }
+                val cur = project ?: return@launch
+                val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> cur.overlays.none { it.layer == l && it.offsetMs < clipStart + c.lengthMs && it.endMs > clipStart } } ?: 0
+                val still = VideoClip(uri = Uri.fromFile(f).toString(), name = "Cinemagraph", sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
+                    startMs = 0L, endMs = c.lengthMs, width = w, height = h, isImage = true, hasAudio = false, transform = c.transform)
+                commit(cur.copy(overlays = cur.overlays + OverlayClip(clip = still, offsetMs = clipStart, layer = layer, gradeLike = c.id)))
+                removeStrokes.clear()
+                message = "Cinemagraph made: only the painted part moves. Loop it by duplicating the clip."
+            } catch (e: Throwable) {
+                CrashLog.error("cinemagraph", e); message = "Couldn't make it: ${e.message ?: e.javaClass.simpleName}"
+            } finally { shotBusy = null }
+        }
+    }
+
+    /**
+     * Clone / twins: the clip at the playhead (take 1) and the next clip (take 2, same tripod spot) play
+     * together; take 2 shows where you painted, or on one half ([side] -1 left, 1 right, 0 = painted).
+     */
+    fun twins(side: Int) {
+        val p = project ?: return
+        val i = p.clipIndexAt(positionMs)
+        val a = p.clips.getOrNull(i) ?: return
+        val b = p.clips.getOrNull(i + 1)
+        if (b == null || a.isImage || b.isImage) { message = "Put take 1 at the playhead and take 2 right after it (both videos)."; return }
+        if (side == 0 && removeStrokes.isEmpty()) { message = "Paint where your second self stands first (or pick a half)."; return }
+        if (!plainTransform(a) || !plainTransform(b)) { message = "Twins need both clips without zoom, move or crop."; return }
+        if (player.isPlaying) player.pause()
+        val strokes = removeStrokes.toList()
+        val fa = frameAspect(p)
+        val clipStart = p.clipStartMs(i)
+        shotBusy = "Making the twin shot…"
+        viewModelScope.launch {
+            try {
+                val f = withContext(Dispatchers.Default) {
+                    val sw = if (b.width > 0) b.width else 1920; val sh = if (b.height > 0) b.height else 1080
+                    val k = 1024f / maxOf(sw, sh)
+                    val w = (sw * k).toInt().coerceAtLeast(16); val h = (sh * k).toInt().coerceAtLeast(16)
+                    val m: ByteArray = if (side == 0) strokeMask(w, h, fa, strokes, 0.02) else {
+                        val feather = w * 0.04f
+                        ByteArray(w * h) { q ->
+                            val x = q % w
+                            val t = ((x - w / 2f) / feather + 0.5f).coerceIn(0f, 1f)
+                            ((if (side > 0) t else 1f - t) * 255).toInt().toByte()
+                        }
+                    }
+                    val px = IntArray(w * h) { q -> val v = m[q].toInt() and 255; (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+                    val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+                    val file = java.io.File(java.io.File(ctx.filesDir, "patches").also { it.mkdirs() }, "twin_${System.currentTimeMillis()}.png")
+                    file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    bmp.recycle(); file
+                }
+                val cur = project ?: return@launch
+                val len = minOf(a.lengthMs, b.lengthMs)
+                val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> cur.overlays.none { it.layer == l && it.offsetMs < clipStart + len && it.endMs > clipStart } } ?: 0
+                val take2 = b.copy(endMs = b.startMs + (len * b.speed).toLong(), volume = 0f)
+                val ov = OverlayClip(clip = take2, offsetMs = clipStart, layer = layer, gradeLike = a.id, mask = f.absolutePath)
+                commit(cur.copy(clips = cur.clips.filterNot { it.id == b.id }, overlays = cur.overlays + ov))
+                removeStrokes.clear()
+                message = "Twin shot made: take 2 now plays over take 1 (on the overlay track)."
+            } catch (e: Throwable) {
+                CrashLog.error("twins", e); message = "Couldn't make it: ${e.message ?: e.javaClass.simpleName}"
+            } finally { shotBusy = null }
         }
     }
 

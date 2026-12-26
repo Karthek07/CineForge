@@ -494,3 +494,8 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - God rays: RAYS_EXTRACT + 2 RAYS_RADIAL passes at quarter res (sampler unit 14 = 15 samplers total), light auto-follows the brightest spot (32×18 readback every 6 frames) or is placed; screen-blended.
 - Hollywood lenses: engine/Lenses.kt profiles applied at draw time only (Lenses.apply) + uLensA distortion/breathing/edge softness, oval blur in renderBlur.
 - Render-tested headless (/tmp/glcheck/ana3.js: DEPTH, RAYS env).
+
+## v8.4 (build 81): more Shots
+- Split diopter (uDiopter; uses rack A/B, seam halfway, angle), Cinemagraph (still PNG with painted area transparent on overlay track, gradeLike), Clone/twins (next clip → overlay video with OverlayClip.mask greyscale PNG in picture coords; Overlays COMP samples uMaskImg unit 3).
+- Lightning storm: engine/Lightning.kt deterministic strikes (same for picture and thunder), uStorm/uStormSeed, bolt masked to sky; TrailerSounds THUNDER; vm.addThunder places one per strike.
+- Blade Runner haze (uHaze: 24 wide taps, saturation-weighted neon glow + tinted air, depth thickens), Golden hour (vm.goldenHour preset on relight/rim/wheels/bloom/rays/sky), Rain on lens (uLensRain: 2 drop layers refract uv, uTime-driven).

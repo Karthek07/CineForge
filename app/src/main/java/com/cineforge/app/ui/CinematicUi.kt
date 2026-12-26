@@ -204,3 +204,110 @@ fun LensesPanel(vm: EditorViewModel) {
         Note("Lens character stacks with your own Lens and Effects settings and is never baked into them.", 8)
     }
 }
+
+@Composable
+fun DiopterPanel(vm: EditorViewModel) {
+    val p = vm.params
+    DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("A split diopter is half a magnifying glass over the lens: something close on one side and something far on the other are both sharp, with a soft seam between them (De Palma, Tarantino, Spielberg).")
+        Head("1 · Tap the near subject (A) and the far one (B)")
+        PillRow {
+            Pill(if (p.rackAx >= 0f) "A ✓" else "Set A", vm.pickPoint == "rackA") { vm.pickPoint = if (vm.pickPoint == "rackA") null else "rackA" }
+            Pill(if (p.rackBx >= 0f) "B ✓" else "Set B", vm.pickPoint == "rackB") { vm.pickPoint = if (vm.pickPoint == "rackB") null else "rackB" }
+        }
+        Head("2 · Turn it on")
+        PillRow {
+            Pill("Split diopter", p.diopter) { vm.update(vm.params.copy(diopter = !p.diopter, depthBlur = maxOf(vm.params.depthBlur, 0.5f))) }
+        }
+        ValueSlider("Seam angle", "${p.diopterAngle.roundToInt()}°", p.diopterAngle, -60f..60f) { vm.update(vm.params.copy(diopterAngle = it)) }
+        ValueSlider("Blur in between", "${(maxOf(p.depthBlur, 0.2f) * 100).roundToInt()}", maxOf(p.depthBlur, 0.2f), 0.2f..1f) { vm.update(vm.params.copy(depthBlur = it)) }
+        Note("The seam sits halfway between A and B. Hide it along a vertical edge in the shot (a wall, a door frame) for the classic look.", 8)
+    }
+}
+
+@Composable
+fun CinemagraphPanel(vm: EditorViewModel) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Time stops, except in one place: paint what should keep moving (hair in the wind, water, smoke, a candle). The rest of the frame freezes on the moment at the playhead. Needs a tripod shot.")
+        ValueSlider("Brush", "${(vm.removeBrush * 100).roundToInt()}", vm.removeBrush, 0.01f..0.12f) { vm.removeBrush = it }
+        PillRow {
+            Pill(vm.shotBusy ?: "Make cinemagraph", false) { if (vm.shotBusy == null) vm.cinemagraph() }
+            if (vm.removeStrokes.isNotEmpty()) Pill("Clear paint", false) { vm.removeStrokes.clear() }
+        }
+        Note("Paint a little wider than the moving thing. Put the playhead on a frame you like as the frozen one.", 8)
+    }
+}
+
+@Composable
+fun TwinsPanel(vm: EditorViewModel) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Be in the shot twice. Film two takes from the same tripod spot, you on one side, then the other. Put take 1 at the playhead with take 2 right after it.")
+        Head("Where take 2 shows")
+        PillRow {
+            Pill(vm.shotBusy ?: "Left half", false) { if (vm.shotBusy == null) vm.twins(-1) }
+            Pill("Right half", false) { if (vm.shotBusy == null) vm.twins(1) }
+            Pill("Where I painted", false) { if (vm.shotBusy == null) vm.twins(0) }
+        }
+        ValueSlider("Brush", "${(vm.removeBrush * 100).roundToInt()}", vm.removeBrush, 0.01f..0.12f) { vm.removeBrush = it }
+        if (vm.removeStrokes.isNotEmpty()) PillRow { Pill("Clear paint", false) { vm.removeStrokes.clear() } }
+        Note("To paint: paint over where your second self stands, then tap \"Where I painted\". Keep the lighting the same for both takes; the seam is feathered.", 8)
+    }
+}
+
+@Composable
+fun StormPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("A storm rolls in: heavy cold light, a dark sky, and lightning that floods the scene for a few flickering frames, with bolts in the sky (behind people and buildings).")
+        ValueSlider("Storm", "${(p.storm * 100).roundToInt()}", p.storm, 0f..1f) { vm.update(vm.params.copy(storm = it)) }
+        ValueSlider("Lightning", if (p.lightning <= 0.001f) "Off" else "${(p.lightning * 100).roundToInt()}", p.lightning, 0f..1f) { vm.update(vm.params.copy(lightning = it)) }
+        PillRow {
+            Pill("New strike pattern", false) { vm.update(vm.params.copy(stormSeed = (vm.params.stormSeed * 31 + 17) % 9973)) }
+            Pill("Add thunder", false) { vm.addThunder() }
+        }
+        Note("Add thunder puts a crack-and-rumble on every strike: close ones loud and right after the flash, far ones later and softer. Press it again after changing Lightning.", 8)
+    }
+}
+
+@Composable
+fun HazePanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Blade Runner air: smoky haze lit by the city, neon lights bleeding wide colour into it, thicker in the distance.")
+        ValueSlider("Haze", "${(p.haze * 100).roundToInt()}", p.haze, 0f..1f) { vm.update(vm.params.copy(haze = it)) }
+        ValueSlider("Neon glow", "${(p.neon * 100).roundToInt()}", p.neon, 0f..1f) { vm.update(vm.params.copy(neon = it)) }
+        ValueSlider("Air colour", if (p.hazeTint < 0.33f) "teal" else if (p.hazeTint < 0.66f) "amber" else "magenta", p.hazeTint, 0f..1f) { vm.update(vm.params.copy(hazeTint = it)) }
+        PillRow {
+            Pill("Blade Runner 2049", false) { vm.update(vm.params.copy(haze = 0.7f, neon = 0.3f, hazeTint = 0.5f, temperature = 0.25f)) }
+            Pill("Neon night", false) { vm.update(vm.params.copy(haze = 0.5f, neon = 0.8f, hazeTint = 0.9f)) }
+            Pill("Teal smog", false) { vm.update(vm.params.copy(haze = 0.6f, neon = 0.4f, hazeTint = 0.1f)) }
+        }
+        Note("Best on night city shots, streets with signs, rooms with coloured lamps.", 8)
+    }
+}
+
+@Composable
+fun GoldenHourPanel(vm: EditorViewModel) {
+    var sky by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Midday footage relit as the last hour of sun: a low warm light from the side (AI depth relight) with a glowing rim on people, warm highlights against cool shadows, and a soft glow.")
+        PillRow { Pill("Also give it a golden sky", sky) { sky = !sky } }
+        PillRow {
+            Pill("Soft", false) { vm.goldenHour(1, sky) }
+            Pill("Strong", false) { vm.goldenHour(2, sky) }
+            Pill("Off", false) { vm.goldenHour(0, false) }
+        }
+        Note("Fine-tune the light direction in VFX → Relight, the sky in VFX → Sky.", 8)
+    }
+}
+
+@Composable
+fun LensRainPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Rain on the glass: drops on the lens, each one a tiny lens bending the scene behind it, coming and going slowly.")
+        ValueSlider("Drops", "${(p.lensRain * 100).roundToInt()}", p.lensRain, 0f..1f) { vm.update(vm.params.copy(lensRain = it)) }
+        Note("Pairs well with Atmosphere → Rain and Storm.", 8)
+    }
+}

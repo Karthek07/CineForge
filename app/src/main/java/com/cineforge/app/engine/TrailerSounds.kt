@@ -27,6 +27,7 @@ object TrailerSounds {
         WHOOSH("Whoosh", "whoosh", 1.6, false, "Air past the lens for a fast move or cut."),
         TICK("Ticking clock", "tick", 12.0, false, "Countdown pulse under a montage."),
         DRONE("Drone bed", "drone", 40.0, false, "Dark atmosphere to sit under the whole trailer."),
+        THUNDER("Thunder", "thunder", 7.0, false, "A close crack and a long rolling rumble, for lightning."),
     }
 
     private const val RATE = 48_000
@@ -46,6 +47,7 @@ object TrailerSounds {
             Kind.WHOOSH -> whoosh(l, r)
             Kind.TICK -> tick(l, r)
             Kind.DRONE -> drone(l, r)
+            Kind.THUNDER -> thunder(l, r)
         }
         write(f, l, r)
         return f
@@ -95,6 +97,29 @@ object TrailerSounds {
         lowpass(x) { t -> val s = t.toDouble() / RATE; 180.0 + 1400.0 * exp(-s / 0.5) * min(1.0, s / 0.08) }
         for (t in x.indices) { l[t] = x[t]; r[t] = x[t] }
         reverb(l, r, 0.28, 1.3)
+    }
+
+    /** Thunder: a bright tearing crack, then a low rumble that rolls (slow random swells) and fades. */
+    private fun thunder(l: DoubleArray, r: DoubleArray) {
+        val n = l.size
+        val crack = DoubleArray(n); val rum = DoubleArray(n); val rum2 = DoubleArray(n)
+        // Slow random envelope for the roll: a few swells at random moments.
+        val swells = DoubleArray(9) { 0.3 + it * 0.62 + noise() * 0.2 }
+        for (t in 0 until n) {
+            val s = t.toDouble() / RATE
+            val ce = if (s < 0.02) s / 0.02 else exp(-(s - 0.02) / 0.18)
+            crack[t] = noise() * ce * (0.7 + 0.3 * noise())
+            var roll = 0.0
+            for ((i, c) in swells.withIndex()) { val d = (s - c) / (0.35 + 0.05 * i); roll += exp(-d * d) * (1.0 - i * 0.08) }
+            val env = min(1.0, s / 0.12) * exp(-s / 2.6) * (0.35 + roll)
+            rum[t] = noise() * env
+            rum2[t] = noise() * env
+        }
+        lowpass(crack) { 5000.0 }
+        lowpass(rum) { 140.0 }; lowpass(rum) { 160.0 }
+        lowpass(rum2) { 150.0 }; lowpass(rum2) { 170.0 }
+        for (t in 0 until n) { l[t] = crack[t] * 0.35 + rum[t] * 9.0; r[t] = crack[t] * 0.3 + rum2[t] * 9.0 }
+        reverb(l, r, 0.35, 1.6)
     }
 
     private fun boom(l: DoubleArray, r: DoubleArray) {

@@ -82,6 +82,7 @@ private val AUDIO_TOOLS = setOf(Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_T
 private val GRADE_TOOLS = setOf(
     Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
     Tool.CURVES, Tool.MASKS, Tool.PRESETS, Tool.NIGHT, Tool.RAYS, Tool.LENSES, Tool.RACK, Tool.VERTIGO,
+    Tool.DIOPTER, Tool.STORM, Tool.HAZE, Tool.GOLDEN, Tool.LENS_RAIN,
 )
 
 @Composable
@@ -475,8 +476,8 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
         ) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
-            if (tool == Tool.REMOVE) RemovePaintLayer(vm, frameAspect)
-            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS)) PointPickLayer(vm, frameAspect)
+            if (tool == Tool.REMOVE || tool == Tool.CINEMAGRAPH || tool == Tool.TWINS) RemovePaintLayer(vm, frameAspect)
+            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS || tool == Tool.DIOPTER)) PointPickLayer(vm, frameAspect)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -712,6 +713,13 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Day for night", Glyph.FILTERS) { onTool(Tool.NIGHT) },
                         ToolItem("God rays", Glyph.EFFECTS) { onTool(Tool.RAYS) },
                         ToolItem("Lenses", Glyph.LENS) { onTool(Tool.LENSES) },
+                        ToolItem("Split diopter", Glyph.LENS, enabled = v) { onTool(Tool.DIOPTER) },
+                        ToolItem("Cinemagraph", Glyph.PAUSE, enabled = v) { onTool(Tool.CINEMAGRAPH) },
+                        ToolItem("Clone / twins", Glyph.DUPLICATE, enabled = v) { onTool(Tool.TWINS) },
+                        ToolItem("Storm", Glyph.EFFECTS) { onTool(Tool.STORM) },
+                        ToolItem("Blade Runner haze", Glyph.EFFECTS) { onTool(Tool.HAZE) },
+                        ToolItem("Golden hour", Glyph.FILTERS) { onTool(Tool.GOLDEN) },
+                        ToolItem("Rain on lens", Glyph.EFFECTS) { onTool(Tool.LENS_RAIN) },
                     )),
                 ),
             )
@@ -815,6 +823,13 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Day for night", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.NIGHT) },
                             ToolItem("God rays", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.RAYS) },
                             ToolItem("Lenses", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.LENSES) },
+                            ToolItem("Split diopter", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.DIOPTER) },
+                            ToolItem("Cinemagraph", Glyph.PAUSE, enabled = hasClips) { onTool(Tool.CINEMAGRAPH) },
+                            ToolItem("Clone / twins", Glyph.DUPLICATE, enabled = hasClips) { onTool(Tool.TWINS) },
+                            ToolItem("Storm", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.STORM) },
+                            ToolItem("Blade Runner haze", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.HAZE) },
+                            ToolItem("Golden hour", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.GOLDEN) },
+                            ToolItem("Rain on lens", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.LENS_RAIN) },
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
@@ -997,6 +1012,13 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.NIGHT -> PanelShell(title, reset, onDone) { DayForNightPanel(vm) }
         Tool.RAYS -> PanelShell(title, reset, onDone) { GodRaysPanel(vm) }
         Tool.LENSES -> PanelShell(title, reset, onDone) { LensesPanel(vm) }
+        Tool.DIOPTER -> PanelShell(title, reset, onDone) { DiopterPanel(vm) }
+        Tool.CINEMAGRAPH -> PanelShell(title, null, onDone) { CinemagraphPanel(vm) }
+        Tool.TWINS -> PanelShell(title, null, onDone) { TwinsPanel(vm) }
+        Tool.STORM -> PanelShell(title, reset, onDone) { StormPanel(vm) }
+        Tool.HAZE -> PanelShell(title, reset, onDone) { HazePanel(vm) }
+        Tool.GOLDEN -> PanelShell(title, null, onDone) { GoldenHourPanel(vm) }
+        Tool.LENS_RAIN -> PanelShell(title, reset, onDone) { LensRainPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

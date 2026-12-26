@@ -96,6 +96,14 @@ data class GradeParams(
     val night: Float = 0f, val nightMoon: Float = 0.6f,
     /** God rays: amount, light position (-1 = follows the brightest light), ray length, colour 0 cool .. 1 warm. */
     val rays: Float = 0f, val rayX: Float = -1f, val rayY: Float = 0.25f, val rayLen: Float = 0.55f, val rayWarm: Float = 0.6f,
+    /** Split diopter: two focus planes (A on one side of the seam, B on the other; uses the rack points). */
+    val diopter: Boolean = false, val diopterAngle: Float = 0f,
+    /** Storm: darker stormy grade (0..1), lightning rate (0..1, 0 = none), seed for the strike pattern. */
+    val storm: Float = 0f, val lightning: Float = 0f, val stormSeed: Int = 7,
+    /** Blade Runner haze: light scattering in the air (0..1), neon glow (0..1), colour 0 teal-amber .. 1 magenta-cyan. */
+    val haze: Float = 0f, val neon: Float = 0f, val hazeTint: Float = 0f,
+    /** Rain drops on the lens glass, 0..1. */
+    val lensRain: Float = 0f,
     /** Hollywood lens: 0 none, 1 Panavision anamorphic, 2 Cooke S4, 3 vintage (K35 / Super Baltar), 4 Zeiss Master Prime, 5 Helios swirl. */
     val lensType: Int = 0, val lensAmt: Float = 1f,
     /** Display transform: 0 standard, 1 ACES filmic, 2 film highlight roll-off. */

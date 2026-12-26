@@ -611,11 +611,25 @@ private class OverlayCompositeProgram(
         comp.f("uHdr", if (useHdr) 1f else 0f)
         comp.f("uHdrWhite", holder.hdrWhite)
         comp.f("uMatte", if (matte) 1f else 0f)
+        val mt = o.mask?.let { maskTex(it) } ?: 0
+        comp.f("uMaskOn", if (mt != 0) 1f else 0f)
+        comp.setSamplerTexIdUniform("uMaskImg", if (mt != 0) mt else placed.tex, 3)
         draw(comp)
+    }
+
+    private val masks = HashMap<String, Int>()
+    /** A mask image as a single-channel texture (cached per file). */
+    private fun maskTex(path: String): Int = masks.getOrPut(path) {
+        runCatching {
+            val b = android.graphics.BitmapFactory.decodeFile(path) ?: return@runCatching 0
+            val t = GlUtil.createTexture(b)
+            b.recycle(); t
+        }.getOrDefault(0)
     }
 
     override fun release() {
         super.release()
+        runCatching { masks.values.forEach { if (it != 0) GlUtil.deleteTexture(it) } }
         try {
             for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy)) pr.delete()
         } catch (e: GlUtil.GlException) {
@@ -790,6 +804,8 @@ uniform vec3 uBorderCol;
 uniform vec4 uShadow;
 uniform float uHdr;
 uniform float uHdrWhite;
+uniform float uMaskOn;
+uniform sampler2D uMaskImg;
 uniform float uMatte;
 varying vec2 vTexCoords;
 
@@ -841,6 +857,7 @@ void main() {
   vec3 ou = uGraded > 0.5 ? ovp.rgb : (ovp.a > 1e-4 ? ovp.rgb / ovp.a : vec3(0.0));
 
   float aa = max(uPicFoot, 1e-3);
+  if (uMaskOn > 0.5) a *= texture2D(uMaskImg, clamp(c / uPic, 0.0, 1.0)).r;
   float d = sdShape(c);
   if (uShape.x > 0.5) {
     float fw = uShape.z;

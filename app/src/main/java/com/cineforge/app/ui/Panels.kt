@@ -93,6 +93,7 @@ enum class Tool(val label: String) {
     FILM("Film looks"), SCOPES("Scopes & compare"), TITLES("Titles"), ATMOSPHERE("Atmosphere"), SKY("Sky replacement"), FILM_MOTION("Film motion"), LOOK_STILL("Look from a movie still"), FREEZE("Freeze frame"), AUTOGRADE("Auto Grade"), MOVIE("Make it a movie"), SHOTS("Shot finder"), REFRAME_AI("Smart reframe"), DENOISE("Night denoise"), RELIGHT("AI relight"), SKIN("Skin & face"), REMOVE("Object removal"), DEPTH("Depth moves"), MULTICAM("Multicam"), TRAILER_SFX("Trailer sounds"), TRAILER("Trailer builder"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
     RACK("Rack focus"), VERTIGO("Vertigo shot"), BULLET("Bullet time"), MATRIX("Matrix slow-mo"), NIGHT("Day for night"), RAYS("God rays"), LENSES("Hollywood lenses"),
+    DIOPTER("Split diopter"), CINEMAGRAPH("Cinemagraph"), TWINS("Clone / twins"), STORM("Lightning storm"), HAZE("Blade Runner haze"), GOLDEN("Golden hour"), LENS_RAIN("Rain on the lens"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
 }
@@ -221,7 +222,11 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.NIGHT -> vm.update(p.copy(night = 0f, nightMoon = 0.6f))
         Tool.RAYS -> vm.update(p.copy(rays = 0f, rayX = -1f, rayLen = 0.55f, rayWarm = 0.6f))
         Tool.LENSES -> vm.update(p.copy(lensType = 0, lensAmt = 1f))
-        Tool.RACK, Tool.VERTIGO, Tool.BULLET, Tool.MATRIX -> {}
+        Tool.RACK, Tool.VERTIGO, Tool.BULLET, Tool.MATRIX, Tool.CINEMAGRAPH, Tool.TWINS, Tool.GOLDEN -> {}
+        Tool.DIOPTER -> vm.update(p.copy(diopter = false, diopterAngle = 0f))
+        Tool.STORM -> vm.update(p.copy(storm = 0f, lightning = 0f))
+        Tool.HAZE -> vm.update(p.copy(haze = 0f, neon = 0f, hazeTint = 0f))
+        Tool.LENS_RAIN -> vm.update(p.copy(lensRain = 0f))
         Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
         Tool.PRIMARIES -> vm.update(p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, printer = d.printer, lumSat = d.lumSat,
             hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))

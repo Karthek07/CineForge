@@ -215,6 +215,8 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Tool.FOCUS -> PanelShell("Cinematic focus", null, done) { FocusPanel(vm) }
                         Tool.NIGHT -> PanelShell("Day for night", reset, done) { DayForNightPanel(vm) }
                         Tool.RAYS -> PanelShell("God rays", reset, done) { GodRaysPanel(vm) }
+                        Tool.HAZE -> PanelShell("Blade Runner haze", reset, done) { HazePanel(vm) }
+                        Tool.GOLDEN -> PanelShell("Golden hour", null, done) { GoldenHourPanel(vm) }
                         Tool.CROP -> PanelShell("Crop & rotate", { vm.setPhotoTransform(com.cineforge.app.engine.ClipTransform()) }, done) { PhotoCropPanel(vm, src) }
                         Tool.MASKS -> PanelShell("Masks", null, { vm.brushEnd(); vm.colorPickMask = null; vm.cancelObjectPick(); tool = null }) { MasksPanel(vm) }
                         else -> tool = null
@@ -254,6 +256,8 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                             ToolItem("Focus", Glyph.LENS) { tool = Tool.FOCUS },
                             ToolItem("Day for night", Glyph.FILTERS) { tool = Tool.NIGHT },
                             ToolItem("God rays", Glyph.EFFECTS) { tool = Tool.RAYS },
+                            ToolItem("Haze", Glyph.EFFECTS) { tool = Tool.HAZE },
+                            ToolItem("Golden hour", Glyph.FILTERS) { tool = Tool.GOLDEN },
                         )),
                     ),
                 )
