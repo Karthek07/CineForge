@@ -529,3 +529,17 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v8.7.1 (build 86): automatic effects check
 - vm.autoSelfTest(): once per app version, 5 s after start, runs PhotoRenderer.selfTest in the background; FAIL/ERR → dialog with Share report (prefs "selftest": ver, last).
 - License audit (Dec 2026): OK commercially — Media3, OpenCV (Apache-2.0), MiDaS (MIT), MI-GAN (MIT), Real-ESRGAN (BSD-3; but CI pulls it from a third-party HF re-host, switch to the official release), VitTrack (Apache-2.0), ACE-Step 1.5 (MIT), Stable Audio 3 (Community License: free < $1M revenue), ML Kit (Google terms). Needs action before selling: Freesound API (commercial use needs a license from UPF/MTG; per-sound CC-BY-NC), Shutterstock free LUT pack (personal-use download, remove/replace), cyangraphics film LUTs (CC BY-SA 4.0: attribution + share-alike of the baked LUTs), brand names in the UI (Kodak/Portra/Fuji/Velvia/Panavision/Cooke/Zeiss/Blade Runner/Matrix/Jaws), calling public HF Spaces from a paid app (rate limits, owner's token).
+
+## v8.8 — "double check everything" (device-tested)
+Verified on an Android emulator (GitHub Actions, test.yml): 12/12 self-test, 80/80 effect stills, and a full
+editing workflow through the real EditorViewModel, with exports compared frame by frame.
+Bugs found and fixed:
+- AI effects (depth/sky/masks) blanked the first frame of every new grade: the thumbnail/scope readers took
+  the framebuffer binding after creating their own FBO. Fixed at the root, plus an `aiGuard` that restores GL state.
+- Colour edits went to a stale, different clip (selectGradeTargetAtPlayhead).
+- Exports aborted after 25 s of a slow frame (muxer delay now 180 s).
+- Exports and the time-lapse bake now release the preview player's decoders first (stalls otherwise).
+- Music fit failed whenever the song was much longer (or shorter) than the film; now always finds a cut/repeat.
+- Mastering decoded the same take once per use; now once per file (was very slow on long timelines).
+- Full 31-effect shader is built only as a fallback (faster start).
+Emulator-only leftovers: occasional decoder-init / slow exports on the software GPU.
