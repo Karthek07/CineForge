@@ -280,6 +280,8 @@ internal class CineGradeShaderProgram(
     /** Copies the graded frame once, full size (≤1920 wide), for Grab still. */
     private fun feedScopes() {
         val still = holder.stillSink ?: return
+        val saved = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
         val tw = minOf(width, 1920)
         val th = (tw.toLong() * height / width.coerceAtLeast(1)).toInt().coerceAtLeast(8)
         if (scTex == 0 || scW != tw || scH != th) {
@@ -288,8 +290,6 @@ internal class CineGradeShaderProgram(
             scFbo = GlUtil.createFboForTexture(scTex)
             scW = tw; scH = th
         }
-        val saved = IntArray(1)
-        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
         val vp = IntArray(4)
         GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
         try {
@@ -331,14 +331,16 @@ internal class CineGradeShaderProgram(
     private fun grabThumb(inputTexId: Int): android.graphics.Bitmap {
         val tw = 384
         val th = (tw * height / width.coerceAtLeast(1)).coerceIn(16, 768)
+        // Where the grade draws must be read BEFORE making the thumbnail's framebuffer (creating one binds it).
+        val saved0 = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved0, 0)
         if (thumbTex == 0 || thumbW != tw || thumbH != th) {
             if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }
             thumbTex = GlUtil.createTexture(tw, th, false)
             thumbFbo = GlUtil.createFboForTexture(thumbTex)
             thumbW = tw; thumbH = th
         }
-        val saved = IntArray(1)
-        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        val saved = saved0
         val vp = IntArray(4)
         GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
         GlUtil.focusFramebufferUsingCurrentContext(thumbFbo, tw, th)
