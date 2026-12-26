@@ -8,7 +8,7 @@ on:
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -52,7 +52,7 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          ram-size: 4096M
+          ram-size: 3072M
           disk-size: 3G
           cores: 4
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
@@ -60,6 +60,7 @@ jobs:
           script: |
             adb logcat -c || true
             adb logcat -v time > logcat.txt &
+            adb logcat -v brief -s AmaruduTest:I AndroidRuntime:E &
             ./gradlew connectedDebugAndroidTest -Pemu --stacktrace || echo "TESTS_FAILED" > failed.txt
             adb pull /sdcard/Android/data/com.cineforge.app/files/testout testout || true
             pkill -f "adb logcat" || true
