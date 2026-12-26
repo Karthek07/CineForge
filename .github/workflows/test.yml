@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Run one test class (e.g. com.cineforge.app.PowersTest); empty = all"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -64,7 +69,7 @@ jobs:
             adb logcat -c || true
             adb logcat -v time > logcat.txt &
             adb logcat -v brief -s AmaruduTest:I AndroidRuntime:E &
-            ./gradlew connectedDebugAndroidTest -Pemu --stacktrace || echo "TESTS_FAILED" > failed.txt
+            ./gradlew connectedDebugAndroidTest -Pemu --stacktrace ${{ github.event.inputs.only != '' && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', github.event.inputs.only) || '' }} || echo "TESTS_FAILED" > failed.txt
             adb pull /sdcard/Android/data/com.cineforge.app/files/testout testout || true
             pkill -f "adb logcat" || true
 

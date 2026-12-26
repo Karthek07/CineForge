@@ -1,0 +1,71 @@
+package com.cineforge.app
+
+import android.app.Application
+import android.net.Uri
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.cineforge.app.model.PowerEvent
+import com.cineforge.app.model.Project
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Superpowers and genre trailers through the real view model, exported and compared. */
+@RunWith(AndroidJUnit4::class)
+class PowersTest {
+    private lateinit var vm: EditorViewModel
+    private val failures = ArrayList<String>()
+
+    private fun step(name: String, wait: Int, busy: () -> Boolean, check: () -> String?, action: () -> Unit) {
+        var thrown: Throwable? = null
+        TestKit.main { vm.testClearMessage(); try { action() } catch (e: Throwable) { thrown = e } }
+        if (thrown != null) { failures.add("$name: threw $thrown"); TestKit.log("ERR  $name: $thrown"); return }
+        Thread.sleep(300)
+        if (!TestKit.waitFor(wait) { !busy() }) { failures.add("$name: still busy after ${wait}s"); TestKit.log("FAIL $name: timed out"); return }
+        var msg: String? = null; var problem: String? = null
+        TestKit.main { msg = vm.message; problem = runCatching(check).getOrElse { "check threw $it" } }
+        val bad = problem ?: msg?.takeIf { it.startsWith("Couldn't") || it.contains("didn't", true) }
+        if (bad != null) { failures.add("$name: $bad (message: $msg)"); TestKit.log("FAIL $name: $bad (message: $msg)") }
+        else TestKit.log("OK   $name — $msg")
+    }
+
+    @Test
+    fun powersAndTrailers() {
+        val u1 = TestKit.asset("take1.mp4"); val u2 = TestKit.asset("take2.mp4")
+        TestKit.main { vm = EditorViewModel(TestKit.ctx.applicationContext as Application) }
+        TestKit.log("== Powers ==")
+        TestKit.main { vm.createProject(listOf(u1, u2), Project.ASPECT_16_9) }
+        assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 2 })
+        val busy = { vm.powerBusy != null }
+        fun events() = vm.project!!.clips[0].powers?.events?.size ?: 0
+        step("remove (clean background)", 400, busy, { if (vm.project!!.clips[0].powers?.plate?.let { File(it).length() > 1000 } != true) "no clean plate" else null }) {
+            vm.testSetPosition(200L); vm.addPower(PowerEvent.REMOVE)
+        }
+        step("portal", 60, busy, { if (events() < 2) "portal not added" else null }) { vm.testSetPosition(500L); vm.addPower(PowerEvent.PORTAL, 0, 1, 30f, 1f, 0.35f) }
+        step("teleport out", 60, busy, { if (events() < 3) "teleport not added" else null }) { vm.testSetPosition(2500L); vm.addPower(PowerEvent.TELEPORT, 0, 0) }
+        step("speed trails", 60, busy, { if (events() < 4) "trails not added" else null }) { vm.testSetPosition(1000L); vm.addPower(PowerEvent.TRAILS, 1, 0, 2f) }
+        step("cloak shimmer", 60, busy, { if (events() < 5) "cloak not added" else null }) { vm.testSetPosition(1200L); vm.addPower(PowerEvent.CLOAK, 1, 4, 1f) }
+        try {
+            var comp: androidx.media3.transformer.Composition? = null
+            TestKit.main { vm.testReleasePreview(); comp = vm.testComposition(360) }
+            val f = try { TestKit.export(comp ?: error("no composition"), "powers") } finally { TestKit.main { vm.testRestorePreview() } }
+            for (us in longArrayOf(1_500_000L, 2_520_000L)) {
+                val a = TestKit.frame(u1, us); val b = TestKit.frame(Uri.fromFile(f), us)
+                TestKit.save(b, "powers_${us / 1000}")
+                val d = TestKit.diff(a, b)
+                if (d < 1.0) failures.add("powers export at ${us / 1000} ms looks like the source ($d)")
+                TestKit.log("${if (d >= 1.0) "OK  " else "FAIL"} export powers @${us / 1000}ms: change=${"%.2f".format(d)}")
+            }
+        } catch (e: Throwable) { failures.add("powers export: ${e.message}"); TestKit.log("ERR  export powers: ${e.message}") }
+        step("undo last power", 10, { false }, { if (events() != 4) "undo didn't remove one" else null }) { vm.testSetPosition(200L); vm.undoLastPower() }
+
+        // Genre trailer (needs more footage than two 4 s takes: add copies).
+        TestKit.main { vm.addClips(listOf(u1, u2, u1, u2, u1, u2)) }
+        TestKit.waitFor(60) { vm.project!!.clips.size >= 8 }
+        val before = vm.project!!.id
+        step("action trailer", 300, { vm.trailerBusy != null }, { if (vm.project!!.id == before) "no trailer project" else null }) { vm.buildTrailer("TEST FILM", emptyList(), "", 30, 0) }
+        TestKit.log(if (failures.isEmpty()) "== powers: all OK ==" else "== powers: ${failures.size} problem(s) ==")
+        failures.forEach { TestKit.log("PROBLEM: $it") }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+}
