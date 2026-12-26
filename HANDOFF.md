@@ -484,3 +484,13 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v8.2 (build 79)
 - User report: "effects don't apply". CineGrade drawFrame now never throws: every uniform/sampler set is guarded, any exception is logged once to CrashLog ("grade-draw") and the frame is still drawn; shader compile failures log "grade-compile". Ask the owner for the in-app report if it persists.
 - Mask overlay: red shows only ~1.2 s after a detection, any grade change hides it; eye button on the preview (video: bottom-right next to compare; photo: top-right) toggles it.
+
+## v8.3 (build 80): cinematic shots (new "Shots" dock tab)
+- Rack focus: tap A/B (vm.pickPoint + PointPickLayer), keyframe channel rackT; CineGrade samples the CPU copy of the smoothed depth (depthCpu/depthAt) to get the focus depth. Lens profiles add focus breathing.
+- Vertigo: uVertigo (c, subject inverse depth, subject point) + uVertZ crop from vertMax. Two-layer warp after the parallax loop: subject rigid, background magnified M=(1-c·ws)/(1-c·w), revealed background steps outward. Positive (fall-away) scaled 0.45, negative 0.8.
+- Bullet time: freezeFrame(style 3) with parX/parY/dolly/scale keys + whoosh.
+- Matrix slow-mo: rampCurve centred (bisection) so the slow part lands on the playhead's footage moment; SmoothMotion factor cap 6→12; whoosh/boom; optional green grade.
+- Day for night: uNight block on linear light (sky mask via ensureSky, else bright top-of-frame heuristic; depth darkens far).
+- God rays: RAYS_EXTRACT + 2 RAYS_RADIAL passes at quarter res (sampler unit 14 = 15 samplers total), light auto-follows the brightest spot (32×18 readback every 6 frames) or is placed; screen-blended.
+- Hollywood lenses: engine/Lenses.kt profiles applied at draw time only (Lenses.apply) + uLensA distortion/breathing/edge softness, oval blur in renderBlur.
+- Render-tested headless (/tmp/glcheck/ana3.js: DEPTH, RAYS env).
