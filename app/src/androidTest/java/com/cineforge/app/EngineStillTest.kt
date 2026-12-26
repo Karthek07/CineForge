@@ -108,7 +108,12 @@ class EngineStillTest {
                 val subtle = setOf("sharpen", "skin", "dust", "embers", "film_damage", "light_streaks", "lens_4", "vfx_sparks", "rain", "snow", "lens_rain", "vfx_muzzle")
                 val ok = d > (if (name in subtle) 0.12 else 0.8)
                 if (!ok) failures.add("$name (change ${"%.2f".format(d)})")
-                TestKit.log("${if (ok) "OK  " else "FAIL"} still $name change=${"%.2f".format(d)}")
+                val px = IntArray(out.width * out.height); out.getPixels(px, 0, out.width, 0, 0, out.width, out.height)
+                val mean = px.sumOf { ((it shr 16 and 255) + (it shr 8 and 255) + (it and 255)).toLong() } / (px.size * 3.0)
+                // A black or white frame is a broken render, whatever the change says.
+                val broken = mean < 3.0 || mean > 252.0
+                if (broken) failures.add("$name (blank frame, mean ${"%.1f".format(mean)})")
+                TestKit.log("${if (ok && !broken) "OK  " else "FAIL"} still $name change=${"%.2f".format(d)} mean=${"%.1f".format(mean)}")
             }.onFailure { e ->
                 failures.add("$name: ${e.javaClass.simpleName} ${e.message}")
                 TestKit.log("ERR  still $name: ${e.javaClass.simpleName}: ${e.message}")

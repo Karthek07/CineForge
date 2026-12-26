@@ -59,6 +59,8 @@ object TestKit {
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
+            // Heavy effects (AI depth, first shader build) can take a while per frame: don't abort the export.
+            .setMaxDelayBetweenMuxerSamplesMs(180_000L)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) { done.countDown() }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) { err = exportException; done.countDown() }

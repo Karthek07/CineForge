@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   emulator:
     runs-on: ubuntu-latest
@@ -64,6 +67,17 @@ jobs:
             ./gradlew connectedDebugAndroidTest -Pemu --stacktrace || echo "TESTS_FAILED" > failed.txt
             adb pull /sdcard/Android/data/com.cineforge.app/files/testout testout || true
             pkill -f "adb logcat" || true
+
+      - name: Publish results to the device-results branch
+        if: always()
+        run: |
+          if [ -d testout ]; then
+            cp logcat.txt testout/ 2>/dev/null || true
+            cd testout && rm -f *.mp4
+            git init -q && git checkout -q -b device-results && git add -A
+            git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "device results run ${{ github.run_number }}"
+            git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" device-results
+          fi
 
       - name: Keep results
         if: always()

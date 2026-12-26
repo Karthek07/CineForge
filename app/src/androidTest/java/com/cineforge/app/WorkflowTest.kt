@@ -30,7 +30,7 @@ class WorkflowTest {
         var msg: String? = null; var problem: String? = null
         TestKit.main { msg = vm.message; problem = runCatching(check).getOrElse { "check threw $it" } }
         val bad = problem ?: msg?.takeIf { it.startsWith("Couldn't") || it.contains("failed", true) || it.startsWith("Put the playhead") || it.startsWith("Tap ") || it.startsWith("Select") }
-        if (bad != null) { failures.add("$name: $bad"); TestKit.log("FAIL $name: $bad") }
+        if (bad != null) { failures.add("$name: $bad${if (problem != null && msg != null) " (message: $msg)" else ""}"); TestKit.log("FAIL $name: $bad${if (problem != null && msg != null) " (message: $msg)" else ""}") }
         else TestKit.log("OK   $name${msg?.let { " — $it" } ?: ""}")
     }
 
@@ -102,8 +102,8 @@ class WorkflowTest {
         }
 
         // 5. Cinemagraph and twins need clean (untransformed) clips: a fresh project.
-        TestKit.main { vm.createProject(listOf(u1, u2), Project.ASPECT_16_9) }
-        TestKit.waitFor(60) { vm.project?.clips?.size == 2 && vm.project?.clips?.all { it.grade == null } == true }
+        TestKit.main { vm.createProject(listOf(u1, u2, u1), Project.ASPECT_16_9) }
+        TestKit.waitFor(60) { vm.project?.clips?.size == 3 && vm.project?.clips?.all { it.grade == null } == true }
         step("cinemagraph", wait = 120, busy = { vm.shotBusy != null }, check = { if (vm.project!!.overlays.none { it.clip.name == "Cinemagraph" }) "no cinemagraph overlay" else null }) {
             vm.testSetPosition((1000).toLong()); vm.removeStrokes.clear(); vm.removeStrokes.add(floatArrayOf(0.5f, 0.5f, 0.1f)); vm.cinemagraph()
         }

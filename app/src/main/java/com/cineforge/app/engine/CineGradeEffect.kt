@@ -46,7 +46,11 @@ internal class CineGradeShaderProgram(
     private val scopes: Boolean = false,
 ) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ highPrecision, /* texturePoolCapacity= */ 1) {
 
-    private val program: GlProgram
+    /** The full grade (every effect compiled in): only built if a smaller variant fails. */
+    private val programLazy = lazy {
+        GlProgram(VERTEX_SHADER, ALL_DEFINES + FRAGMENT_SHADER).also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE) }
+    }
+    private val program: GlProgram by programLazy
     private val downProgram: GlProgram
     private val blurProgram: GlProgram
     private val extractProgram: GlProgram
@@ -83,7 +87,6 @@ internal class CineGradeShaderProgram(
 
     init {
         try {
-            program = GlProgram(VERTEX_SHADER, ALL_DEFINES + FRAGMENT_SHADER)
             downProgram = GlProgram(VERTEX_SHADER, DOWN_SHADER)
             blurProgram = GlProgram(VERTEX_SHADER, BLUR_SHADER)
             extractProgram = GlProgram(VERTEX_SHADER, EXTRACT_SHADER)
@@ -96,7 +99,7 @@ internal class CineGradeShaderProgram(
             com.cineforge.app.CrashLog.error("grade-compile", e)
             throw VideoFrameProcessingException(e)
         }
-        for (pr in listOf(program, downProgram, blurProgram, extractProgram, streakProgram, thumbProgram, raysExtract, raysRadial, raysCopy)) {
+        for (pr in listOf(downProgram, blurProgram, extractProgram, streakProgram, thumbProgram, raysExtract, raysRadial, raysCopy)) {
             pr.setBufferAttribute(
                 "aFramePosition",
                 GlUtil.getNormalizedCoordinateBounds(),
@@ -168,6 +171,38 @@ internal class CineGradeShaderProgram(
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         return tex
+    }
+
+    /**
+     * Runs an AI step (depth, sky / people masks) without letting it disturb the grade's GL state:
+     * the EGL context and surfaces, framebuffer, viewport, active texture unit and program are put
+     * back afterwards (AI libraries may use the GPU on the calling thread). Logged if anything moved.
+     */
+    private var aiGuardLogged = false
+    private inline fun <T> aiGuard(what: String, block: () -> T): T {
+        val dpy = android.opengl.EGL14.eglGetCurrentDisplay()
+        val ctx = android.opengl.EGL14.eglGetCurrentContext()
+        val draw = android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW)
+        val read = android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_READ)
+        val ints = IntArray(1); val vp = IntArray(4); val unit = IntArray(1); val prog = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, ints, 0)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        GLES20.glGetIntegerv(GLES20.GL_ACTIVE_TEXTURE, unit, 0)
+        GLES20.glGetIntegerv(GLES20.GL_CURRENT_PROGRAM, prog, 0)
+        try { return block() } finally {
+            val ctx2 = android.opengl.EGL14.eglGetCurrentContext()
+            if (ctx2 != ctx || android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW) != draw) {
+                android.opengl.EGL14.eglMakeCurrent(dpy, draw, read, ctx)
+                if (!aiGuardLogged) { aiGuardLogged = true; com.cineforge.app.CrashLog.log("grade-ai", "$what switched the GL context; restored") }
+            }
+            val fb2 = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, fb2, 0)
+            if (fb2[0] != ints[0] && !aiGuardLogged) { aiGuardLogged = true; com.cineforge.app.CrashLog.log("grade-ai", "$what changed the framebuffer ${ints[0]}→${fb2[0]}; restored") }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ints[0])
+            GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+            GLES20.glActiveTexture(unit[0])
+            GLES20.glUseProgram(prog[0])
+            while (GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* clear */ }
+        }
     }
 
     private fun ensureDepth(inputTexId: Int): Int {
@@ -428,7 +463,7 @@ internal class CineGradeShaderProgram(
             ensureCurves(p.curves)
             val masks = p.masks.filter { it.active }.take(MAX_MASKS)
             val maxBlur = masks.maxOfOrNull { (-it.sharpness).coerceAtLeast(0f) } ?: 0f
-            val liveSlots = ensureLive(masks, inputTexId)
+            val liveSlots = aiGuard("masks") { ensureLive(masks, inputTexId) }
             val raster = ensureRasters(masks)
             // A blurred-outside AI mask (Cinematic focus): blur only the background, so the sharp
             // subject never bleeds into it as a halo.
@@ -441,7 +476,7 @@ internal class CineGradeShaderProgram(
             val racking = p.rackAx >= 0f && p.rackBx >= 0f
             val wantDepth = p.depthFog > 0.001f || p.depthBlur > 0.001f || p.parX != 0f || p.parY != 0f || p.dolly != 0f || p.relight > 0.001f || p.rimLight > 0.001f ||
                 racking || kotlin.math.abs(p.vertigo) > 0.001f || p.night > 0.001f || p.haze > 0.001f || p.pov == 2
-            val depthTex = if (wantDepth) ensureDepth(inputTexId) else 0
+            val depthTex = if (wantDepth) aiGuard("depth") { ensureDepth(inputTexId) } else 0
             // Rack focus: the focus depth follows the depth under point A, then point B.
             val diop = p.diopter && racking && depthCpu != null
             val focusDepth = if (diop) depthAt(p.rackAx, p.rackAy) else if (racking && depthCpu != null) {
@@ -450,7 +485,7 @@ internal class CineGradeShaderProgram(
                 depthAt(p.rackAx, p.rackAy) * (1f - e) + depthAt(p.rackBx, p.rackBy) * e
             } else p.depthFocus
             val rackBlur = if (racking) maxOf(p.depthBlur, 0.45f) else p.depthBlur
-            val skyTex = if (p.skyType > 0 || p.night > 0.001f || p.storm > 0.001f || p.lightning > 0.001f) ensureSky(inputTexId) else 0
+            val skyTex = if (p.skyType > 0 || p.night > 0.001f || p.storm > 0.001f || p.lightning > 0.001f) aiGuard("sky") { ensureSky(inputTexId) } else 0
             val skyImg = if (p.skyType == 6) ensureSkyImage(p.skyImage) else 0
             val dBlur = if (depthTex != 0) rackBlur.coerceIn(0f, 1f) else 0f
             val soft = lens.soft * 0.3f
@@ -461,7 +496,6 @@ internal class CineGradeShaderProgram(
             if (p.flareFollow && p.anamorphic > 0.001f && (raysTex == 0 || p.rayX >= 0f)) trackLight(inputTexId)
             val streakTex = if (p.lightStreaks > 0.001f) renderStreak(inputTexId) else 0
 
-            program.use()
             samp("uTexSampler", inputTexId, 0)
             samp("uLut", lutTex, 1)
             samp("uCurve", curveTex, 2)
@@ -478,7 +512,6 @@ internal class CineGradeShaderProgram(
             f("uBlurOn", if (blurTex != 0) 1f else 0f)
             f("uAspect", width.toFloat() / height)
             f("uMaskN", masks.size.toFloat())
-            program.use()
             val anyLive = liveSlots.any { it } && liveTex != 0
             f("uBlurPm", if (pm != null && blurTex != 0) 1f else 0f)
             f("uRasterOn", if (raster || anyLive) 1f else 0f)
@@ -1111,7 +1144,7 @@ internal class CineGradeShaderProgram(
         runCatching { raysExtract.delete(); raysRadial.delete(); raysCopy.delete(); for (i in 0..2) if (rayTex[i] != 0) { GlUtil.deleteFbo(rayFbo[i]); GlUtil.deleteTexture(rayTex[i]) } }
         runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
         try {
-            program.delete()
+            if (programLazy.isInitialized()) program.delete()
             variants.values.forEach { runCatching { it.delete() } }; variants.clear()
             downProgram.delete()
             blurProgram.delete()

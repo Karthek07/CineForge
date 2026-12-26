@@ -75,6 +75,8 @@ object Timelapse {
                 val t = Transformer.Builder(ctx)
                     .setVideoMimeType(MimeTypes.VIDEO_H265)
                     .setEncoderFactory(enc)
+            // Heavy effects (AI depth, first shader build) can take a while per frame: don't abort the export.
+            .setMaxDelayBetweenMuxerSamplesMs(180_000L)
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) { if (cont.isActive) cont.resume(true) }
                         override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {

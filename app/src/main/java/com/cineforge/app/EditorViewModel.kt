@@ -5150,6 +5150,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
             .setEncoderFactory(encoderFactory)
+            // Heavy effects (AI depth, first shader build) can take a while per frame: don't abort the export.
+            .setMaxDelayBetweenMuxerSamplesMs(180_000L)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null
