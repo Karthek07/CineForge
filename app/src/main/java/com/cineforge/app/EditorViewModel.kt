@@ -1493,10 +1493,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val (cw, ch) = CompositionFactory.canvasSize(p.aspect, 1080)
             // Where the subject sits in the frame with no move applied (fit, geometry kept).
             val base = t0.geometryOnly()
-            val m0 = com.cineforge.app.engine.TransformMapping.of(base, sw, sh, cw.toFloat(), ch.toFloat())
+            val sqw = sw * base.squeeze.coerceIn(1f, 2.5f)
+            val m0 = com.cineforge.app.engine.TransformMapping.of(base, sqw, sh, cw.toFloat(), ch.toFloat())
             val su = subj?.x ?: 0.5f
             val sv = subj?.y ?: 0.45f
-            val o = m0.toOutput((su * sw).toDouble(), (sv * sh).toDouble())
+            val o = m0.toOutput((su * sqw).toDouble(), (sv * sh).toDouble())
             val fx = (o[0] / cw).toFloat().takeIf { it.isFinite() } ?: 0.5f
             val fy = (o[1] / ch).toFloat().takeIf { it.isFinite() } ?: 0.5f
             val (pw, ph) = Geometry.pictureSize(base, sw, sh)
@@ -5285,6 +5286,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (g.rackAx < 0f || g.rackBx < 0f) { message = "Tap A and B on the picture first."; return }
         val p = project ?: return
         val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        if (c.lengthMs - local < 200L) { message = "Move the playhead earlier: the pull needs room before the clip ends."; return }
         val end = (local + durMs).coerceAtMost(c.lengthMs)
         setTracks(c, listOf(KeyTrack("rackT", listOf(Keyframe(c.sourceUsAt(local), 0f, Ease.SMOOTH), Keyframe(c.sourceUsAt(end), 1f, Ease.SMOOTH))))) { it }
         message = "Focus pull added (${"%.1f".format(durMs / 1000f)}s from the playhead)."
@@ -5330,7 +5332,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val clipStart = p.startMsOf(c.id) ?: 0L
         val local = (positionMs - clipStart).coerceIn(0L, c.lengthMs)
-        val target = local.toDouble() / c.lengthMs.coerceAtLeast(1)
+        // The footage moment under the playhead, as a fraction of the clip's source (right even if the clip already had a ramp).
+        val srcA = c.startMs * 1000.0; val srcB = c.sourceUsAt(c.lengthMs).toDouble()
+        val target = ((c.sourceUsAt(local) - srcA) / (srcB - srcA).coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
         val n = 25
         val half = (holdMs.toDouble() / c.lengthMs.coerceAtLeast(1) / 2).coerceIn(0.04, 0.3)
         fun curve(center: Double) = List(n) { i ->
@@ -5548,6 +5552,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
         val keys = pts.map { (dt, v) -> Keyframe(c.sourceUsAt((local + dt).coerceIn(0L, c.lengthMs)), v, Ease.SMOOTH) }.distinctBy { it.tUs }
+        if (keys.size < 2) { message = "Move the playhead earlier: there's no room left in this clip."; return }
         val lo = keys.minOf { it.tUs }; val hi = keys.maxOf { it.tUs }
         val old = c.keyframes.firstOrNull { it.id == channel }?.keys?.filter { it.tUs < lo || it.tUs > hi } ?: emptyList()
         val tracks = listOf(KeyTrack(channel, (old + keys).sortedBy { it.tUs }))

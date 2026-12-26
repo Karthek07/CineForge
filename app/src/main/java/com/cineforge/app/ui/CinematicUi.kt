@@ -218,7 +218,7 @@ fun DiopterPanel(vm: EditorViewModel) {
         }
         Head("2 · Turn it on")
         PillRow {
-            Pill("Split diopter", p.diopter) { vm.update(vm.params.copy(diopter = !p.diopter, depthBlur = maxOf(vm.params.depthBlur, 0.5f))) }
+            Pill("Split diopter", p.diopter) { vm.update(if (p.diopter) vm.params.copy(diopter = false) else vm.params.copy(diopter = true, depthBlur = maxOf(vm.params.depthBlur, 0.5f))) }
         }
         ValueSlider("Seam angle", "${p.diopterAngle.roundToInt()}°", p.diopterAngle, -60f..60f) { vm.update(vm.params.copy(diopterAngle = it)) }
         ValueSlider("Blur in between", "${(maxOf(p.depthBlur, 0.2f) * 100).roundToInt()}", maxOf(p.depthBlur, 0.2f), 0.2f..1f) { vm.update(vm.params.copy(depthBlur = it)) }

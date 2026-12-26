@@ -273,7 +273,8 @@ class ParamsHolder {
         val i = box.indexAt(a.timing.sourceUs(compUs))
         if (i < 0) return null
         val m = mappingAt(clipId, compUs) ?: return null
-        val o = m.toOutput((box.cx[i] * a.srcW).toDouble(), (box.cy[i] * a.srcH).toDouble())
+        val sq = transformAt(clipId, compUs).squeeze.coerceIn(1f, 2.5f)
+        val o = m.toOutput((box.cx[i] * a.srcW * sq).toDouble(), (box.cy[i] * a.srcH).toDouble())
         val px = o[0].toFloat()
         val py = o[1].toFloat()
         if (!px.isFinite() || !py.isFinite()) return null

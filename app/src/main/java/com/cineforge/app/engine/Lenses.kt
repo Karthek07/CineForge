@@ -25,7 +25,7 @@ object Lenses {
 
     val ALL = listOf(
         Info(0, "None", "Your camera's own lens."),
-        Info(1, "Panavision anamorphic", "Blue horizontal streaks, tall oval bokeh, gentle mustache distortion, soft edges, 2.39 frame. Star Wars, Tarantino."),
+        Info(1, "Panavision anamorphic", "Blue horizontal streaks, tall oval bokeh, gentle mustache distortion, soft edges. Star Wars, Tarantino."),
         Info(2, "Cooke S4", "The \"Cooke look\": warm, creamy, kind to skin, soft roll-off into blur. Period dramas, The Crown."),
         Info(3, "Vintage K35", "1970s glass: glow around highlights, warm veiling flare, fringing, heavy falloff. Taxi Driver, Stranger Things."),
         Info(4, "Zeiss Master Prime", "Modern and clinical: crisp, no distortion, neutral colour. Fincher, Villeneuve."),
@@ -61,7 +61,6 @@ object Lenses {
             vignette = maxOf(p.vignette, l.falloff),
             temperature = (p.temperature + l.warmth).coerceIn(-1f, 1f),
             clarity = (p.clarity + l.contrast).coerceIn(-1f, 1f),
-            bars = if (p.bars == 0f && l.bars > 0f) l.bars else p.bars,
         )
     }
 }

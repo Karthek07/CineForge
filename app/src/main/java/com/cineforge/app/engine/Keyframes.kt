@@ -353,7 +353,7 @@ data class ClipTransform(
     fun geometryOnly() = ClipTransform(
         straighten = straighten, perspH = perspH, perspV = perspV,
         cropX0 = cropX0, cropY0 = cropY0, cropX1 = cropX1, cropY1 = cropY1,
-        quarter = quarter, mirrorH = mirrorH, mirrorV = mirrorV, cropAspect = cropAspect, autoFill = autoFill,
+        quarter = quarter, mirrorH = mirrorH, mirrorV = mirrorV, cropAspect = cropAspect, autoFill = autoFill, squeeze = squeeze,
     )
 
     /** Same picture with the crop editor reset (position / scale / Ken Burns kept). */

@@ -503,3 +503,11 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 ## v8.5 (build 82): Shots, part 3
 - Camera shake (engine/Shake.kt, uShake applied to uv first; channel "shake"; vm.shakeImpact keys a jolt), Film gate & burns (uFilm: gate sdf, dust/scratches/hair, burn channel "filmBurn"), Bars slide (uBarsAmt + channel "barsAmt"; bars now drawn on vTexCoords), POV looks (uPov: night vision, thermal, CCTV 360p, VHS, flashback), Tilt-shift (uTilt band blur via blurTex + sat/contrast), Anamorphic desqueeze (ClipTransform.squeeze: source width × factor in ClipTransformEffect, CrossTransition, ParamsHolder.mappingAt).
 - vm.keyPulse(channel, pts) helper for one-tap keyed moments.
+
+## v8.5.1 (build 83): review fixes
+- Desqueeze: tracked boxes (boxInFrame) and Smart reframe now use the squeezed width; geometryOnly keeps squeeze.
+- Lenses no longer force 2.39 bars (vertical projects went mostly black).
+- Rack focus / keyed moments refuse when the playhead is at the clip end (two keys at one time).
+- Matrix slow-mo targets the footage moment under the playhead even if the clip already had a ramp.
+- Split diopter off no longer raises depth blur.
+- All shaders re-compiled headless (CineGrade, rays, overlay COMP).
