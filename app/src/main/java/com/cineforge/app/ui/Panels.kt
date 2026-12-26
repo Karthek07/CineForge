@@ -221,6 +221,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.NIGHT -> vm.update(p.copy(night = 0f, nightMoon = 0.6f))
         Tool.RAYS -> vm.update(p.copy(rays = 0f, rayX = -1f, rayLen = 0.55f, rayWarm = 0.6f))
         Tool.LENSES -> vm.update(p.copy(lensType = 0, lensAmt = 1f))
+        Tool.RACK, Tool.VERTIGO, Tool.BULLET, Tool.MATRIX -> {}
         Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
         Tool.PRIMARIES -> vm.update(p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, printer = d.printer, lumSat = d.lumSat,
             hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))
