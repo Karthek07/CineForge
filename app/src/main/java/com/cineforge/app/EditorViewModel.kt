@@ -5841,6 +5841,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- effects self-test
+    /** Set when the automatic check after an update found effects that don't work on this phone. */
+    var selfTestProblem by mutableStateOf<String?>(null)
+
+    /** Once per app version, quietly in the background: the self-test; a problem is offered as a report. */
+    fun autoSelfTest() {
+        val prefs = ctx.getSharedPreferences("selftest", android.content.Context.MODE_PRIVATE)
+        val ver = BuildConfigInfo.VERSION
+        if (prefs.getString("ver", null) == ver || selfTestBusy) return
+        selfTestBusy = true
+        viewModelScope.launch {
+            try {
+                val r = com.cineforge.app.engine.PhotoRenderer.selfTest(ctx)
+                prefs.edit().putString("ver", ver).putString("last", r).apply()
+                selfTestResult = r + "\n--- app ---\n" + CrashLog.snapshot()
+                if (r.contains("FAIL") || r.contains("ERR") || r.contains("could not start")) selfTestProblem = selfTestResult
+            } catch (e: Throwable) { CrashLog.error("selftest", e) }
+            finally { selfTestBusy = false }
+        }
+    }
+
     var selfTestResult by mutableStateOf<String?>(null)
     var selfTestBusy by mutableStateOf(false)
         private set

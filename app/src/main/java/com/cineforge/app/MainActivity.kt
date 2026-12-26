@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.cineforge.app.ui.Bg
 import com.cineforge.app.ui.CineTheme
 import com.cineforge.app.ui.EditorScreen
@@ -119,6 +120,27 @@ private fun App(vm: EditorViewModel) {
                 }) { Text("Share report", color = White) }
             },
             dismissButton = { TextButton(onClick = { CrashLog.clearReports(); report = null }) { Text("Dismiss", color = Muted) } },
+        )
+    }
+    // Automatic effects check after each update (quiet unless something is wrong).
+    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(5000); vm.autoSelfTest() }
+    vm.selfTestProblem?.let { r ->
+        AlertDialog(
+            onDismissRequest = { vm.selfTestProblem = null },
+            containerColor = PanelBg,
+            title = { Text("Some effects don't work on this phone", color = White) },
+            text = { Text(r.substringBefore("--- app ---").lines().filter { it.startsWith("FAIL") || it.startsWith("ERR") || it.startsWith("Effects") || it.startsWith("Self-test") }.joinToString("\n") +
+                "\n\nShare the report with Claude so it can be fixed.", color = Muted, fontSize = 12.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"; putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu effects report"); putExtra(android.content.Intent.EXTRA_TEXT, r)
+                    }
+                    ctx.startActivity(android.content.Intent.createChooser(send, "Share report"))
+                    vm.selfTestProblem = null
+                }) { Text("Share report", color = White) }
+            },
+            dismissButton = { TextButton(onClick = { vm.selfTestProblem = null }) { Text("Later", color = Muted) } },
         )
     }
     vm.message?.let { msg ->
