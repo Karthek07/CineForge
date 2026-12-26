@@ -52,6 +52,9 @@ internal class CineGradeShaderProgram(
     private val extractProgram: GlProgram
     private val streakProgram: GlProgram
     private val thumbProgram: GlProgram
+    private val raysExtract: GlProgram
+    private val raysRadial: GlProgram
+    private val raysCopy: GlProgram
     // Anamorphic streak buffers (quarter size), separate from the lens-blur pyramid.
     private val stTex = IntArray(2)
     private val stFbo = IntArray(2)
@@ -86,11 +89,14 @@ internal class CineGradeShaderProgram(
             extractProgram = GlProgram(VERTEX_SHADER, EXTRACT_SHADER)
             streakProgram = GlProgram(VERTEX_SHADER, STREAK_SHADER)
             thumbProgram = GlProgram(VERTEX_SHADER, THUMB_SHADER)
+            raysExtract = GlProgram(VERTEX_SHADER, RAYS_EXTRACT)
+            raysRadial = GlProgram(VERTEX_SHADER, RAYS_RADIAL)
+            raysCopy = GlProgram(VERTEX_SHADER, SmoothShaders.COPY)
         } catch (e: Exception) {
             com.cineforge.app.CrashLog.error("grade-compile", e)
             throw VideoFrameProcessingException(e)
         }
-        for (pr in listOf(program, downProgram, blurProgram, extractProgram, streakProgram, thumbProgram)) {
+        for (pr in listOf(program, downProgram, blurProgram, extractProgram, streakProgram, thumbProgram, raysExtract, raysRadial, raysCopy)) {
             pr.setBufferAttribute(
                 "aFramePosition",
                 GlUtil.getNormalizedCoordinateBounds(),
@@ -110,6 +116,20 @@ internal class CineGradeShaderProgram(
     private var depth: LiveDepth? = null
     private var depthTex = 0
     private var depthUploaded = -1
+    /** The smoothed depth map on the CPU (N×N, top row first, 1 = near), for rack focus / vertigo. */
+    private var depthCpu: FloatArray? = null
+    private fun depthAt(x: Float, y: Float): Float {
+        val d = depthCpu ?: return 0.5f
+        val n = LiveDepth.N
+        val ix = (x.coerceIn(0f, 1f) * (n - 1)).toInt(); val iy = (y.coerceIn(0f, 1f) * (n - 1)).toInt()
+        // Median-ish: average a small patch so a tap on an edge still finds the subject.
+        var acc = 0f; var cnt = 0
+        for (dy in -3..3) for (dx in -3..3) {
+            val xx = (ix + dx).coerceIn(0, n - 1); val yy = (iy + dy).coerceIn(0, n - 1)
+            acc += d[yy * n + xx]; cnt++
+        }
+        return acc / cnt
+    }
     private var skyLive: LiveMasks? = null
     private var skyTex = 0
     private var skyUploaded = -1
@@ -156,7 +176,11 @@ internal class CineGradeShaderProgram(
         val d = depth ?: LiveDepth(ctx).also { depth = it }
         val res = runCatching { d.frame({ grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() } }
             .onFailure { com.cineforge.app.CrashLog.error("depth", it) }.getOrNull() ?: return if (depthTex != 0 && depthUploaded >= 0) depthTex else 0
-        if (depthUploaded != d.version || depthTex == 0) { depthTex = greyTex(depthTex, res, LiveDepth.N, smooth(res, LiveDepth.N, 10)); depthUploaded = d.version }
+        if (depthUploaded != d.version || depthTex == 0) {
+            val sm = smooth(res, LiveDepth.N, 10)
+            depthTex = greyTex(depthTex, res, LiveDepth.N, sm); depthUploaded = d.version
+            depthCpu = sm
+        }
         return depthTex
     }
 
@@ -394,7 +418,9 @@ internal class CineGradeShaderProgram(
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
-            val p = holder.paramsAt(clipId, presentationTimeUs)
+            val raw = holder.paramsAt(clipId, presentationTimeUs)
+            val lens = Lenses.of(raw.lensType, raw.lensAmt)
+            val p = Lenses.apply(raw, lens)
             val hasLut = ensureLut(p.lutId)
             val hasIn = ensureInLut(p.inputLut)
             ensureCurves(p.curves)
@@ -410,13 +436,24 @@ internal class CineGradeShaderProgram(
             } else null
             val pm = pmSlot?.let { i -> Triple(if (liveSlots[i]) liveTex else rasterTex[0], i, masks[i].invert) }
             // Depth (AI) and sky replacement maps for this frame.
-            val wantDepth = p.depthFog > 0.001f || p.depthBlur > 0.001f || p.parX != 0f || p.parY != 0f || p.dolly != 0f || p.relight > 0.001f || p.rimLight > 0.001f
+            val racking = p.rackAx >= 0f && p.rackBx >= 0f
+            val wantDepth = p.depthFog > 0.001f || p.depthBlur > 0.001f || p.parX != 0f || p.parY != 0f || p.dolly != 0f || p.relight > 0.001f || p.rimLight > 0.001f ||
+                racking || kotlin.math.abs(p.vertigo) > 0.001f || p.night > 0.001f
             val depthTex = if (wantDepth) ensureDepth(inputTexId) else 0
-            val skyTex = if (p.skyType > 0) ensureSky(inputTexId) else 0
+            // Rack focus: the focus depth follows the depth under point A, then point B.
+            val focusDepth = if (racking && depthCpu != null) {
+                val t = p.rackT.coerceIn(0f, 1f)
+                val e = t * t * (3f - 2f * t)   // a focus puller eases in and out
+                depthAt(p.rackAx, p.rackAy) * (1f - e) + depthAt(p.rackBx, p.rackBy) * e
+            } else p.depthFocus
+            val rackBlur = if (racking) maxOf(p.depthBlur, 0.45f) else p.depthBlur
+            val skyTex = if (p.skyType > 0 || p.night > 0.001f) ensureSky(inputTexId) else 0
             val skyImg = if (p.skyType == 6) ensureSkyImage(p.skyImage) else 0
-            val dBlur = if (depthTex != 0) p.depthBlur.coerceIn(0f, 1f) else 0f
-            val blurAmt = maxOf(maxBlur, dBlur)
-            val blurTex = if (blurAmt > 0.002f) renderBlur(inputTexId, blurAmt, if (dBlur > 0f) null else pm) else 0
+            val dBlur = if (depthTex != 0) rackBlur.coerceIn(0f, 1f) else 0f
+            val soft = lens.soft * 0.3f
+            val blurAmt = maxOf(maxBlur, dBlur).let { if (it < 0.002f && soft > 0.002f) soft else it }
+            val blurTex = if (blurAmt > 0.002f) renderBlur(inputTexId, blurAmt, if (dBlur > 0f) null else pm, lens.oval) else 0
+            val raysTex = if (p.rays > 0.001f) renderRays(inputTexId, p) else 0
             val streakTex = if (p.lightStreaks > 0.001f) renderStreak(inputTexId) else 0
 
             program.use()
@@ -532,7 +569,23 @@ internal class CineGradeShaderProgram(
 
             f("uDepthOn", if (depthTex != 0) 1f else 0f)
             samp("uDepthTex", if (depthTex != 0) depthTex else curveTex, 11)
-            vec("uDepthP", p.depthFog, if (blurAmt > 0.002f) dBlur / blurAmt else 0f, p.depthFocus, p.dolly)
+            vec("uDepthP", p.depthFog, if (blurAmt > 0.002f) dBlur / blurAmt else 0f, focusDepth, p.dolly)
+            // Vertigo: c, subject inverse depth, subject point (GL y-up).
+            val vc = p.vertigo.coerceIn(-1f, 1f).let { if (it < 0f) it * 0.8f else it * 0.45f }
+            val ws = 0.15f + 0.85f * (if (depthCpu != null) depthAt(p.vertX, p.vertY) else 0.8f)
+            vec("uVertigo", if (depthTex != 0) vc else 0f, ws, p.vertX, 1f - p.vertY)
+            fun cropFor(c: Float): Float {
+                val m0 = (1f - c * ws) / (1f - c * 0.15f); val m1 = (1f - c * ws) / (1f - c)
+                return maxOf(1f, 1f / maxOf(minOf(m0, m1), 0.2f))
+            }
+            val vmx = p.vertMax.coerceIn(-1f, 1f).let { if (it < 0f) it * 0.8f else it * 0.45f }
+            f("uVertZ", maxOf(cropFor(vc), cropFor(vmx)))
+            // Lens: distortion k1, k2, focus breathing scale, edge softness weight.
+            val breath = if (racking) 1f + lens.breath * (focusDepth - 0.5f) else 1f
+            vec("uLensA", lens.k1, lens.k2, breath, if (blurTex != 0 && soft > 0.002f) (soft / blurAmt).coerceIn(0f, 1f) * lens.soft.coerceAtMost(1f) else 0f)
+            vec("uNight", p.night.coerceIn(0f, 1f), p.nightMoon, if (skyTex != 0) 1f else 0f, 0f)
+            vec("uRays", if (raysTex != 0) p.rays else 0f, p.rayWarm, 0f, 0f)
+            samp("uRaysTex", if (raysTex != 0) raysTex else curveTex, 14)
             vec2("uParallax", p.parX, p.parY)
             f("uSkyOn", if (skyTex != 0) p.skyType.toFloat() else 0f)
             samp("uSkyMask", if (skyTex != 0) skyTex else curveTex, 12)
@@ -673,6 +726,75 @@ internal class CineGradeShaderProgram(
         tmpH = h
     }
 
+    // ---- God rays: bright light at quarter size, smeared towards the light in two radial passes
+    // (16 taps each, 256 steps together), like light scattering in haze.
+    private val rayTex = IntArray(3)
+    private val rayFbo = IntArray(3)
+    private var rayW = 0
+    private var rayH = 0
+    private var rayFrame = 0
+    private var lightX = 0.5f
+    private var lightY = 0.8f
+    private var lightSeen = false
+
+    private fun renderRays(inputTexId: Int, p: GradeParams): Int {
+        val saved = IntArray(1); val vp = IntArray(4)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        val w = (width / 4).coerceAtLeast(8); val h = (height / 4).coerceAtLeast(8)
+        if (rayTex[0] == 0 || rayW != w || rayH != h) {
+            for (i in 0..2) if (rayTex[i] != 0) { runCatching { GlUtil.deleteFbo(rayFbo[i]); GlUtil.deleteTexture(rayTex[i]) } }
+            for (i in 0..1) { rayTex[i] = GlUtil.createTexture(w, h, false); rayFbo[i] = GlUtil.createFboForTexture(rayTex[i]) }
+            rayTex[2] = GlUtil.createTexture(32, 18, false); rayFbo[2] = GlUtil.createFboForTexture(rayTex[2])
+            rayW = w; rayH = h
+        }
+        GlUtil.focusFramebufferUsingCurrentContext(rayFbo[0], w, h)
+        raysExtract.use()
+        raysExtract.setSamplerTexIdUniform("uTex", inputTexId, 0)
+        raysExtract.setFloatsUniform("uTexel", floatArrayOf(1f / width, 1f / height))
+        f("uHdr", if (useHdr) 1f else 0f, raysExtract)
+        f("uHdrWhite", holder.hdrWhite, raysExtract)
+        quad(raysExtract)
+        // Where the light is: placed by hand, or the centre of the brightest light (re-measured every few frames).
+        if (p.rayX >= 0f) { lightX = p.rayX; lightY = 1f - p.rayY; lightSeen = true }
+        else if (rayFrame++ % 6 == 0 || !lightSeen) {
+            GlUtil.focusFramebufferUsingCurrentContext(rayFbo[2], 32, 18)
+            raysCopy.use(); raysCopy.setSamplerTexIdUniform("uTex", rayTex[0], 0); quad(raysCopy)
+            val buf = ByteBuffer.allocateDirect(32 * 18 * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, 32, 18, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+            var sx = 0.0; var sy = 0.0; var sw = 0.0
+            for (j in 0 until 18) for (i in 0 until 32) {
+                val o = (j * 32 + i) * 4
+                val v = maxOf(buf.get(o).toInt() and 255, buf.get(o + 1).toInt() and 255, buf.get(o + 2).toInt() and 255) / 255.0
+                val wgt = v * v * v * v
+                sx += wgt * (i + 0.5) / 32.0; sy += wgt * (j + 0.5) / 18.0; sw += wgt
+            }
+            if (sw > 0.02) {
+                val nx = (sx / sw).toFloat(); val ny = (sy / sw).toFloat()
+                val k = if (lightSeen) 0.35f else 1f
+                lightX += (nx - lightX) * k; lightY += (ny - lightY) * k; lightSeen = true
+            }
+        }
+        val len = p.rayLen.coerceIn(0.05f, 1f)
+        var src = 0
+        for ((i, rd) in listOf(len / 16f to 1f, len to 0.93f).withIndex()) {
+            val (reach, decay) = rd
+            val dst = 1 - src
+            GlUtil.focusFramebufferUsingCurrentContext(rayFbo[dst], w, h)
+            raysRadial.use()
+            raysRadial.setSamplerTexIdUniform("uTex", rayTex[src], 0)
+            raysRadial.setFloatsUniform("uLight", floatArrayOf(lightX, lightY))
+            f("uLen", reach, raysRadial)
+            f("uDecay", decay, raysRadial)
+            f("uGain", if (i == 0) 1f else 5f, raysRadial)
+            quad(raysRadial)
+            src = dst
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
+        GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+        return rayTex[src]
+    }
+
     private fun quad(pr: GlProgram) {
         pr.bindAttributesAndUniforms()
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -685,7 +807,7 @@ internal class CineGradeShaderProgram(
      * Returns the blurred texture (linear light) or 0.
      */
     /** [pm] = (texture, slot, invert) of the mask whose outside is blurred background-only, or null. */
-    private fun renderBlur(inputTexId: Int, amount: Float, pm: Triple<Int, Int, Boolean>? = null): Int {
+    private fun renderBlur(inputTexId: Int, amount: Float, pm: Triple<Int, Int, Boolean>? = null, oval: Float = 1f): Int {
         val saved = IntArray(1)
         val vp = IntArray(4)
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
@@ -725,13 +847,14 @@ internal class CineGradeShaderProgram(
         GlUtil.focusFramebufferUsingCurrentContext(tmpFbo, tmpW, tmpH)
         blurProgram.use()
         blurProgram.setSamplerTexIdUniform("uTex", pyrTex[k], 0)
-        blurProgram.setFloatsUniform("uStep", floatArrayOf(1f / pyrW[k], 0f))
+        val ov = kotlin.math.sqrt(oval.coerceIn(0.5f, 2.5f))
+        blurProgram.setFloatsUniform("uStep", floatArrayOf(1f / pyrW[k] / ov, 0f))
         f("uSigma", sigma, blurProgram)
         quad(blurProgram)
         // Vertical: tmp -> level k
         GlUtil.focusFramebufferUsingCurrentContext(pyrFbo[k], pyrW[k], pyrH[k])
         blurProgram.setSamplerTexIdUniform("uTex", tmpTex, 0)
-        blurProgram.setFloatsUniform("uStep", floatArrayOf(0f, 1f / pyrH[k]))
+        blurProgram.setFloatsUniform("uStep", floatArrayOf(0f, ov / pyrH[k]))
         quad(blurProgram)
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
@@ -876,6 +999,7 @@ internal class CineGradeShaderProgram(
         runCatching { if (liveTex2 != 0) GlUtil.deleteTexture(liveTex2) }
         runCatching { for (t in intArrayOf(depthTex, skyTex, skyImgTex)) if (t != 0) GlUtil.deleteTexture(t) }
         runCatching { if (refTex != 0) GlUtil.deleteTexture(refTex); if (scTex != 0) { GlUtil.deleteFbo(scFbo); GlUtil.deleteTexture(scTex) } }
+        runCatching { raysExtract.delete(); raysRadial.delete(); raysCopy.delete(); for (i in 0..2) if (rayTex[i] != 0) { GlUtil.deleteFbo(rayFbo[i]); GlUtil.deleteTexture(rayTex[i]) } }
         runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
         try {
             program.delete()
@@ -952,6 +1076,52 @@ void main() {
     ws += w;
   }
   gl_FragColor = acc / ws;
+}
+"""
+
+        /** God rays seed: bright light (the sun, a window, sky through leaves) at quarter size, sqrt-encoded colour. */
+        private const val RAYS_EXTRACT = """
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+uniform float uHdr;
+uniform float uHdrWhite;
+varying vec2 vTexCoords;
+void main() {
+  vec3 a = vec3(0.0);
+  for (int y = 0; y < 4; y++)
+    for (int x = 0; x < 4; x++) {
+      vec3 c = texture2D(uTex, vTexCoords + uTexel * vec2(float(x) - 1.5, float(y) - 1.5)).rgb;
+      a += uHdr > 0.5 ? max(c, 0.0) / uHdrWhite : pow(max(c, 0.0), vec3(2.2));
+    }
+  a /= 16.0;
+  float v = max(a.r, max(a.g, a.b));
+  float k = smoothstep(0.5, 0.95, v);
+  gl_FragColor = vec4(sqrt(clamp(a * k, 0.0, 1.0)), 1.0);
+}
+"""
+
+        /** One radial pass towards uLight: 16 taps over uLen of the way, weights decaying with distance. */
+        private const val RAYS_RADIAL = """
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uLight;
+uniform float uLen;
+uniform float uDecay;
+uniform float uGain;
+varying vec2 vTexCoords;
+void main() {
+  vec2 step = (uLight - vTexCoords) * uLen / 16.0;
+  vec3 acc = vec3(0.0);
+  float ws = 0.0;
+  float w = 1.0;
+  for (int i = 0; i < 16; i++) {
+    vec3 c = texture2D(uTex, clamp(vTexCoords + step * float(i), 0.0, 1.0)).rgb;
+    acc += c * c * w;
+    ws += w;
+    w *= uDecay;
+  }
+  gl_FragColor = vec4(sqrt(min(acc / ws * uGain, vec3(1.0))), 1.0);
 }
 """
 
@@ -1134,6 +1304,12 @@ uniform float uDepthOn;
 uniform sampler2D uDepthTex;  // AI depth, 1 = near (top-down rows)
 uniform vec4 uDepthP;         // fog, blur weight scale, focus depth, dolly
 uniform vec2 uParallax;
+uniform vec4 uVertigo;        // c, subject inverse depth, subject point (GL)
+uniform float uVertZ;         // crop so no edge shows
+uniform vec4 uLensA;          // distortion k1, k2, breathing scale, edge softness
+uniform vec4 uNight;          // amount, moon colour, sky mask on
+uniform vec4 uRays;           // amount, warmth
+uniform sampler2D uRaysTex;
 uniform float uSkyOn;         // sky type (0 off)
 uniform sampler2D uSkyMask;   // AI sky coverage (top-down rows)
 uniform sampler2D uSkyImg;    // your sky photo
@@ -1685,13 +1861,29 @@ vec3 lut3d(vec3 c) {
   return mix(s0, s1, fb);
 }
 
+float lensR2(vec2 uv) {
+  float asp = uTexelY / uTexelX;
+  vec2 q = (uv - 0.5) * vec2(asp, 1.0);
+  return dot(q, q) / (0.25 * (asp * asp + 1.0));   // 1 at the corners
+}
+
 void main() {
   vec2 uv = clamp(vTexCoords + uWeave, vec2(0.0), vec2(1.0));
+  if (uLensA.z > 0.01 && (abs(uLensA.x) + abs(uLensA.y) > 1e-5 || abs(uLensA.z - 1.0) > 1e-5)) {
+    // Lens geometry: barrel / mustache distortion (scaled so the corners stay filled) and focus breathing.
+    float r2 = lensR2(uv);
+    float k = (1.0 + uLensA.x * r2 + uLensA.y * r2 * r2) / max(1.0 + max(uLensA.x + uLensA.y, 0.0), 0.5);
+    uv = clamp(0.5 + (uv - 0.5) * k / uLensA.z, vec2(0.0), vec2(1.0));
+  }
   float dep = 0.5;
   if (uDepthOn > 0.5) {
     vec2 y0 = uv;
     dep = texture2D(uDepthTex, vec2(y0.x, 1.0 - y0.y)).r;
-    if (dot(uParallax, uParallax) > 1e-6 || abs(uDepthP.w) > 0.001) {
+    if (dot(uParallax, uParallax) > 1e-6 || abs(uDepthP.w) > 0.001 || abs(uVertigo.x) > 0.001) {
+      // Vertigo: magnification of a point at inverse depth w for a camera moved c while the zoom keeps
+      // the subject (inverse depth ws) the same size: M = (1 - c·ws) / (1 - c·w). Cropped in so no edge shows.
+      float vc = uVertigo.x;
+      float vz = max(uVertZ, 1.0);
       // Inverse warp by fixed-point iteration: find the source point x whose own depth moves it
       // here. Using the depth at x (not here) keeps near subjects from ghosting into the background.
       // Inverse warp by fixed-point iteration on a smoothed depth (green channel): the warp stays
@@ -1701,6 +1893,27 @@ void main() {
         float dx = texture2D(uDepthTex, vec2(x.x, 1.0 - x.y)).g;
         vec2 z = y0 - uParallax * (dx - 0.5) * 0.035;                 // 2.5D parallax: near moves more
         x = clamp(0.5 + (z - 0.5) / (1.0 + uDepthP.w * 0.4 * (1.0 - dx)), vec2(0.0), vec2(1.0));  // dolly zoom
+      }
+      if (abs(vc) > 0.001) {
+        // Two layers. The subject (at its own depth) stays rigid at the crop scale; if this pixel is
+        // subject, take it. Otherwise solve where the background point comes from with the dolly-zoom
+        // magnification, and if that lands behind the subject (revealed background), step outwards
+        // until it's background again: the edge extends instead of the subject smearing.
+        vec2 sp = uVertigo.zw;
+        vec2 xs = clamp(sp + (x - sp) / vz, vec2(0.0), vec2(1.0));
+        float fgS = smoothstep(uVertigo.y - 0.24, uVertigo.y - 0.16, 0.15 + 0.85 * texture2D(uDepthTex, vec2(xs.x, 1.0 - xs.y)).r);
+        vec2 xb = xs;
+        for (int it = 0; it < 4; it++) {
+          float wv = 0.15 + 0.85 * texture2D(uDepthTex, vec2(xb.x, 1.0 - xb.y)).g;
+          float m = (1.0 - vc * uVertigo.y) / (1.0 - vc * wv);
+          xb = clamp(sp + (x - sp) / (m * vz), vec2(0.0), vec2(1.0));
+        }
+        vec2 outDir = (xb - sp) / max(length(xb - sp), 1e-4) * 0.012;
+        for (int it = 0; it < 8; it++) {
+          float fb = 0.15 + 0.85 * texture2D(uDepthTex, vec2(xb.x, 1.0 - xb.y)).r;
+          if (abs(fb - uVertigo.y) < 0.2) xb = clamp(xb + outDir, vec2(0.0), vec2(1.0));
+        }
+        x = mix(xb, xs, fgS);
       }
       uv = x;
       dep = texture2D(uDepthTex, vec2(x.x, 1.0 - x.y)).r;
@@ -1726,6 +1939,22 @@ void main() {
   }
   if (uInOn > 0.5) c = fromLog(c);
   vec3 lin = toLin(c);
+  if (uNight.x > 0.001) {
+    // Day for night (the Hollywood trick): ~2.5 stops under, moonlight blue, the eye's night
+    // desaturation, the sky darker than the land, far things sink into the dark, lamps stay warm.
+    float n = uNight.x;
+    float Y = dot(lin, LW);
+    vec3 moon = mix(vec3(0.95, 1.0, 1.08), vec3(0.42, 0.72, 1.55), uNight.y);
+    vec3 nl = mix(lin, vec3(Y), 0.55) * moon * exp2(-1.9);
+    nl = nl * nl / (nl + 0.004) ;                                   // deeper shadows
+    // The sky goes darker than the land (AI sky mask, or bright areas in the top of the frame).
+    float sky = uNight.z > 0.5 ? smoothstep(0.35, 0.75, texture2D(uSkyMask, vec2(uv.x, 1.0 - uv.y)).r)
+                               : smoothstep(0.35, 0.8, Y) * smoothstep(0.35, 0.7, uv.y);
+    nl *= mix(1.0, 0.3, sky);
+    nl = nl / (1.0 + nl * 3.0);                                     // no daylight-bright highlights at night
+    if (uDepthOn > 0.5) nl *= mix(0.55, 1.0, smoothstep(0.1, 0.6, dep));
+    lin = mix(lin, nl, n);
+  }
   if (uMatchAmt > 0.001) {
     vec3 o = toOk(lin);
     lin = max(mix(lin, fromOk(o * uMatchMul + uMatchAdd), uMatchAmt), 0.0);
@@ -1757,6 +1986,7 @@ void main() {
   if (uBlurOn > 0.5) {
     bw = clamp(dot(W, uMBlur), 0.0, 1.0);
     if (uDepthOn > 0.5 && uDepthP.y > 0.001) bw = max(bw, smoothstep(0.04, 0.3, abs(dep - uDepthP.z)) * uDepthP.y);
+    if (uLensA.w > 0.001) bw = max(bw, smoothstep(0.3, 1.0, lensR2(uv)) * uLensA.w);   // soft lens edges
     if (bw > 0.001) {
       vec4 b4 = texture2D(uBlur, uv);
       vec3 bl = b4.rgb;
@@ -1985,6 +2215,12 @@ void main() {
   if (uStreakAmt > 0.001) {
     vec3 s = tint * streak * uStreakAmt;
     d = d + s * (1.0 - clamp(d, 0.0, 1.0) * 0.5);
+  }
+  if (uRays.x > 0.001) {
+    vec3 r = texture2D(uRaysTex, uv).rgb;
+    r *= r;
+    vec3 rt = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.8, 0.52), uRays.y);
+    d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(r * rt * uRays.x, 0.0, 1.0));   // screen: light in haze
   }
   if (uAna > 0.001) {
     // Placed anamorphic flare: a thin horizontal streak through the light (sharp core line and a

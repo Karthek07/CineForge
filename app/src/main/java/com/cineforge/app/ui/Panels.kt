@@ -92,6 +92,7 @@ enum class Tool(val label: String) {
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
     FILM("Film looks"), SCOPES("Scopes & compare"), TITLES("Titles"), ATMOSPHERE("Atmosphere"), SKY("Sky replacement"), FILM_MOTION("Film motion"), LOOK_STILL("Look from a movie still"), FREEZE("Freeze frame"), AUTOGRADE("Auto Grade"), MOVIE("Make it a movie"), SHOTS("Shot finder"), REFRAME_AI("Smart reframe"), DENOISE("Night denoise"), RELIGHT("AI relight"), SKIN("Skin & face"), REMOVE("Object removal"), DEPTH("Depth moves"), MULTICAM("Multicam"), TRAILER_SFX("Trailer sounds"), TRAILER("Trailer builder"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
+    RACK("Rack focus"), VERTIGO("Vertigo shot"), BULLET("Bullet time"), MATRIX("Matrix slow-mo"), NIGHT("Day for night"), RAYS("God rays"), LENSES("Hollywood lenses"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
 }
@@ -217,6 +218,9 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.RELIGHT -> vm.update(p.copy(relight = 0f, rimLight = 0f))
         Tool.SKIN -> vm.update(p.copy(skinSmooth = 0f, skinEven = 0f))
         Tool.DEPTH -> vm.update(p.copy(depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f))
+        Tool.NIGHT -> vm.update(p.copy(night = 0f, nightMoon = 0.6f))
+        Tool.RAYS -> vm.update(p.copy(rays = 0f, rayX = -1f, rayLen = 0.55f, rayWarm = 0.6f))
+        Tool.LENSES -> vm.update(p.copy(lensType = 0, lensAmt = 1f))
         Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
         Tool.PRIMARIES -> vm.update(p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, printer = d.printer, lumSat = d.lumSat,
             hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))

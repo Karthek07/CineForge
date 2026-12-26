@@ -84,6 +84,20 @@ data class GradeParams(
     val parX: Float = 0f,
     val parY: Float = 0f,
     val dolly: Float = 0f,
+    /** Rack focus (AI depth): focus pulls from point A to point B (frame 0..1, -1 = not set) as rackT goes 0 → 1. */
+    val rackAx: Float = -1f, val rackAy: Float = 0.5f,
+    val rackBx: Float = -1f, val rackBy: Float = 0.5f,
+    val rackT: Float = 0f,
+    /** Vertigo dolly zoom (AI depth): -1..1; the subject at (vertX, vertY) keeps its size while the background moves. */
+    val vertigo: Float = 0f, val vertX: Float = 0.5f, val vertY: Float = 0.5f,
+    /** The strongest vertigo value of the move (so the crop stays the same through it). */
+    val vertMax: Float = 0f,
+    /** Day for night: amount 0..1, moonlight colour 0 (neutral) .. 1 (deep blue). */
+    val night: Float = 0f, val nightMoon: Float = 0.6f,
+    /** God rays: amount, light position (-1 = follows the brightest light), ray length, colour 0 cool .. 1 warm. */
+    val rays: Float = 0f, val rayX: Float = -1f, val rayY: Float = 0.25f, val rayLen: Float = 0.55f, val rayWarm: Float = 0.6f,
+    /** Hollywood lens: 0 none, 1 Panavision anamorphic, 2 Cooke S4, 3 vintage (K35 / Super Baltar), 4 Zeiss Master Prime, 5 Helios swirl. */
+    val lensType: Int = 0, val lensAmt: Float = 1f,
     /** Display transform: 0 standard, 1 ACES filmic, 2 film highlight roll-off. */
     val toneMap: Int = 0,
     /** Look from a movie still: OKLab gain (3) + offset (3) applied after the look / LUT, and its strength. */

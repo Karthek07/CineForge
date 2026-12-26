@@ -3599,13 +3599,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
             val still = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(file).toString(), name = "Freeze", sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
                 startMs = 0L, endMs = holdMs, width = fw, height = fh, isImage = true, hasAudio = false, transform = c.transform, grade = g,
-                keyframes = listOf(KeyTrack("tx.scale", listOf(Keyframe(0L, c.transform.scale, Ease.SMOOTH), Keyframe(holdMs * 1000L, c.transform.scale * 1.12f, Ease.SMOOTH)))))
+                keyframes = if (style == 3) {
+                    // Bullet time: the frozen moment, the camera swinging round it in 3D (AI depth), pushing in.
+                    val e = holdMs * 1000L
+                    listOf(
+                        KeyTrack("parX", listOf(Keyframe(0L, -2.2f, Ease.SMOOTH), Keyframe(e, 2.2f, Ease.SMOOTH))),
+                        KeyTrack("parY", listOf(Keyframe(0L, 0.5f, Ease.SMOOTH), Keyframe(e / 2, -0.3f, Ease.SMOOTH), Keyframe(e, 0.5f, Ease.SMOOTH))),
+                        KeyTrack("dolly", listOf(Keyframe(0L, 0f, Ease.SMOOTH), Keyframe(e, 0.35f, Ease.SMOOTH))),
+                        KeyTrack("tx.scale", listOf(Keyframe(0L, c.transform.scale * 1.04f, Ease.SMOOTH), Keyframe(e, c.transform.scale * 1.1f, Ease.SMOOTH))),
+                    )
+                } else listOf(KeyTrack("tx.scale", listOf(Keyframe(0L, c.transform.scale, Ease.SMOOTH), Keyframe(holdMs * 1000L, c.transform.scale * 1.12f, Ease.SMOOTH)))))
             val list = cur.clips.toMutableList()
             val parts = buildList { if (local >= 100) add(a); add(still); if (c.lengthMs - local >= 100) add(b) }
             list.removeAt(idx); list.addAll(idx, parts)
             var np = cur.copy(clips = list, transitions = cur.transitions + Transition(still.id, "flash", 360L, direction = 0))
             // Impact on the freeze.
-            val sfx = withContext(Dispatchers.Default) { com.cineforge.app.engine.TrailerSounds.file(ctx, com.cineforge.app.engine.TrailerSounds.Kind.IMPACT) }
+            val sfx = withContext(Dispatchers.Default) { com.cineforge.app.engine.TrailerSounds.file(ctx, if (style == 3) com.cineforge.app.engine.TrailerSounds.Kind.WHOOSH else com.cineforge.app.engine.TrailerSounds.Kind.IMPACT) }
             val at = np.clipStartMs(np.clips.indexOfFirst { it.id == still.id })
             np = np.copy(audio = np.audio + AudioClip(uri = Uri.fromFile(sfx).toString(), name = "Impact", kind = AudioClip.KIND_SFX,
                 sourceDurationMs = 3000L, startMs = 0L, endMs = minOf(3000L, np.totalMs() - at).coerceAtLeast(200L), offsetMs = at, volume = 0.8f))
@@ -3614,7 +3623,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 positionMs = at + 200
                 addTitle(com.cineforge.app.engine.Titles.Style.LOWER_THIRD, name.trim(), "", holdMs - 300)
             }
-            message = "Freeze frame added (${holdMs / 1000.0}s)."
+            message = if (style == 3) "Bullet time added (${holdMs / 1000.0}s). The first preview frames compute depth." else "Freeze frame added (${holdMs / 1000.0}s)."
         }
     }
 
@@ -4513,6 +4522,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     // Spatial / AI effects can't live in a LUT either.
                     rain = 0f, snow = 0f, dust = 0f, embers = 0f, fog = 0f, leak = 0f, skyType = 0,
                     depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f, relight = 0f, rimLight = 0f, skinSmooth = 0f,
+                    night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0,
                 )
                 val h = src.also { it.params = g; it.clipParams = if (clip != null) mapOf(clipId to g) else emptyMap(); it.anim = emptyMap(); it.overlays = emptyList() }
                 val n = 33
@@ -5235,6 +5245,125 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // A slow shutdown of the preview (Media3 "release timeout") is harmless when leaving the app.
         runCatching { player.stop(); player.release() }
         super.onCleared()
+    }
+
+    // ---------------------------------------------------------------- cinematic shots
+    /** Which point a tap on the preview places: "rackA", "rackB", "vert", "ray" (null = none). */
+    var pickPoint by mutableStateOf<String?>(null)
+
+    fun placePoint(x: Float, y: Float) {
+        val g = params
+        when (pickPoint) {
+            "rackA" -> { update(g.copy(rackAx = x, rackAy = y)); pickPoint = "rackB"; message = "Now tap what the focus pulls to (B)."; return }
+            "rackB" -> update(g.copy(rackBx = x, rackBy = y))
+            "vert" -> update(g.copy(vertX = x, vertY = y))
+            "ray" -> update(g.copy(rayX = x, rayY = y))
+        }
+        pickPoint = null
+    }
+
+    private fun shotClip(): VideoClip? {
+        val p = project ?: return null
+        val c = gradeClip?.takeIf { s -> p.clips.any { it.id == s.id } } ?: p.clips.firstOrNull { playheadInside(it) }
+        if (c == null) message = "Put the playhead on a clip first."
+        return c
+    }
+
+    private fun setTracks(c: VideoClip, tracks: List<KeyTrack>, grade: (GradeParams) -> GradeParams) {
+        val ids = tracks.map { it.id }.toSet()
+        val g = grade(c.grade ?: inheritedGrade(c))
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = c.keyframes.filter { it.id !in ids } + tracks, grade = g))
+        selection = Selection.Clip(c.id)
+    }
+
+    /** Rack focus: the focus pulls from A to B over [durMs], starting at the playhead. */
+    fun rackFocus(durMs: Long) {
+        val c = shotClip() ?: return
+        if (!depthAvailable) { message = "The depth AI model isn't in this build."; return }
+        val g = c.grade ?: inheritedGrade(c)
+        if (g.rackAx < 0f || g.rackBx < 0f) { message = "Tap A and B on the picture first."; return }
+        val p = project ?: return
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val end = (local + durMs).coerceAtMost(c.lengthMs)
+        setTracks(c, listOf(KeyTrack("rackT", listOf(Keyframe(c.sourceUsAt(local), 0f, Ease.SMOOTH), Keyframe(c.sourceUsAt(end), 1f, Ease.SMOOTH))))) { it }
+        message = "Focus pull added (${"%.1f".format(durMs / 1000f)}s from the playhead)."
+    }
+
+    fun clearRack() {
+        val c = shotClip() ?: return
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = c.keyframes.filter { it.id != "rackT" }, grade = (c.grade ?: inheritedGrade(c)).copy(rackAx = -1f, rackBx = -1f, rackT = 0f)))
+    }
+
+    /** Vertigo dolly zoom over the whole clip: 0 → [amount] (-1 background grows .. 1 background shrinks). */
+    fun vertigoMove(amount: Float) {
+        val c = shotClip() ?: return
+        if (!depthAvailable) { message = "The depth AI model isn't in this build."; return }
+        val a = c.startMs * 1000L; val b = c.sourceUsAt(c.lengthMs)
+        setTracks(c, listOf(KeyTrack("vertigo", listOf(Keyframe(a, 0f, Ease.SMOOTH), Keyframe(b, amount, Ease.SMOOTH))))) { it.copy(vertMax = amount) }
+        message = "Vertigo added to the whole clip. Shape it in Keyframes → Graph."
+    }
+
+    fun clearVertigo() {
+        val c = shotClip() ?: return
+        lastGradeUndoAt = 0L
+        commitClip(c.copy(keyframes = c.keyframes.filter { it.id != "vertigo" }, grade = (c.grade ?: inheritedGrade(c)).copy(vertigo = 0f, vertMax = 0f)))
+    }
+
+    private suspend fun sfxAt(k: com.cineforge.app.engine.TrailerSounds.Kind, at: Long, vol: Float, np: Project): Project {
+        val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.TrailerSounds.file(ctx, k) }
+        val len = (k.sec * 1000).toLong()
+        val start = at.coerceAtLeast(0L)
+        return np.copy(audio = np.audio + AudioClip(uri = Uri.fromFile(f).toString(), name = k.label, kind = AudioClip.KIND_SFX,
+            sourceDurationMs = len, startMs = 0L, endMs = minOf(len, np.totalMs() - start).coerceAtLeast(200L), offsetMs = start, volume = vol))
+    }
+
+    /**
+     * Matrix slow motion at the playhead: the clip races in, drops to [slow]× around this moment for
+     * about [holdMs] of the film, then races out (the clip keeps its length). Real in-between frames are
+     * made for the slow part; a whoosh in and a boom out; [green] adds the Matrix steel-green grade.
+     */
+    fun matrixSlowMo(slow: Float, holdMs: Long, green: Boolean) {
+        val c = shotClip() ?: return
+        if (c.isImage) { message = "Put the playhead on a video clip."; return }
+        val p = project ?: return
+        val clipStart = p.startMsOf(c.id) ?: 0L
+        val local = (positionMs - clipStart).coerceIn(0L, c.lengthMs)
+        val target = local.toDouble() / c.lengthMs.coerceAtLeast(1)
+        val n = 25
+        val half = (holdMs.toDouble() / c.lengthMs.coerceAtLeast(1) / 2).coerceIn(0.04, 0.3)
+        fun curve(center: Double) = List(n) { i ->
+            val x = i / (n - 1.0); val d = kotlin.math.abs(x - center)
+            val t = ((d - half) / 0.08).coerceIn(0.0, 1.0)
+            kotlin.math.exp(kotlin.math.ln(slow.toDouble()) * (1 - t) + kotlin.math.ln(1.8) * t).toFloat()
+        }
+        // Where in the film the slow part must sit so that it lands on this moment of the footage.
+        fun srcFrac(center: Double, u: Double): Double {
+            val sl = com.cineforge.app.engine.TransitionPlanner.customCurve(curve(center))
+            val k = (u * sl.size).toInt().coerceIn(0, sl.size)
+            return sl.take(k).sum() / sl.sum()
+        }
+        var lo = 0.0; var hi = 1.0
+        repeat(30) { val mid = (lo + hi) / 2; if (srcFrac(mid, mid) < target) lo = mid else hi = mid }
+        val center = (lo + hi) / 2
+        val pts = curve(center)
+        lastGradeUndoAt = 0L
+        val g0 = c.grade ?: inheritedGrade(c)
+        val g = if (green) g0.copy(temperature = (g0.temperature - 0.12f).coerceAtLeast(-1f), tint = (g0.tint - 0.25f).coerceAtLeast(-1f),
+            saturation = (g0.saturation - 0.2f).coerceAtLeast(-1f), contrast = (g0.contrast + 0.15f).coerceAtMost(1f)) else g0
+        val nc = c.copy(rampCurve = pts, rampPreset = 0, smoothSlowMo = true, grade = if (green || c.grade != null) g else c.grade)
+        viewModelScope.launch {
+            var np = (project ?: return@launch).mapClip(c.id) { nc }
+            val slowStart = clipStart + ((center - half) * c.lengthMs).toLong()
+            val slowEnd = clipStart + ((center + half) * c.lengthMs).toLong()
+            np = sfxAt(com.cineforge.app.engine.TrailerSounds.Kind.WHOOSH, slowStart - 500, 0.7f, np)
+            np = sfxAt(com.cineforge.app.engine.TrailerSounds.Kind.BOOM, slowEnd - 100, 0.6f, np)
+            commit(np)
+            selection = Selection.Clip(c.id)
+            positionMs = clipStart + (center * c.lengthMs).toLong()
+            message = "Matrix slow motion added. Shape the speed in Speed → Graph."
+        }
     }
 
     @Volatile private var releasing = false

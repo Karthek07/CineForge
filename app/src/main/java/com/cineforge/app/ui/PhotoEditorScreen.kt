@@ -168,6 +168,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
             val aspect = shown?.let { it.width.toFloat() / it.height } ?: src?.let { it.bitmap.width.toFloat() / it.bitmap.height } ?: 1.5f
             if (cropping && clip != null) PhotoCropOverlay(vm, xf, aspect)
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, aspect, false)
+            if (tool == Tool.RAYS && vm.pickPoint != null) PointPickLayer(vm, aspect)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -212,6 +213,8 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Tool.LENS -> PanelShell("Lens", reset, done) { ParamStrip(vm, LENS_PARAMS) }
                         Tool.CINEMA -> PanelShell("Cinema bars", reset, done) { PhotoBarsPanel(vm) }
                         Tool.FOCUS -> PanelShell("Cinematic focus", null, done) { FocusPanel(vm) }
+                        Tool.NIGHT -> PanelShell("Day for night", reset, done) { DayForNightPanel(vm) }
+                        Tool.RAYS -> PanelShell("God rays", reset, done) { GodRaysPanel(vm) }
                         Tool.CROP -> PanelShell("Crop & rotate", { vm.setPhotoTransform(com.cineforge.app.engine.ClipTransform()) }, done) { PhotoCropPanel(vm, src) }
                         Tool.MASKS -> PanelShell("Masks", null, { vm.brushEnd(); vm.colorPickMask = null; vm.cancelObjectPick(); tool = null }) { MasksPanel(vm) }
                         else -> tool = null
@@ -249,6 +252,8 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                             ToolItem("Lens", Glyph.LENS) { tool = Tool.LENS },
                             ToolItem("Bars", Glyph.CINEMA) { tool = Tool.CINEMA },
                             ToolItem("Focus", Glyph.LENS) { tool = Tool.FOCUS },
+                            ToolItem("Day for night", Glyph.FILTERS) { tool = Tool.NIGHT },
+                            ToolItem("God rays", Glyph.EFFECTS) { tool = Tool.RAYS },
                         )),
                     ),
                 )

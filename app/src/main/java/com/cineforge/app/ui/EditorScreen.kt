@@ -81,7 +81,7 @@ private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME
 private val AUDIO_TOOLS = setOf(Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION)
 private val GRADE_TOOLS = setOf(
     Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
-    Tool.CURVES, Tool.MASKS, Tool.PRESETS,
+    Tool.CURVES, Tool.MASKS, Tool.PRESETS, Tool.NIGHT, Tool.RAYS, Tool.LENSES, Tool.RACK, Tool.VERTIGO,
 )
 
 @Composable
@@ -476,6 +476,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
             if (tool == Tool.REMOVE) RemovePaintLayer(vm, frameAspect)
+            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS)) PointPickLayer(vm, frameAspect)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -703,6 +704,15 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Night denoise", Glyph.ADJUST, enabled = v) { onTool(Tool.DENOISE) },
                         ToolItem("Remove object", Glyph.MASK, enabled = v) { onTool(Tool.REMOVE) },
                     )),
+                    Sec("Shots", Glyph.CINEMA, listOf(
+                        ToolItem("Rack focus", Glyph.LENS, enabled = v) { onTool(Tool.RACK) },
+                        ToolItem("Vertigo", Glyph.LENS, enabled = v) { onTool(Tool.VERTIGO) },
+                        ToolItem("Matrix slow-mo", Glyph.SPEED, enabled = v) { onTool(Tool.MATRIX) },
+                        ToolItem("Bullet time", Glyph.PAUSE, enabled = v) { onTool(Tool.BULLET) },
+                        ToolItem("Day for night", Glyph.FILTERS) { onTool(Tool.NIGHT) },
+                        ToolItem("God rays", Glyph.EFFECTS) { onTool(Tool.RAYS) },
+                        ToolItem("Lenses", Glyph.LENS) { onTool(Tool.LENSES) },
+                    )),
                 ),
             )
         }
@@ -796,6 +806,15 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Skin & face", Glyph.ADJUST, enabled = hasClips) { gradeTool(Tool.SKIN) },
                             ToolItem("Remove object", Glyph.MASK, enabled = hasClips) { onTool(Tool.REMOVE) },
                             ToolItem("Night denoise", Glyph.ADJUST, enabled = hasClips) { onTool(Tool.DENOISE) },
+                        )),
+                        Sec("Shots", Glyph.CINEMA, listOf(
+                            ToolItem("Rack focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.RACK) },
+                            ToolItem("Vertigo", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.VERTIGO) },
+                            ToolItem("Matrix slow-mo", Glyph.SPEED, enabled = hasClips) { gradeTool(Tool.MATRIX) },
+                            ToolItem("Bullet time", Glyph.PAUSE, enabled = hasClips) { onTool(Tool.BULLET) },
+                            ToolItem("Day for night", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.NIGHT) },
+                            ToolItem("God rays", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.RAYS) },
+                            ToolItem("Lenses", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.LENSES) },
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
@@ -971,6 +990,13 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.SKIN -> PanelShell(title, reset, onDone) { SkinPanel(vm) }
         Tool.REMOVE -> PanelShell(title, null, onDone) { RemovePanel(vm) }
         Tool.DEPTH -> PanelShell(title, reset, onDone) { DepthPanel(vm) }
+        Tool.RACK -> PanelShell(title, null, onDone) { RackFocusPanel(vm) }
+        Tool.VERTIGO -> PanelShell(title, null, onDone) { VertigoPanel(vm) }
+        Tool.BULLET -> PanelShell(title, null, onDone) { BulletTimePanel(vm) }
+        Tool.MATRIX -> PanelShell(title, null, onDone) { MatrixSlowPanel(vm) }
+        Tool.NIGHT -> PanelShell(title, reset, onDone) { DayForNightPanel(vm) }
+        Tool.RAYS -> PanelShell(title, reset, onDone) { GodRaysPanel(vm) }
+        Tool.LENSES -> PanelShell(title, reset, onDone) { LensesPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

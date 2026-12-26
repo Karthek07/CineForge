@@ -40,7 +40,7 @@ class SmoothMotionEffect(private val factor: Int) : GlEffect {
         fun factorFor(fps: Float, speed: Float): Int {
             if (speed >= 0.999f) return 1
             val playFps = max(1f, fps) * speed
-            return kotlin.math.ceil(60f / playFps).toInt().coerceIn(1, 6)
+            return kotlin.math.ceil(60f / playFps).toInt().coerceIn(1, 12)
         }
     }
 }
