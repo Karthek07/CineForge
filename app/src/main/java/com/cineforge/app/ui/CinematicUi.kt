@@ -311,3 +311,93 @@ fun LensRainPanel(vm: EditorViewModel) {
         Note("Pairs well with Atmosphere → Rain and Storm.", 8)
     }
 }
+
+@Composable
+fun ShakePanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Camera shake with real camera character: an operator's handheld breathing, walking steps, the jolt of an explosion, an earthquake, a car's vibration. Pushes in just enough that no edge shows.")
+        Head("Style")
+        PillRow {
+            listOf("Handheld", "Walking", "Impact", "Earthquake", "Vehicle").forEachIndexed { i, n ->
+                Pill(n, p.shakeType == i) { vm.update(vm.params.copy(shakeType = i, shake = if (vm.params.shake == 0f) 0.6f else vm.params.shake)) }
+            }
+        }
+        ValueSlider("Amount", if (p.shake == 0f) "Off" else "${(p.shake * 100).roundToInt()}", p.shake, 0f..1.5f) { vm.update(vm.params.copy(shake = it)) }
+        Head("Moments")
+        PillRow { Pill("Impact hit at the playhead", false) { vm.shakeImpact() } }
+        Note("Impact hit: a violent jolt that settles in under a second (an explosion, a punch landing, a door slam). Pair it with Trailer sounds → Impact.", 8)
+    }
+}
+
+@Composable
+fun FilmGatePanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Real film: the camera gate's rounded corners, dust and dirt on the print, scratches, a hair caught in the gate, and film burns where the stock overexposes.")
+        Head("Gate")
+        PillRow { listOf("None", "35mm", "16mm", "Super 8").forEachIndexed { i, n -> Pill(n, p.filmGate == i) { vm.update(vm.params.copy(filmGate = i)) } } }
+        ValueSlider("Dust & scratches", "${(p.filmDamage * 100).roundToInt()}", p.filmDamage, 0f..1f) { vm.update(vm.params.copy(filmDamage = it)) }
+        Head("Film burn")
+        PillRow { Pill("Burn at the playhead", false) { vm.filmBurnAt() } }
+        Note("Burns are great between scenes and at the end of a flashback. Add grain, gate weave and flicker in Effects for the full film look.", 8)
+    }
+}
+
+@Composable
+fun LetterboxPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Black bars that slide in when the film turns epic and away again after: the moment the frame goes \"cinema\".")
+        Head("Bar shape")
+        PillRow { listOf(2.39f to "2.39", 2.0f to "2.00", 1.85f to "1.85", 2.76f to "2.76 (Ultra Panavision)").forEach { (a, n) -> Pill(n, p.bars == a) { vm.update(vm.params.copy(bars = a)) } } }
+        Head("Slide")
+        PillRow {
+            Pill("Slide in at the playhead", false) { vm.barsSlide(true) }
+            Pill("Slide out at the playhead", false) { vm.barsSlide(false) }
+        }
+        Note("Each slide takes 1.2 s. Change the timing in Keyframes → Graph (Bars slide).", 8)
+    }
+}
+
+@Composable
+fun PovPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("See through someone else's eyes, or a machine's: the looks films use for POV shots and memories.")
+        val looks = listOf("None", "Night vision", "Thermal", "CCTV", "VHS found footage", "Flashback / dream")
+        looks.chunked(3).forEach { row ->
+            PillRow { row.forEach { n -> val i = looks.indexOf(n); Pill(n, p.pov == i) { vm.update(vm.params.copy(pov = i)) } } }
+            Spacer(Modifier.height(6.dp))
+        }
+        if (p.pov != 0) ValueSlider("Strength", "${(p.povAmt * 100).roundToInt()}", p.povAmt, 0f..1f) { vm.update(vm.params.copy(povAmt = it)) }
+        Note("Thermal uses the AI depth (near things run hotter) and skin colour. Flashback pairs well with a film burn at each end.", 8)
+    }
+}
+
+@Composable
+fun TiltShiftPanel(vm: EditorViewModel) {
+    val p = vm.params
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Miniature world: a thin band in focus with blur above and below, and punchy colour, so a real city looks like a toy model. Best from high up, looking down.")
+        ValueSlider("Miniature", "${(p.tilt * 100).roundToInt()}", p.tilt, 0f..1f) { vm.update(vm.params.copy(tilt = it)) }
+        ValueSlider("Focus line", "${(p.tiltY * 100).roundToInt()}% down", p.tiltY, 0.1f..0.9f) { vm.update(vm.params.copy(tiltY = it)) }
+        ValueSlider("Sharp band", "${(p.tiltWidth * 200).roundToInt()}%", p.tiltWidth, 0.03f..0.35f) { vm.update(vm.params.copy(tiltWidth = it)) }
+        Note("Pair with Speed → faster (2-4×) for the classic tilt-shift time-lapse.", 8)
+    }
+}
+
+@Composable
+fun DesqueezePanel(vm: EditorViewModel) {
+    val cur = (vm.selectedClip ?: vm.project?.clips?.firstOrNull())?.transform?.squeeze ?: 1f
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Filmed through an anamorphic lens adapter (Moment, Sirui, Blazar…)? The picture is squeezed; this stretches it back to its real wide shape. Pick your adapter's factor.")
+        PillRow {
+            listOf(1f to "Off", 1.33f to "1.33×", 1.55f to "1.55×", 1.6f to "1.6×", 2f to "2×").forEach { (f, n) ->
+                Pill(n, kotlin.math.abs(cur - f) < 0.01f) { vm.setSqueeze(f) }
+            }
+        }
+        Note(if (vm.selectedClip != null) "Applies to the selected clip." else "Applies to every clip (select one to change only that clip).", 8)
+        Note("Then choose 2.39 bars or a 2.39 frame and fill it with Transform → zoom if needed.", 4)
+    }
+}

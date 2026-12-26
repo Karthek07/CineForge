@@ -217,6 +217,9 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Tool.RAYS -> PanelShell("God rays", reset, done) { GodRaysPanel(vm) }
                         Tool.HAZE -> PanelShell("Blade Runner haze", reset, done) { HazePanel(vm) }
                         Tool.GOLDEN -> PanelShell("Golden hour", null, done) { GoldenHourPanel(vm) }
+                        Tool.TILT -> PanelShell("Miniature", reset, done) { TiltShiftPanel(vm) }
+                        Tool.POV -> PanelShell("POV looks", reset, done) { PovPanel(vm) }
+                        Tool.FILMGATE -> PanelShell("Film gate", reset, done) { FilmGatePanel(vm) }
                         Tool.CROP -> PanelShell("Crop & rotate", { vm.setPhotoTransform(com.cineforge.app.engine.ClipTransform()) }, done) { PhotoCropPanel(vm, src) }
                         Tool.MASKS -> PanelShell("Masks", null, { vm.brushEnd(); vm.colorPickMask = null; vm.cancelObjectPick(); tool = null }) { MasksPanel(vm) }
                         else -> tool = null
@@ -258,6 +261,9 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                             ToolItem("God rays", Glyph.EFFECTS) { tool = Tool.RAYS },
                             ToolItem("Haze", Glyph.EFFECTS) { tool = Tool.HAZE },
                             ToolItem("Golden hour", Glyph.FILTERS) { tool = Tool.GOLDEN },
+                            ToolItem("Miniature", Glyph.LENS) { tool = Tool.TILT },
+                            ToolItem("POV looks", Glyph.EFFECTS) { tool = Tool.POV },
+                            ToolItem("Film gate", Glyph.CINEMA) { tool = Tool.FILMGATE },
                         )),
                     ),
                 )

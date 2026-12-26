@@ -420,7 +420,9 @@ internal class CineGradeShaderProgram(
         try {
             val raw = holder.paramsAt(clipId, presentationTimeUs)
             val lens = Lenses.of(raw.lensType, raw.lensAmt)
-            val p = Lenses.apply(raw, lens)
+            val p0 = Lenses.apply(raw, lens)
+            // Tilt-shift: miniatures read as toys partly through punchy colour.
+            val p = if (p0.tilt > 0.001f) p0.copy(saturation = (p0.saturation + 0.3f * p0.tilt).coerceAtMost(1f), contrast = (p0.contrast + 0.15f * p0.tilt).coerceAtMost(1f)) else p0
             val hasLut = ensureLut(p.lutId)
             val hasIn = ensureInLut(p.inputLut)
             ensureCurves(p.curves)
@@ -438,7 +440,7 @@ internal class CineGradeShaderProgram(
             // Depth (AI) and sky replacement maps for this frame.
             val racking = p.rackAx >= 0f && p.rackBx >= 0f
             val wantDepth = p.depthFog > 0.001f || p.depthBlur > 0.001f || p.parX != 0f || p.parY != 0f || p.dolly != 0f || p.relight > 0.001f || p.rimLight > 0.001f ||
-                racking || kotlin.math.abs(p.vertigo) > 0.001f || p.night > 0.001f || p.haze > 0.001f
+                racking || kotlin.math.abs(p.vertigo) > 0.001f || p.night > 0.001f || p.haze > 0.001f || p.pov == 2
             val depthTex = if (wantDepth) ensureDepth(inputTexId) else 0
             // Rack focus: the focus depth follows the depth under point A, then point B.
             val diop = p.diopter && racking && depthCpu != null
@@ -452,7 +454,8 @@ internal class CineGradeShaderProgram(
             val skyImg = if (p.skyType == 6) ensureSkyImage(p.skyImage) else 0
             val dBlur = if (depthTex != 0) rackBlur.coerceIn(0f, 1f) else 0f
             val soft = lens.soft * 0.3f
-            val blurAmt = maxOf(maxBlur, dBlur).let { if (it < 0.002f && soft > 0.002f) soft else it }
+            val tiltLvl = p.tilt.coerceIn(0f, 1f) * 0.55f
+            val blurAmt = maxOf(maxBlur, dBlur).let { if (it < 0.002f) maxOf(soft, tiltLvl) else it }
             val blurTex = if (blurAmt > 0.002f) renderBlur(inputTexId, blurAmt, if (dBlur > 0f) null else pm, lens.oval) else 0
             val raysTex = if (p.rays > 0.001f) renderRays(inputTexId, p) else 0
             val streakTex = if (p.lightStreaks > 0.001f) renderStreak(inputTexId) else 0
@@ -600,6 +603,12 @@ internal class CineGradeShaderProgram(
             f("uStormSeed", fl.seed)
             vec("uHaze", p.haze, p.neon, p.hazeTint, 0f)
             f("uLensRain", p.lensRain)
+            val sh = Shake.at(presentationTimeUs / 1_000_000f, p.shakeType, p.shake)
+            vec("uShake", sh.dx, sh.dy, sh.rot, sh.zoom)
+            vec("uFilm", p.filmGate.toFloat(), p.filmDamage, p.filmBurn, (clipId?.hashCode() ?: 0).and(1023).toFloat())
+            f("uBarsAmt", p.barsAmt.coerceIn(0f, 1f))
+            vec("uPov", p.pov.toFloat(), p.povAmt, 0f, 0f)
+            vec("uTilt", if (blurTex != 0 && tiltLvl > 0.002f) (tiltLvl / blurAmt).coerceIn(0f, 1f) else 0f, p.tiltY, p.tiltWidth, 0f)
             vec2("uParallax", p.parX, p.parY)
             f("uSkyOn", if (skyTex != 0) p.skyType.toFloat() else 0f)
             samp("uSkyMask", if (skyTex != 0) skyTex else curveTex, 12)
@@ -1329,6 +1338,11 @@ uniform vec4 uStorm;          // storm, flash light, bolt, bolt x
 uniform float uStormSeed;
 uniform vec4 uHaze;           // haze, neon, tint
 uniform float uLensRain;
+uniform vec4 uShake;          // dx, dy (frame heights), rotation, zoom
+uniform vec4 uFilm;           // gate, damage, burn, seed
+uniform float uBarsAmt;
+uniform vec4 uPov;            // type, amount
+uniform vec4 uTilt;           // blur weight, focus line (top-down), half-width
 uniform float uSkyOn;         // sky type (0 off)
 uniform sampler2D uSkyMask;   // AI sky coverage (top-down rows)
 uniform sampler2D uSkyImg;    // your sky photo
@@ -1888,6 +1902,14 @@ float lensR2(vec2 uv) {
 
 void main() {
   vec2 uv = clamp(vTexCoords + uWeave, vec2(0.0), vec2(1.0));
+  if (uShake.w > 1.0001) {
+    // Camera shake: rotate / move the picture around the centre, pushed in so no edge shows.
+    float asp = uTexelY / uTexelX;
+    vec2 q = (uv - 0.5) * vec2(asp, 1.0);
+    float cs = cos(uShake.z), sn = sin(uShake.z);
+    q = vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y) / uShake.w + vec2(uShake.x, -uShake.y);
+    uv = clamp(0.5 + q / vec2(asp, 1.0), vec2(0.0), vec2(1.0));
+  }
   if (uLensA.z > 0.01 && (abs(uLensA.x) + abs(uLensA.y) > 1e-5 || abs(uLensA.z - 1.0) > 1e-5)) {
     // Lens geometry: barrel / mustache distortion (scaled so the corners stay filled) and focus breathing.
     float r2 = lensR2(uv);
@@ -2053,6 +2075,7 @@ void main() {
       bw = max(bw, smoothstep(0.04, 0.3, abs(dep - fz)) * uDepthP.y);
     }
     if (uLensA.w > 0.001) bw = max(bw, smoothstep(0.3, 1.0, lensR2(uv)) * uLensA.w);   // soft lens edges
+    if (uTilt.x > 0.001) bw = max(bw, smoothstep(uTilt.z, uTilt.z + 0.28, abs((1.0 - uv.y) - uTilt.y)) * uTilt.x);   // tilt-shift band
     if (bw > 0.001) {
       vec4 b4 = texture2D(uBlur, uv);
       vec3 bl = b4.rgb;
@@ -2382,15 +2405,136 @@ void main() {
     d += gn * uGrain * 0.16 * (0.25 + 3.0 * gl * (1.0 - gl));
   }
 
+  if (uPov.x > 0.5 && uPov.y > 0.001) {
+    float asp = uTexelY / uTexelX;
+    float fr = floor(uTime * 24.0);
+    float nz = fract(sin(dot(floor(vTexCoords / vec2(uTexelX, uTexelY)), vec2(12.9898, 78.233)) + fr * 0.618) * 43758.5453) - 0.5;
+    vec3 pv = d;
+    float Y = luma(clamp(d, 0.0, 1.0));
+    if (uPov.x < 1.5) {
+      // Night vision: amplified light on a green phosphor, sparkling noise, round eyepiece.
+      float a = Y * 1.8; a = a / (1.0 + a * 0.6);
+      pv = vec3(0.1, 1.0, 0.25) * a + nz * 0.12 * vec3(0.3, 1.0, 0.4);
+      float r = length((vTexCoords - 0.5) * vec2(asp, 1.0));
+      pv *= smoothstep(0.56, 0.48, r) * (1.0 - 0.25 * r);
+    } else if (uPov.x < 2.5) {
+      // Thermal: heat from brightness, skin and nearness, on an iron palette.
+      float cb = (d.b - Y) * 0.564; float cr = (d.r - Y) * 0.713;
+      float skin = smoothstep(0.012, 0.04, cr) * (1.0 - smoothstep(0.13, 0.2, cr)) * (1.0 - smoothstep(-0.02, 0.06, cb));
+      float coldSky = smoothstep(0.4, 0.75, uv.y) * smoothstep(0.35, 0.8, Y) * (1.0 - skin);
+      float hT = clamp(Y * 0.4 + skin * 0.45 + (uDepthOn > 0.5 ? smoothstep(0.55, 0.9, dep) * 0.45 : 0.1) - coldSky * 0.5 + nz * 0.03, 0.0, 1.0);
+      vec3 c0 = vec3(0.02, 0.0, 0.08), c1 = vec3(0.35, 0.0, 0.55), c2 = vec3(0.85, 0.1, 0.25), c3 = vec3(1.0, 0.6, 0.0), c4 = vec3(1.0, 1.0, 0.85);
+      pv = hT < 0.25 ? mix(c0, c1, hT * 4.0) : hT < 0.5 ? mix(c1, c2, hT * 4.0 - 1.0) : hT < 0.75 ? mix(c2, c3, hT * 4.0 - 2.0) : mix(c3, c4, hT * 4.0 - 3.0);
+    } else if (uPov.x < 3.5) {
+      // CCTV: low-res, grey, harsh, noisy, scan lines.
+      vec2 blk = vec2((1.0 / 360.0) / asp, 1.0 / 360.0);   // a 360p camera
+      vec2 qv = (floor(uv / blk) + 0.5) * blk;
+      float g = luma(clamp(toDisp(samp(qv), gain), 0.0, 1.0));
+      g = clamp((g - 0.5) * 1.35 + 0.5, 0.0, 1.0);
+      pv = vec3(g) * vec3(0.92, 1.0, 0.95) + nz * 0.1;
+      pv *= 0.85 + 0.15 * step(0.5, fract(vTexCoords.y / uTexelY / 3.0));
+    } else if (uPov.x < 4.5) {
+      // VHS: colour smeared sideways, a rolling tracking band, washed warm colour, soft.
+      float band = fract(uTime * 0.07);
+      float inB = 1.0 - smoothstep(0.0, 0.04, abs((1.0 - vTexCoords.y) - band));
+      vec2 j = vec2((nz * 0.01 + sin(vTexCoords.y * 300.0 + uTime * 20.0) * 0.0015) * (0.3 + inB * 3.0), 0.0);
+      vec3 cl = toDisp(samp(uv + j + vec2(0.005, 0.0)), gain);
+      vec3 cr2 = toDisp(samp(uv + j - vec2(0.005, 0.0)), gain);
+      vec3 cm = toDisp(samp(uv + j), gain);
+      pv = vec3(cl.r, cm.g, cr2.b);
+      float yy = luma(clamp(pv, 0.0, 1.0));
+      pv = mix(vec3(yy), pv, 0.7) * vec3(1.04, 1.0, 0.92) * 0.95 + 0.04;
+      pv += inB * (nz + 0.5) * 0.2;
+      pv += nz * 0.05;
+    } else {
+      // Flashback / dream: soft glowing memory, faded warm colour, edges dissolving to light.
+      vec3 sft = vec3(0.0);
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.785398;
+        sft += toDisp(samp(uv + vec2(cos(a) / asp, sin(a)) * 0.012), gain);
+      }
+      sft /= 8.0;
+      pv = mix(d, sft, 0.55) + max(sft - 0.5, 0.0) * 0.6;
+      float yy = luma(clamp(pv, 0.0, 1.0));
+      pv = mix(vec3(yy) * vec3(1.08, 1.0, 0.85), pv, 0.45) * 0.92 + 0.06;
+      float r = length((vTexCoords - 0.5) * vec2(asp, 1.0));
+      pv = mix(pv, vec3(1.0, 0.96, 0.9) * (0.6 + 0.4 * yy), smoothstep(0.35, 0.8, r) * 0.6);
+    }
+    d = mix(d, pv, clamp(uPov.y, 0.0, 1.0));
+  }
+
+  if (uFilm.y > 0.001 || uFilm.z > 0.001 || uFilm.x > 0.5) {
+    float asp = uTexelY / uTexelX;
+    vec2 fc = vTexCoords;
+    float fr = floor(uTime * 24.0);
+    if (uFilm.y > 0.001) {
+      // Dust: specks that live one frame (mostly dark dirt, some white holes).
+      for (int L = 0; L < 2; L++) {
+        float sc = L == 0 ? 28.0 : 70.0;
+        vec2 g = fc * vec2(asp, 1.0) * sc;
+        vec2 id = floor(g);
+        vec3 hh = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9))) + fr * 1.37) * 43758.5453);
+        if (hh.z > 1.0 - uFilm.y * (L == 0 ? 0.012 : 0.02)) {
+          vec2 pp = fract(g) - hh.xy;
+          float rr = (L == 0 ? 0.18 : 0.3) * (0.4 + hh.x);
+          float m = 1.0 - smoothstep(rr * 0.6, rr, length(pp * vec2(1.0, 0.6 + hh.y)));
+          d = mix(d, hh.y > 0.75 ? vec3(0.95) : vec3(0.03), m * 0.85);
+        }
+      }
+      // Scratches: thin vertical lines that hang around for a few frames and flicker.
+      for (int k = 0; k < 2; k++) {
+        float life = floor(fr / (6.0 + float(k) * 9.0));
+        float hs = fract(sin(life * 78.233 + float(k) * 12.9 + uFilm.w) * 43758.5453);
+        if (hs > 1.0 - uFilm.y * 0.7) {
+          float xs = fract(hs * 91.7) + sin(fc.y * 3.0 + life) * 0.004;
+          float px = abs(fc.x - xs) / uTexelX;
+          float m = (1.0 - smoothstep(0.6, 1.8, px)) * (0.5 + 0.5 * fract(sin(fr * 3.1 + float(k)) * 437.5));
+          d = mix(d, hs > 0.5 * (2.0 - uFilm.y) ? vec3(0.9) : vec3(0.08), m * 0.6);
+        }
+      }
+      // A hair caught in the gate now and then.
+      float hl = floor(fr / 14.0);
+      float hh2 = fract(sin(hl * 43.17 + uFilm.w) * 43758.5453);
+      if (hh2 > 1.0 - uFilm.y * 0.35) {
+        vec2 c0 = vec2(hh2 > 0.5 ? 0.08 : 0.92, fract(hh2 * 17.0));
+        vec2 q = (fc - c0) * vec2(asp, 1.0);
+        float curve = q.y - 0.12 * sin(q.x * 18.0 + hh2 * 6.0);
+        float m = (1.0 - smoothstep(0.0012, 0.0028, abs(curve))) * (1.0 - smoothstep(0.08, 0.12, abs(q.x)));
+        d = mix(d, vec3(0.02), m * 0.8);
+      }
+    }
+    if (uFilm.z > 0.001) {
+      // Film burn: the frame overexposes from one edge in orange, then yellow-white heat.
+      float side = fract(uFilm.w * 0.618);
+      float e = side < 0.25 ? fc.x : side < 0.5 ? 1.0 - fc.x : side < 0.75 ? fc.y : 1.0 - fc.y;
+      float n = vnoise(fc * 5.0 + uTime * 0.6) * 0.35 + vnoise(fc * 13.0 - uTime) * 0.15;
+      float b = smoothstep(uFilm.z * 1.3 - 0.35, uFilm.z * 1.3 + 0.05, 1.0 - e + n - 0.25);
+      vec3 hot = mix(vec3(0.95, 0.35, 0.05), vec3(1.0, 0.95, 0.75), smoothstep(0.4, 1.0, b));
+      d = mix(d, d * 0.6 + hot * 1.2, b);
+    }
+    if (uFilm.x > 0.5) {
+      // The camera gate: rounded corners (smaller gauges = rounder), soft edge, falloff.
+      float rad = uFilm.x < 1.5 ? 0.015 : uFilm.x < 2.5 ? 0.045 : 0.11;
+      float soft = uFilm.x < 2.5 ? 0.004 : 0.012;
+      vec2 hsz = vec2(asp, 1.0) * 0.5 - (uFilm.x > 2.5 ? 0.025 : 0.008);
+      vec2 q = abs((fc - 0.5) * vec2(asp, 1.0)) - hsz + rad;
+      float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
+      d *= 1.0 - smoothstep(-soft, soft, sd);
+      if (uFilm.x > 2.5) d *= 1.0 - 0.35 * smoothstep(0.2, 0.75, length((fc - 0.5) * vec2(asp, 1.0)));
+    }
+  }
+
   // Cinema bars
-  if (uBars > 0.5) {
+  if (uBars > 0.5 && uBarsAmt > 0.001) {
+    // On the frame itself (not the shaken / distorted picture); uBarsAmt slides them in.
+    vec2 fc = vTexCoords;
     float frameAspect = uTexelY / uTexelX;
     if (frameAspect < uBars) {
-      float bar = (1.0 - frameAspect / uBars) * 0.5;
-      if (uv.y < bar || uv.y > 1.0 - bar) d = vec3(0.0);
+      float bar = (1.0 - frameAspect / uBars) * 0.5 * uBarsAmt;
+      if (fc.y < bar || fc.y > 1.0 - bar) d = vec3(0.0);
     } else {
-      float bar = (1.0 - uBars / frameAspect) * 0.5;
-      if (uv.x < bar || uv.x > 1.0 - bar) d = vec3(0.0);
+      float bar = (1.0 - uBars / frameAspect) * 0.5 * uBarsAmt;
+      if (fc.x < bar || fc.x > 1.0 - bar) d = vec3(0.0);
     }
   }
 

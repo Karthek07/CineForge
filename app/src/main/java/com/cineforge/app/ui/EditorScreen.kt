@@ -83,6 +83,7 @@ private val GRADE_TOOLS = setOf(
     Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
     Tool.CURVES, Tool.MASKS, Tool.PRESETS, Tool.NIGHT, Tool.RAYS, Tool.LENSES, Tool.RACK, Tool.VERTIGO,
     Tool.DIOPTER, Tool.STORM, Tool.HAZE, Tool.GOLDEN, Tool.LENS_RAIN,
+    Tool.SHAKE, Tool.FILMGATE, Tool.LETTERBOX, Tool.POV, Tool.TILT,
 )
 
 @Composable
@@ -720,6 +721,12 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Blade Runner haze", Glyph.EFFECTS) { onTool(Tool.HAZE) },
                         ToolItem("Golden hour", Glyph.FILTERS) { onTool(Tool.GOLDEN) },
                         ToolItem("Rain on lens", Glyph.EFFECTS) { onTool(Tool.LENS_RAIN) },
+                        ToolItem("Camera shake", Glyph.STABILIZE) { onTool(Tool.SHAKE) },
+                        ToolItem("Film gate & burns", Glyph.CINEMA) { onTool(Tool.FILMGATE) },
+                        ToolItem("Bars slide", Glyph.RATIO) { onTool(Tool.LETTERBOX) },
+                        ToolItem("POV looks", Glyph.EFFECTS) { onTool(Tool.POV) },
+                        ToolItem("Miniature", Glyph.LENS) { onTool(Tool.TILT) },
+                        ToolItem("Desqueeze", Glyph.RATIO, enabled = v) { onTool(Tool.DESQUEEZE) },
                     )),
                 ),
             )
@@ -830,6 +837,12 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Blade Runner haze", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.HAZE) },
                             ToolItem("Golden hour", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.GOLDEN) },
                             ToolItem("Rain on lens", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.LENS_RAIN) },
+                            ToolItem("Camera shake", Glyph.STABILIZE, enabled = hasClips) { gradeTool(Tool.SHAKE) },
+                            ToolItem("Film gate & burns", Glyph.CINEMA, enabled = hasClips) { gradeTool(Tool.FILMGATE) },
+                            ToolItem("Bars slide", Glyph.RATIO, enabled = hasClips) { gradeTool(Tool.LETTERBOX) },
+                            ToolItem("POV looks", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.POV) },
+                            ToolItem("Miniature", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.TILT) },
+                            ToolItem("Desqueeze", Glyph.RATIO, enabled = hasClips) { onTool(Tool.DESQUEEZE) },
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
@@ -1019,6 +1032,12 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.HAZE -> PanelShell(title, reset, onDone) { HazePanel(vm) }
         Tool.GOLDEN -> PanelShell(title, null, onDone) { GoldenHourPanel(vm) }
         Tool.LENS_RAIN -> PanelShell(title, reset, onDone) { LensRainPanel(vm) }
+        Tool.SHAKE -> PanelShell(title, reset, onDone) { ShakePanel(vm) }
+        Tool.FILMGATE -> PanelShell(title, reset, onDone) { FilmGatePanel(vm) }
+        Tool.LETTERBOX -> PanelShell(title, null, onDone) { LetterboxPanel(vm) }
+        Tool.POV -> PanelShell(title, reset, onDone) { PovPanel(vm) }
+        Tool.TILT -> PanelShell(title, reset, onDone) { TiltShiftPanel(vm) }
+        Tool.DESQUEEZE -> PanelShell(title, null, onDone) { DesqueezePanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

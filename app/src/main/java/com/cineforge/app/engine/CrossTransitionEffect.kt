@@ -222,12 +222,14 @@ private class CrossTransitionProgram(
         // 2. its own framing (fit, crop, keyframed transform, stabilization)
         placed.ensure(w, h, useHdr)
         placed.focus()
-        var m = TransformMapping.of(holder.transformAt(o.clipId, t), sw.toFloat(), sh.toFloat(), w.toFloat(), h.toFloat(), false)
-        holder.stabAt(o.clipId, t)?.let { (st, i) -> m = TransformMapping.withStab(m, st, i, sw.toFloat(), sh.toFloat()) }
+        val tr = holder.transformAt(o.clipId, t)
+        val sqW = sw * tr.squeeze.coerceIn(1f, 2.5f)
+        var m = TransformMapping.of(tr, sqW, sh.toFloat(), w.toFloat(), h.toFloat(), false)
+        holder.stabAt(o.clipId, t)?.let { (st, i) -> m = TransformMapping.withStab(m, st, i, sqW, sh.toFloat()) }
         place.use()
         place.setSamplerTexIdUniform("uTex", srcT.tex, 0)
         val hm = m.h
-        place.f("uSrc", sw.toFloat(), sh.toFloat())
+        place.f("uSrc", sqW, sh.toFloat())
         place.f("uDst", w.toFloat(), h.toFloat())
         place.f("uH0", hm[0].toFloat(), hm[1].toFloat(), hm[2].toFloat())
         place.f("uH1", hm[3].toFloat(), hm[4].toFloat(), hm[5].toFloat())

@@ -4522,7 +4522,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     // Spatial / AI effects can't live in a LUT either.
                     rain = 0f, snow = 0f, dust = 0f, embers = 0f, fog = 0f, leak = 0f, skyType = 0,
                     depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f, relight = 0f, rimLight = 0f, skinSmooth = 0f,
-                    night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0, storm = 0f, lightning = 0f, haze = 0f, neon = 0f, lensRain = 0f, diopter = false,
+                    night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0, storm = 0f, lightning = 0f, haze = 0f, neon = 0f, lensRain = 0f, diopter = false, shake = 0f, filmGate = 0, filmDamage = 0f, filmBurn = 0f, pov = 0, tilt = 0f,
                 )
                 val h = src.also { it.params = g; it.clipParams = if (clip != null) mapOf(clipId to g) else emptyMap(); it.anim = emptyMap(); it.overlays = emptyList() }
                 val n = 33
@@ -5539,6 +5539,37 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 CrashLog.error("twins", e); message = "Couldn't make it: ${e.message ?: e.javaClass.simpleName}"
             } finally { shotBusy = null }
         }
+    }
+
+    // ---------------------------------------------------------------- shake, film burn, bars slide, desqueeze
+    /** Keys on [channel] at the playhead: (ms after the playhead, value) pairs; replaces that channel's keys in the window. */
+    private fun keyPulse(channel: String, pts: List<Pair<Long, Float>>, grade: (GradeParams) -> GradeParams, done: String) {
+        val c = shotClip() ?: return
+        val p = project ?: return
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val keys = pts.map { (dt, v) -> Keyframe(c.sourceUsAt((local + dt).coerceIn(0L, c.lengthMs)), v, Ease.SMOOTH) }.distinctBy { it.tUs }
+        val lo = keys.minOf { it.tUs }; val hi = keys.maxOf { it.tUs }
+        val old = c.keyframes.firstOrNull { it.id == channel }?.keys?.filter { it.tUs < lo || it.tUs > hi } ?: emptyList()
+        val tracks = listOf(KeyTrack(channel, (old + keys).sortedBy { it.tUs }))
+        setTracks(c, tracks, grade)
+        message = done
+    }
+
+    fun shakeImpact() = keyPulse("shake", listOf(-40L to 0f, 0L to 1.2f, 250L to 0.5f, 900L to 0f), { it.copy(shakeType = 2) },
+        "Impact shake added at the playhead.")
+
+    fun filmBurnAt() = keyPulse("filmBurn", listOf(0L to 0f, 450L to 1f, 1100L to 0f), { it }, "Film burn added at the playhead.")
+
+    fun barsSlide(slideIn: Boolean) = keyPulse("barsAmt", if (slideIn) listOf(0L to 0f, 1200L to 1f) else listOf(0L to 1f, 1200L to 0f),
+        { if (it.bars == 0f) it.copy(bars = 2.39f) else it }, if (slideIn) "Bars slide in from the playhead." else "Bars slide away from the playhead.")
+
+    /** Anamorphic desqueeze for the selected clip, or every clip. */
+    fun setSqueeze(f: Float) {
+        val p = project ?: return
+        val sel = selectedClip?.takeIf { s -> p.clips.any { it.id == s.id } }
+        lastGradeUndoAt = 0L
+        commit(p.copy(clips = p.clips.map { c -> if (c.isImage || (sel != null && c.id != sel.id)) c else c.copy(transform = c.transform.copy(squeeze = f)) }))
+        message = if (sel != null) "Desqueeze ${"%.2f".format(f)}× on this clip." else "Desqueeze ${"%.2f".format(f)}× on all clips."
     }
 
     @Volatile private var releasing = false

@@ -181,13 +181,14 @@ internal class ClipTransformProgram(
         try {
             val t = holder.transformAt(clipId, presentationTimeUs)
             val edit = holder.cropEditClipId == clipId
-            var m = TransformMapping.of(t, srcW.toFloat(), srcH.toFloat(), outW.toFloat(), outH.toFloat(), edit)
+            val sqW = srcW * t.squeeze.coerceIn(1f, 2.5f)   // anamorphic: the picture is wider than the recorded frame
+            var m = TransformMapping.of(t, sqW, srcH.toFloat(), outW.toFloat(), outH.toFloat(), edit)
             holder.stabAt(clipId, presentationTimeUs)?.let { (st, i) ->
-                m = TransformMapping.withStab(m, st, i, srcW.toFloat(), srcH.toFloat())
+                m = TransformMapping.withStab(m, st, i, sqW, srcH.toFloat())
             }
             program.use()
             program.setSamplerTexIdUniform("uTex", inputTexId, 0)
-            set("uSrc", srcW.toFloat(), srcH.toFloat())
+            set("uSrc", sqW, srcH.toFloat())
             set("uDst", outW.toFloat(), outH.toFloat())
             val h = m.h
             set("uH0", h[0].toFloat(), h[1].toFloat(), h[2].toFloat())

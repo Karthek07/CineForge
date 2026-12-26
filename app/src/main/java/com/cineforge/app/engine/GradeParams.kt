@@ -104,6 +104,16 @@ data class GradeParams(
     val haze: Float = 0f, val neon: Float = 0f, val hazeTint: Float = 0f,
     /** Rain drops on the lens glass, 0..1. */
     val lensRain: Float = 0f,
+    /** Camera shake: amount (keyframable), type 0 handheld, 1 walking, 2 impact, 3 earthquake, 4 vehicle. */
+    val shake: Float = 0f, val shakeType: Int = 0,
+    /** Film: gate 0 none, 1 35mm, 2 16mm, 3 Super 8; dust/scratches/hairs 0..1; film burn 0..1 (keyframable). */
+    val filmGate: Int = 0, val filmDamage: Float = 0f, val filmBurn: Float = 0f,
+    /** How far the cinema bars have slid in, 0..1 (keyframable: bars sliding in for a big moment). */
+    val barsAmt: Float = 1f,
+    /** POV look: 0 none, 1 night vision, 2 thermal, 3 CCTV, 4 VHS found footage, 5 flashback / dream; strength. */
+    val pov: Int = 0, val povAmt: Float = 1f,
+    /** Tilt-shift miniature: amount, focus line (0 top .. 1 bottom), sharp band half-width. */
+    val tilt: Float = 0f, val tiltY: Float = 0.55f, val tiltWidth: Float = 0.12f,
     /** Hollywood lens: 0 none, 1 Panavision anamorphic, 2 Cooke S4, 3 vintage (K35 / Super Baltar), 4 Zeiss Master Prime, 5 Helios swirl. */
     val lensType: Int = 0, val lensAmt: Float = 1f,
     /** Display transform: 0 standard, 1 ACES filmic, 2 film highlight roll-off. */
@@ -247,8 +257,10 @@ class ParamsHolder {
     /** Source → movie-frame mapping of a clip at [compUs] (transform + stabilization), in the clip's reference sizes. */
     fun mappingAt(clipId: String, compUs: Long): TransformMapping? {
         val a = anim[clipId] ?: return null
-        var m = TransformMapping.of(transformAt(clipId, compUs), a.srcW, a.srcH, a.canvasW, a.canvasH)
-        stabAt(clipId, compUs)?.let { (st, k) -> m = TransformMapping.withStab(m, st, k, a.srcW, a.srcH) }
+        val tr = transformAt(clipId, compUs)
+        val sqW = a.srcW * tr.squeeze.coerceIn(1f, 2.5f)
+        var m = TransformMapping.of(tr, sqW, a.srcH, a.canvasW, a.canvasH)
+        stabAt(clipId, compUs)?.let { (st, k) -> m = TransformMapping.withStab(m, st, k, sqW, a.srcH) }
         return m
     }
 

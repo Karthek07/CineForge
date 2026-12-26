@@ -499,3 +499,7 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Split diopter (uDiopter; uses rack A/B, seam halfway, angle), Cinemagraph (still PNG with painted area transparent on overlay track, gradeLike), Clone/twins (next clip → overlay video with OverlayClip.mask greyscale PNG in picture coords; Overlays COMP samples uMaskImg unit 3).
 - Lightning storm: engine/Lightning.kt deterministic strikes (same for picture and thunder), uStorm/uStormSeed, bolt masked to sky; TrailerSounds THUNDER; vm.addThunder places one per strike.
 - Blade Runner haze (uHaze: 24 wide taps, saturation-weighted neon glow + tinted air, depth thickens), Golden hour (vm.goldenHour preset on relight/rim/wheels/bloom/rays/sky), Rain on lens (uLensRain: 2 drop layers refract uv, uTime-driven).
+
+## v8.5 (build 82): Shots, part 3
+- Camera shake (engine/Shake.kt, uShake applied to uv first; channel "shake"; vm.shakeImpact keys a jolt), Film gate & burns (uFilm: gate sdf, dust/scratches/hair, burn channel "filmBurn"), Bars slide (uBarsAmt + channel "barsAmt"; bars now drawn on vTexCoords), POV looks (uPov: night vision, thermal, CCTV 360p, VHS, flashback), Tilt-shift (uTilt band blur via blurTex + sat/contrast), Anamorphic desqueeze (ClipTransform.squeeze: source width × factor in ClipTransformEffect, CrossTransition, ParamsHolder.mappingAt).
+- vm.keyPulse(channel, pts) helper for one-tap keyed moments.

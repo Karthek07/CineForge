@@ -94,6 +94,7 @@ enum class Tool(val label: String) {
     FOCUS("Cinematic focus"),
     RACK("Rack focus"), VERTIGO("Vertigo shot"), BULLET("Bullet time"), MATRIX("Matrix slow-mo"), NIGHT("Day for night"), RAYS("God rays"), LENSES("Hollywood lenses"),
     DIOPTER("Split diopter"), CINEMAGRAPH("Cinemagraph"), TWINS("Clone / twins"), STORM("Lightning storm"), HAZE("Blade Runner haze"), GOLDEN("Golden hour"), LENS_RAIN("Rain on the lens"),
+    SHAKE("Camera shake"), FILMGATE("Film gate & burns"), LETTERBOX("Bars slide"), POV("POV looks"), TILT("Tilt-shift miniature"), DESQUEEZE("Anamorphic desqueeze"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
 }
@@ -227,6 +228,11 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.STORM -> vm.update(p.copy(storm = 0f, lightning = 0f))
         Tool.HAZE -> vm.update(p.copy(haze = 0f, neon = 0f, hazeTint = 0f))
         Tool.LENS_RAIN -> vm.update(p.copy(lensRain = 0f))
+        Tool.SHAKE -> vm.update(p.copy(shake = 0f, shakeType = 0))
+        Tool.FILMGATE -> vm.update(p.copy(filmGate = 0, filmDamage = 0f))
+        Tool.POV -> vm.update(p.copy(pov = 0, povAmt = 1f))
+        Tool.TILT -> vm.update(p.copy(tilt = 0f, tiltY = 0.55f, tiltWidth = 0.12f))
+        Tool.LETTERBOX, Tool.DESQUEEZE -> {}
         Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
         Tool.PRIMARIES -> vm.update(p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, printer = d.printer, lumSat = d.lumSat,
             hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))

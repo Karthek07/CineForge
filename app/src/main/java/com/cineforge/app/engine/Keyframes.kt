@@ -207,6 +207,9 @@ val GRADE_CHANNELS: Map<String, Channel<GradeParams>> = listOf<Channel<GradePara
     Channel("vertigo", "Vertigo", get = { it.vertigo }, set = { p, v -> p.copy(vertigo = v) }),
     Channel("night", "Day for night", get = { it.night }, set = { p, v -> p.copy(night = v) }),
     Channel("rays", "God rays", get = { it.rays }, set = { p, v -> p.copy(rays = v) }),
+    Channel("shake", "Camera shake", get = { it.shake }, set = { p, v -> p.copy(shake = v) }),
+    Channel("filmBurn", "Film burn", get = { it.filmBurn }, set = { p, v -> p.copy(filmBurn = v) }),
+    Channel("barsAmt", "Bars slide", get = { it.barsAmt }, set = { p, v -> p.copy(barsAmt = v) }),
     Channel("vibrance", "Vibrance", get = { it.vibrance }, set = { p, v -> p.copy(vibrance = v) }),
     Channel("shadowHue", "Shadow hue", Interp.CIRCULAR, { it.shadowHue }, { p, v -> p.copy(shadowHue = v) }),
     Channel("shadowAmt", "Shadow wheel", get = { it.shadowAmt }, set = { p, v -> p.copy(shadowAmt = v) }),
@@ -334,6 +337,8 @@ data class ClipTransform(
     val mirrorV: Boolean = false,
     /** Locked crop shape (picture width / height), 0 = free. Editor setting, not animated. */
     val cropAspect: Float = 0f,
+    /** Anamorphic desqueeze: the picture is this many times wider than recorded (1.33 / 1.55 / 2 adapters). Not animated. */
+    val squeeze: Float = 1f,
     val autoFill: Boolean = true,
     /** Overlays: opacity 0..1 (keyframable). */
     val opacity: Float = 1f,

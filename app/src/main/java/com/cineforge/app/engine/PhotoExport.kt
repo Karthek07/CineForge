@@ -70,7 +70,7 @@ object PhotoExport {
             grain = 0f, halation = 0f, bloom = 0f, anamorphic = 0f, lightStreaks = 0f, weave = 0f, flicker = 0f, mist = 0f, vignette = 0f,
             sharpen = 0f, clarity = 0f, chromatic = 0f, bars = 0f, masks = emptyList(), rain = 0f, snow = 0f, dust = 0f, embers = 0f, fog = 0f,
             leak = 0f, skyType = 0, depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f, relight = 0f, rimLight = 0f, skinSmooth = 0f,
-            night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0, storm = 0f, lightning = 0f, haze = 0f, neon = 0f, lensRain = 0f, diopter = false,
+            night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0, storm = 0f, lightning = 0f, haze = 0f, neon = 0f, lensRain = 0f, diopter = false, shake = 0f, filmGate = 0, filmDamage = 0f, filmBurn = 0f, pov = 0, tilt = 0f,
         )
         val lut = withContext(Dispatchers.Default) { latticeOf(snap, clipId, colour) }
 
