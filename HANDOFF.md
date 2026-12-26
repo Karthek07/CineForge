@@ -543,3 +543,14 @@ Bugs found and fixed:
 - Mastering decoded the same take once per use; now once per file (was very slow on long timelines).
 - Full 31-effect shader is built only as a fallback (faster start).
 Emulator-only leftovers: occasional decoder-init / slow exports on the software GPU.
+
+## v8.9 — Superpowers + genre trailers
+- engine/Powers.kt: one target per clip (everyone / tapped person / tapped object; SubjectTracker box track),
+  per-frame AI mask (ML Kit selfie or subject segmentation gated by the box), and a clean background plate built
+  from the clip itself (camera homography track, masked per-pixel median of ~24 frames, MI-GAN for never-seen holes).
+  PowerFxEffect runs in source space before ClipTransformEffect. Events (model PowerEvent): REMOVE, CLOAK
+  (vanish dissolve / glass shimmer / reappear), TELEPORT (out / in: charge, flash, light column, shockwave),
+  TRAILS (echo ghosts / lightning, ping-pong ghost buffer), PORTAL (spark ring onto a photo or a void).
+  UI: Superpowers panel (CinematicUi.PowersPanel), pickPoint "power" / "portal".
+- Trailer: genres (Action, Epic, Thriller, Drama, Adventure) with look, auto cards, hero ramp, hit shakes, film burns,
+  impacts/whooshes, and beat-locked shot/card lengths when the project has a song.

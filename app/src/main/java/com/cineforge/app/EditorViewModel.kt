@@ -895,6 +895,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 canvasW = cw.toFloat(),
                 canvasH = ch.toFloat(),
                 maskTracks = c.maskTracks.mapNotNull { l -> synchronized(trackCache) { trackCache[l.data] }?.let { l to it } },
+                powers = if (c.isImage) null else powerRuntime(c.powers),
             )
         }.toMap() + p.overlays.associate { o ->
             val c = o.clip
@@ -3357,9 +3358,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * Builds a trailer as a NEW project: black title cards with booms, a slow act, a faster act,
      * a fast montage under a riser, a braam on the main title, and an end card.
      */
-    fun buildTrailer(title: String, cards: List<String>, endCard: String, lengthSec: Int) {
+    /** Trailer genres: look, cards, slow-mo, shakes, film burns and sounds that fit. */
+    class Genre(val name: String, val look: String, val cards: List<String>, val end: String, val ramp: Int,
+                val shake: Boolean, val burn: Boolean, val whoosh: Boolean, val impacts: Boolean, val dissolveMs: Long, val tick: Boolean)
+    val genres = listOf(
+        Genre("Action", "Blockbuster", listOf("THIS SUMMER", "ONE CHANCE", "NO WAY BACK"), "COMING SOON", 2, true, true, false, true, 700L, true),
+        Genre("Epic", "Anamorphic Epic", listOf("IN A WORLD", "BEYOND THE HORIZON", "ONE JOURNEY"), "COMING SOON", 1, false, true, false, false, 1100L, false),
+        Genre("Thriller", "Night Thriller", listOf("SOME DOORS", "SHOULD STAY", "CLOSED"), "COMING SOON", 3, true, false, false, true, 500L, true),
+        Genre("Drama", "Golden Drama", listOf("EVERY STORY", "HAS A HEART", "THIS IS OURS"), "SOON", 5, false, false, false, false, 1400L, false),
+        Genre("Adventure", "Anamorphic Gold", listOf("SOMEWHERE OUT THERE", "THE ROAD CALLS", "GO"), "COMING SOON", 1, false, true, true, false, 800L, false),
+    )
+
+    fun buildTrailer(title: String, cards: List<String>, endCard: String, lengthSec: Int, genre: Int = -1) {
         val p = project ?: return
         if (trailerBusy != null) return
+        val g0 = genres.getOrNull(genre)
         val sources = p.clips.filter { !it.isImage }.distinctBy { it.uri }
         if (sources.isEmpty()) { message = "Add some video clips first."; return }
         trailerBusy = "Finding the best moments…"
@@ -3371,9 +3384,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     sc[c.uri] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AutoEdit.score(ctx, c) }
                 }
                 trailerBusy = "Building the trailer…"
+                // On the beat: with a song, every shot and card lasts whole beats from its first beat.
+                val song = p.audio.firstOrNull { it.kind == AudioClip.KIND_MUSIC }
+                var period = 0L; var firstBeatMs = 0L
+                if (g0 != null && song != null) withContext(Dispatchers.Default) {
+                    com.cineforge.app.engine.SoundDesign.beats(ctx, song.uri)?.let { b ->
+                        if (b.bpm in 60.0..200.0) {
+                            period = (60_000.0 / b.bpm).toLong()
+                            firstBeatMs = (b.timesSec.firstOrNull { it * 1000 >= song.startMs }?.times(1000)?.toLong() ?: song.startMs) - song.startMs
+                        }
+                    }
+                }
+                fun q(ms: Long) = if (period > 0) max(1L, kotlin.math.round(ms.toDouble() / period).toLong()) * period else ms
                 val k = (lengthSec / 30f).coerceIn(1f, 2f)
                 val a1 = (3 * k).toInt(); val a2 = (4 * k).toInt(); val a3 = (6 * k).toInt()
-                val slots = List(a1) { 2600L } + List(a2) { 1500L } + List(a3) { 750L }
+                val slots = List(a1) { q(2600L) } + List(a2) { q(1500L) } + List(a3) { q(750L) }
                 val picks = com.cineforge.app.engine.AutoEdit.pick(sources, sc, slots)
                 if (picks.size < 4) { message = "Not enough footage for a trailer. Add more clips."; return@launch }
                 val fa = frameAspect(p)
@@ -3391,29 +3416,55 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val cardList = ArrayList<Card>()
                 val hits = ArrayList<Pair<Long, com.cineforge.app.engine.TrailerSounds.Kind>>()
                 var t = 0L
-                fun addCard(len: Long, style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String = "") {
+                val act2 = ArrayList<Int>(); val montage = ArrayList<Int>(); val actStarts = ArrayList<Int>()
+                fun addCard(len0: Long, style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String = "") {
+                    val len = q(len0)
                     clips += black(len); if (l1.isNotBlank() || l2.isNotBlank()) cardList += Card(t, len, style, l1, l2); t += len
                 }
-                fun addShots(from: Int, count: Int, dissolve: Boolean) {
+                fun addShots(from: Int, count: Int, dissolve: Boolean, into: MutableList<Int>? = null) {
+                    actStarts += clips.size
                     for (i in from until from + count) {
-                        val c = shot(i); if (dissolve && i > from) trans += Transition(c.id, "dissolve", 900L)
+                        val c = shot(i); if (dissolve && i > from) trans += Transition(c.id, "dissolve", g0?.dissolveMs ?: 900L)
+                        into?.add(clips.size)
                         clips += c; t += c.lengthMs
                     }
                 }
-                val c1 = cards.getOrNull(0).orEmpty(); val c2 = cards.getOrNull(1).orEmpty(); val c3 = cards.getOrNull(2).orEmpty()
+                val c1 = cards.getOrNull(0).orEmpty().ifBlank { g0?.cards?.getOrNull(0).orEmpty() }
+                val c2 = cards.getOrNull(1).orEmpty().ifBlank { g0?.cards?.getOrNull(1).orEmpty() }
+                val c3 = cards.getOrNull(2).orEmpty().ifBlank { g0?.cards?.getOrNull(2).orEmpty() }
                 addCard(2800L, com.cineforge.app.engine.Titles.Style.TRAILER, c1)
                 addShots(0, n1, dissolve = true)
                 hits += t to com.cineforge.app.engine.TrailerSounds.Kind.BOOM
                 addCard(2300L, com.cineforge.app.engine.Titles.Style.TRAILER, c2)
-                addShots(n1, n2, dissolve = false)
+                addShots(n1, n2, dissolve = false, into = act2)
                 hits += t to com.cineforge.app.engine.TrailerSounds.Kind.IMPACT
                 addCard(2000L, com.cineforge.app.engine.Titles.Style.TRAILER, c3)
                 val montageStart = t
-                addShots(n1 + n2, n3, dissolve = false)
+                addShots(n1 + n2, n3, dissolve = false, into = montage)
                 val titleAt = t
                 hits += t to com.cineforge.app.engine.TrailerSounds.Kind.BRAAM
                 addCard(4200L, com.cineforge.app.engine.Titles.Style.FEATURE, title.ifBlank { p.name })
-                addCard(3000L, com.cineforge.app.engine.Titles.Style.CREDIT, "", endCard.ifBlank { "COMING SOON" })
+                addCard(3000L, com.cineforge.app.engine.Titles.Style.CREDIT, "", endCard.ifBlank { g0?.end ?: "COMING SOON" })
+                // The genre's camera: slow motion on the hero shot, hits shaking the frame, film burns on act breaks.
+                val montageCuts = ArrayList<Long>()
+                if (g0 != null) {
+                    fun key(id: String, us: Long, v: Float) = Keyframe(us, v, Ease.SMOOTH)
+                    if (g0.ramp > 0) {
+                        val pool = if (montage.size >= 3) montage else act2
+                        pool.getOrNull(pool.size / 2)?.let { i -> clips[i] = clips[i].copy(rampPreset = g0.ramp) }
+                    }
+                    if (g0.shake) for (i in montage) {
+                        val c = clips[i]; val s0 = c.startMs * 1000L
+                        clips[i] = c.copy(keyframes = c.keyframes + KeyTrack("shake", listOf(key(c.id, s0, 0f), key(c.id, s0 + 40_000L, 1.1f), key(c.id, s0 + 300_000L, 0.4f), key(c.id, s0 + 800_000L, 0f))))
+                    }
+                    if (g0.burn) for (i in listOfNotNull(act2.firstOrNull(), montage.firstOrNull())) {
+                        val c = clips[i]; val s0 = c.startMs * 1000L
+                        clips[i] = c.copy(keyframes = c.keyframes + KeyTrack("filmBurn", listOf(key(c.id, s0, 0f), key(c.id, s0 + 400_000L, 1f), key(c.id, s0 + 1_000_000L, 0f))))
+                    }
+                    var tt = 0L
+                    for ((i, c) in clips.withIndex()) { if (i in montage && i != montage.first()) montageCuts += tt; tt += c.lengthMs }
+                }
+                t = clips.sumOf { it.lengthMs }
                 val total = t
                 // Cards (overlays)
                 val overlays = ArrayList<OverlayClip>()
@@ -3441,7 +3492,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 withContext(Dispatchers.Default) {
                     val music = p.audio.firstOrNull { it.kind == AudioClip.KIND_MUSIC }
-                    if (music != null) audio += music.copy(id = com.cineforge.app.model.newId(), offsetMs = 0L, endMs = min(music.endMs, music.startMs + titleAt), volume = 0.7f, fadeInMs = 1500L, fadeOutMs = 400L)
+                    if (music != null) { val st0 = music.startMs + firstBeatMs
+                        audio += music.copy(id = com.cineforge.app.model.newId(), startMs = st0, offsetMs = 0L, endMs = min(music.endMs, st0 + titleAt), volume = 0.7f, fadeInMs = 1500L, fadeOutMs = 400L) }
                     else {
                         var at = 0L
                         while (at < titleAt) { sfx(com.cineforge.app.engine.TrailerSounds.Kind.DRONE, at, 0.6f); at += 40_000L }
@@ -3450,7 +3502,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     for ((at, kind) in hits) sfx(kind, at)
                     sfx(com.cineforge.app.engine.TrailerSounds.Kind.SWELL, hits.first().first, 0.7f)
                     sfx(com.cineforge.app.engine.TrailerSounds.Kind.RISER, titleAt, 0.8f)
-                    if (titleAt - montageStart > 3000) sfx(com.cineforge.app.engine.TrailerSounds.Kind.TICK, montageStart, 0.45f)
+                    if (titleAt - montageStart > 3000 && (g0 == null || g0.tick)) sfx(com.cineforge.app.engine.TrailerSounds.Kind.TICK, montageStart, 0.45f)
+                    if (g0 != null) montageCuts.forEachIndexed { i, at ->
+                        if (g0.impacts && i % 2 == 1) sfx(com.cineforge.app.engine.TrailerSounds.Kind.IMPACT, at, 0.55f)
+                        if (g0.whoosh) sfx(com.cineforge.app.engine.TrailerSounds.Kind.WHOOSH, at - 250L, 0.5f)
+                    }
                     sfx(com.cineforge.app.engine.TrailerSounds.Kind.SUBDROP, titleAt, 0.7f)
                     // Trim the ticking so it stops at the title.
                     for (i in audio.indices) {
@@ -3466,7 +3522,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 withContext(Dispatchers.IO) { store.save(np) }
                 open(np)
-                message = "Trailer ready (${total / 1000}s): ${picks.size} shots, title cards, booms, a riser and a braam. Your original project is unchanged."
+                if (g0 != null) {
+                    com.cineforge.app.ui.TEMPLATES.firstOrNull { it.name == g0.look }?.let { applyTemplate(it, keepColours = false, cinemaBars = true, wholeVideo = true) }
+                    if (g0.shake) project?.let { cur -> commit(cur.copy(grade = cur.grade.copy(shakeType = 2))) }
+                }
+                message = if (g0 != null) "${g0.name} trailer ready (${total / 1000}s)${if (period > 0) ", cut on the beat" else ""}: ${picks.size} shots, the ${g0.look} look, slow motion, hits and title cards. Your original project is unchanged."
+                    else "Trailer ready (${total / 1000}s): ${picks.size} shots, title cards, booms, a riser and a braam. Your original project is unchanged."
             } catch (e: Throwable) {
                 CrashLog.error("trailer", e)
                 message = "Trailer didn't work: ${e.message ?: e.javaClass.simpleName}"
@@ -3474,6 +3535,133 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 trailerBusy = null
             }
         }
+    }
+
+    // ---------------------------------------------------------------- superpowers
+    var powerBusy by mutableStateOf<String?>(null)
+        private set
+    /** 0 everyone, 1 the tapped person, 2 the tapped object. */
+    var powerTarget by mutableIntStateOf(0)
+    var powerTap by mutableStateOf<FloatArray?>(null)
+    private var powerTapNew = false
+    var portalPos by mutableStateOf(floatArrayOf(0.5f, 0.55f))
+    var portalImage by mutableStateOf<String?>(null)
+    private val powerCache = HashMap<com.cineforge.app.model.ClipPowers, com.cineforge.app.engine.PowerRuntime?>()
+
+    private fun powerRuntime(pw: com.cineforge.app.model.ClipPowers?): com.cineforge.app.engine.PowerRuntime? {
+        if (pw == null || pw.events.isEmpty()) return null
+        return synchronized(powerCache) { powerCache.getOrPut(pw) { com.cineforge.app.engine.Powers.runtime(pw) } }
+    }
+
+    val powerClipInfo: com.cineforge.app.model.ClipPowers? get() = project?.let { p -> p.clips.firstOrNull { playheadInside(it) }?.powers }
+
+    fun setPortalImage(uri: Uri) {
+        viewModelScope.launch {
+            val f = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = File(File(ctx.filesDir, "powers").also { it.mkdirs() }, "world_${System.currentTimeMillis()}.jpg")
+                    ctx.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { i.copyTo(it) } }; out
+                }.getOrNull()
+            }
+            portalImage = f?.absolutePath
+            message = if (f != null) "The portal will open onto this picture." else "Couldn't read that picture."
+        }
+    }
+
+    /** Frame point (0..1) → source point of [c] (the source is fitted inside the frame). */
+    private fun toSource(c: VideoClip, x: Float, y: Float): FloatArray {
+        val fa = frameAspect(project ?: return floatArrayOf(x, y))
+        val sa = if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height else fa
+        val dw: Float; val dh: Float
+        if (sa > fa) { dw = 1f; dh = fa / sa } else { dh = 1f; dw = sa / fa }
+        return floatArrayOf(((x - (1f - dw) / 2f) / dw).coerceIn(0f, 1f), ((y - (1f - dh) / 2f) / dh).coerceIn(0f, 1f))
+    }
+
+    /**
+     * Adds a power at the playhead to the clip there. The first time (or for a new target) the target is
+     * found and followed through the clip and, for powers that make it vanish, a clean background is built.
+     */
+    fun addPower(kind: Int, style: Int = 0, color: Int = 0, durSec: Float = 1f, strength: Float = 1f, size: Float = 0.3f) {
+        val p = project ?: return
+        val c = shotClip() ?: return
+        if (c.isImage) { message = "Powers work on video clips."; return }
+        if (powerBusy != null) return
+        val tap = powerTap
+        if (powerTarget != 0 && tap == null) { message = "Tap the person or object first (Pick target)."; return }
+        if (player.isPlaying) player.pause()
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val at = c.sourceUsAt(local)
+        val E = com.cineforge.app.model.PowerEvent
+        val needPlate = kind == E.REMOVE || kind == E.CLOAK || kind == E.TELEPORT
+        val pp = if (kind == E.PORTAL) toSource(c, portalPos[0], portalPos[1]) else floatArrayOf(0.5f, 0.55f)
+        val ev = com.cineforge.app.model.PowerEvent(kind, if (kind == E.REMOVE) c.startMs * 1000L else at, (durSec * 1e6f).toLong(),
+            style, color, strength, pp[0], pp[1], size, if (kind == E.PORTAL) portalImage else null)
+        val cur = c.powers
+        val fresh = cur == null || cur.target != powerTarget || (powerTarget != 0 && powerTapNew)
+        val tapSrc = tap?.let { toSource(c, it[0], it[1]) }
+        powerBusy = "Getting ready…"
+        viewModelScope.launch {
+            try {
+                var pw = if (fresh) com.cineforge.app.model.ClipPowers(target = powerTarget, events = cur?.events.orEmpty()) else cur!!
+                val dir = File(ctx.filesDir, "powers").also { it.mkdirs() }
+                if (fresh && powerTarget != 0 && tapSrc != null) {
+                    powerBusy = "Finding what you tapped…"
+                    val f = withContext(Dispatchers.Default) {
+                        val r = android.media.MediaMetadataRetriever()
+                        val bmp = try {
+                            r.setDataSource(ctx, Uri.parse(c.uri))
+                            val sw = if (c.width > 0) c.width else 1920; val sh = if (c.height > 0) c.height else 1080
+                            val k = 640f / maxOf(sw, sh)
+                            r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST, (sw * k).toInt().coerceAtLeast(16), (sh * k).toInt().coerceAtLeast(16)) ?: error("couldn't read the frame")
+                        } finally { r.release() }
+                        val b = com.cineforge.app.engine.Powers.boxUnderTap(ctx, bmp, powerTarget, tapSrc[0], tapSrc[1])
+                            ?: error(if (powerTarget == 2) "no object found where you tapped" else "no person found where you tapped")
+                        bmp.recycle()
+                        val tr = com.cineforge.app.engine.SubjectTracker.track(ctx, Uri.parse(c.uri), c.startMs * 1000L, c.endMs * 1000L, at,
+                            b[0], b[1], b[2].coerceIn(0.02f, 1f), b[3].coerceIn(0.02f, 1f),
+                            onProgress = { x -> powerBusy = "Following it through the clip… ${(x * 100).toInt()}%" }, isCancelled = { false })
+                        File(dir, "track_${System.currentTimeMillis()}.bin").also { tr.save(it) }
+                    }
+                    pw = pw.copy(track = f.absolutePath)
+                    powerTapNew = false
+                }
+                if (needPlate && pw.plate == null) {
+                    val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
+                    val pl = withContext(Dispatchers.Default) {
+                        com.cineforge.app.engine.Powers.buildPlate(ctx, c, pw.target, box, dir, { powerBusy = it }, { false })
+                    }
+                    pw = pw.copy(plate = pl.plate.absolutePath, cam = pl.cam?.absolutePath, plateBox = pl.box)
+                }
+                val now = project ?: return@launch
+                val evs = (now.clips.firstOrNull { it.id == c.id }?.powers?.events ?: pw.events).let { old ->
+                    if (kind == E.REMOVE) old.filter { it.kind != E.REMOVE } + ev else old + ev
+                }
+                commit(now.mapClip(c.id) { it.copy(powers = pw.copy(events = evs)) })
+                message = when (kind) {
+                    E.REMOVE -> "Removed from the whole clip. Undo to bring it back."
+                    E.CLOAK -> if (style == 1) "Cloak on from the playhead: light bends around them." else if (style == 2) "They reappear at the playhead." else "They vanish from the playhead."
+                    E.TELEPORT -> if (style == 0) "Teleport out at the playhead (energy builds up first)." else "Teleport in at the playhead."
+                    E.TRAILS -> "Speed trails for ${"%.1f".format(durSec)}s from the playhead."
+                    else -> "Portal opens at the playhead."
+                }
+            } catch (e: Throwable) {
+                CrashLog.error("powers", e); message = "Couldn't add it: ${e.message ?: e.javaClass.simpleName}"
+            } finally { powerBusy = null }
+        }
+    }
+
+    fun undoLastPower() {
+        val p = project ?: return
+        val c = shotClip() ?: return
+        val pw = c.powers ?: run { message = "No powers on this clip."; return }
+        commit(p.mapClip(c.id) { it.copy(powers = if (pw.events.size <= 1) null else pw.copy(events = pw.events.dropLast(1))) })
+        message = "Last power removed."
+    }
+
+    fun clearPowers() {
+        val p = project ?: return
+        val c = shotClip() ?: return
+        commit(p.mapClip(c.id) { it.copy(powers = null) }); message = "All powers removed from this clip."
     }
 
     // ---------------------------------------------------------------- depth moves / sky
@@ -5285,6 +5473,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             "vfx1" -> update(g.copy(vfxX = x, vfxY = y))
             "vfx2" -> update(g.copy(vfx2X = x, vfx2Y = y))
             "flare" -> update(g.copy(flareX = x, flareY = y, flareFollow = false))
+            "power" -> { powerTap = floatArrayOf(x, y); powerTapNew = true; message = if (powerTarget == 2) "Object picked. Now choose a power." else "Person picked. Now choose a power." }
+            "portal" -> portalPos = floatArrayOf(x, y)
         }
         pickPoint = null
     }

@@ -98,6 +98,8 @@ object CompositionFactory {
             // Film motion: shutter blur and / or true 24p, on clips at normal speed.
             val out24 = if (cine24 && c.fps > 26f) 24 else 0
             if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24))
+            // Superpowers on the camera frames (they need the picture as shot).
+            if (!c.isImage && c.powers?.events?.isNotEmpty() == true) add(PowerFxEffect(holder, c.id))
             add(ClipTransformEffect(holder, c.id, w, h, deep = deep))
             if (!tr.isEmpty) add(CineTransitionEffect(tr, holder, deep))
             add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h, deep = deep))

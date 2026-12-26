@@ -69,6 +69,8 @@ fun PointPickLayer(vm: EditorViewModel, aspect: Float) {
             "vfx1" -> mark(p.vfxX, p.vfxY, true)
             "vfx2" -> mark(p.vfx2X, p.vfx2Y, true)
             "flare" -> mark(p.flareX, p.flareY, true)
+            "power" -> vm.powerTap?.let { mark(it[0], it[1], true) }
+            "portal" -> mark(vm.portalPos[0], vm.portalPos[1], true)
         }
     }
 }
@@ -614,3 +616,77 @@ fun ExplosionPanel(vm: EditorViewModel) {
 }
 
 private fun com.cineforge.app.engine.GradeParams.vfx1X() = vfxX
+
+
+/** Superpowers: one target, found again in every frame by AI, and powers placed at the playhead. */
+@Composable
+fun PowersPanel(vm: EditorViewModel) {
+    val E = com.cineforge.app.model.PowerEvent
+    var color by remember { mutableIntStateOf(0) }
+    var trailSec by remember { mutableFloatStateOf(2f) }
+    var cloakSec by remember { mutableFloatStateOf(1.2f) }
+    var portalSize by remember { mutableFloatStateOf(0.32f) }
+    val busy = vm.powerBusy
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) vm.setPortalImage(u) }
+    DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        if (busy != null) Note(busy + " (keep the app open)")
+        Head("Who")
+        PillRow {
+            Pill("Everyone", vm.powerTarget == 0) { vm.powerTarget = 0 }
+            Pill("A person", vm.powerTarget == 1) { vm.powerTarget = 1; vm.pickPoint = "power" }
+            Pill("An object", vm.powerTarget == 2) { vm.powerTarget = 2; vm.pickPoint = "power" }
+        }
+        if (vm.powerTarget != 0) PillRow { Pill(if (vm.powerTap == null) "Tap them on the picture" else "Pick again (tap)", vm.pickPoint == "power") { vm.pickPoint = if (vm.pickPoint == "power") null else "power" } }
+        Note("AI finds them again in every frame. The first vanishing power builds a clean background from the clip itself (a few seconds per second of video). It works best when they move around or the camera moves.", 4)
+        Head("Colour")
+        PillRow { com.cineforge.app.engine.Powers.COLOR_NAMES.forEachIndexed { i, n -> Pill(n, color == i) { color = i } } }
+
+        Head("Remove")
+        PillRow { Pill("Erase from the whole clip", false) { vm.addPower(E.REMOVE) } }
+        Note("Gone from every frame, with the background filled in behind them.", 4)
+
+        Head("Invisibility cloak")
+        ValueSlider("Transition", "%.1fs".format(cloakSec), cloakSec, 0.3f..3f) { cloakSec = it }
+        PillRow {
+            Pill("Vanish", false) { vm.addPower(E.CLOAK, 0, color, cloakSec) }
+            Pill("Glass shimmer", false) { vm.addPower(E.CLOAK, 1, color, cloakSec) }
+            Pill("Reappear", false) { vm.addPower(E.CLOAK, 2, color, cloakSec) }
+        }
+        Note("Vanish: they burn away into glowing embers. Glass shimmer: they turn into rippling, light-bending glass. Reappear: they burn back in.", 4)
+
+        Head("Teleport")
+        PillRow {
+            Pill("Teleport out", false) { vm.addPower(E.TELEPORT, 0, color) }
+            Pill("Teleport in", false) { vm.addPower(E.TELEPORT, 1, color) }
+        }
+        Note("Energy crackles over the body, then a flash, a column of light and a shockwave, and they're gone (or arrive). Add Trailer sounds → Whoosh or Impact for the sound.", 4)
+
+        Head("Speed-force trails")
+        ValueSlider("Length", "%.1fs".format(trailSec), trailSec, 0.5f..8f) { trailSec = it }
+        PillRow {
+            Pill("Echo ghosts", false) { vm.addPower(E.TRAILS, 0, color, trailSec) }
+            Pill("Lightning streak", false) { vm.addPower(E.TRAILS, 1, color, trailSec) }
+        }
+        Note("Ghost copies follow them, or a crackling lightning streak. Best on someone running across the frame.", 4)
+
+        Head("Portal")
+        PillRow {
+            Pill("Place it (tap)", vm.pickPoint == "portal") { vm.pickPoint = if (vm.pickPoint == "portal") null else "portal" }
+            Pill(if (vm.portalImage == null) "Other side: pick a photo" else "Change the photo", false) {
+                picker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+        }
+        ValueSlider("Size", "${(portalSize * 100).roundToInt()}", portalSize, 0.1f..0.6f) { portalSize = it }
+        PillRow { Pill("Open portal here", false) { vm.addPower(E.PORTAL, 0, if (color == 0) 1 else color, 30f, 1f, portalSize) } }
+        Note("A ring of sparks spins open onto your photo (or a swirling void). People walk in front of it.", 4)
+
+        Head("This clip")
+        val n = vm.powerClipInfo?.events?.size ?: 0
+        Note(if (n == 0) "No powers yet." else "$n power${if (n > 1) "s" else ""} on this clip.", 4)
+        PillRow {
+            Pill("Undo last", false) { vm.undoLastPower() }
+            Pill("Remove all", false) { vm.clearPowers() }
+        }
+    }
+}

@@ -114,27 +114,35 @@ fun TrailerSoundsPanel(vm: EditorViewModel) {
 /** Trailer builder: cards + length → a new trailer project. */
 @Composable
 fun TrailerPanel(vm: EditorViewModel) {
+    var genre by remember { mutableIntStateOf(0) }
     var title by remember { mutableStateOf(vm.project?.name?.uppercase().orEmpty()) }
-    var c1 by remember { mutableStateOf("THIS SUMMER") }
-    var c2 by remember { mutableStateOf("ONE JOURNEY") }
-    var c3 by remember { mutableStateOf("WILL CHANGE EVERYTHING") }
-    var end by remember { mutableStateOf("COMING SOON") }
+    var c1 by remember { mutableStateOf("") }
+    var c2 by remember { mutableStateOf("") }
+    var c3 by remember { mutableStateOf("") }
+    var end by remember { mutableStateOf("") }
     var len by remember { mutableIntStateOf(30) }
+    val g = vm.genres.getOrNull(genre)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
-        Note("Builds a Hollywood-style trailer from your clips as a new project: title cards on black with booms, a slow opening, faster cuts, a montage under a riser, a braam on the title and an end card. Your project stays unchanged.")
-        Label("Title cards")
-        Field(c1, "Card 1") { c1 = it }
-        Field(c2, "Card 2") { c2 = it }
-        Field(c3, "Card 3") { c3 = it }
+        Note("One tap: AI picks your best moments and cuts a trailer as a new project. Each genre has its own look, cards, slow motion, shakes, film burns and sound hits. With a song in the project, every cut lands on the beat. Your project stays unchanged.")
+        Label("Genre")
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            vm.genres.forEachIndexed { i, x -> Pill(x.name, genre == i) { genre = i } }
+            Pill("Classic", genre == -1) { genre = -1 }
+        }
+        if (g != null) Note("${g.look} look · cards: ${g.cards.joinToString(" / ")}" + (if (g.ramp > 0) " · hero slow-mo" else "") + (if (g.shake) " · hit shakes" else "") + (if (g.burn) " · film burns" else ""))
+        Label("Title cards (empty = the genre's)")
+        Field(c1, g?.cards?.getOrNull(0) ?: "Card 1") { c1 = it }
+        Field(c2, g?.cards?.getOrNull(1) ?: "Card 2") { c2 = it }
+        Field(c3, g?.cards?.getOrNull(2) ?: "Card 3") { c3 = it }
         Label("Main title")
         Field(title, "Film title") { title = it }
-        Field(end, "End card") { end = it }
+        Field(end, g?.end ?: "COMING SOON") { end = it }
         Label("Length")
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(30, 45, 60).forEach { s -> Pill("~${s}s", len == s) { len = s } }
         }
         Row(Modifier.padding(start = 18.dp, top = 12.dp)) {
-            Pill(vm.trailerBusy ?: "Build trailer", false) { if (vm.trailerBusy == null) vm.buildTrailer(title, listOf(c1, c2, c3), end, len) }
+            Pill(vm.trailerBusy ?: "Build ${g?.name?.lowercase() ?: "classic"} trailer", false) { if (vm.trailerBusy == null) vm.buildTrailer(title, listOf(c1, c2, c3), end, len, genre) }
         }
         Note("Uses your music if the project has a track, otherwise a dark drone bed.")
     }

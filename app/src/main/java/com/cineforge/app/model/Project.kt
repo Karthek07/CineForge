@@ -49,6 +49,8 @@ data class VideoClip(
     /** Colour match to a reference clip: OKLab mul L,a,b then add L,a,b (6 values), null = none. */
     val match: List<Float>? = null,
     val matchAmount: Float = 1f,
+    /** Superpower VFX on this clip (cloak, teleport, speed trails, portal, remove), null = none. */
+    val powers: ClipPowers? = null,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
     /** True when a preset or custom speed ramp is on. */
@@ -205,6 +207,45 @@ data class OverlayClip(
 /** Per frame (composition µs): homography from the first frame's surface to this frame's, normalised 0..1 coords, 9 floats each. */
 @Serializable
 data class PlaneTrack(val times: List<Long>, val h: List<Float>)
+
+/**
+ * Superpowers for one clip. Everything works on one target (a person or an object, found again in every
+ * frame by AI), and on a clean background plate (the scene without the target, built from the clip
+ * itself, following the camera).
+ */
+@Serializable
+data class ClipPowers(
+    /** 0 = everyone in the shot, 1 = the tapped person, 2 = the tapped object. */
+    val target: Int = 0,
+    /** Box track of the tapped person / object (file), null = whole frame. */
+    val track: String? = null,
+    /** Clean background (PNG) and the camera track that keeps it in place (file, null = locked-off). */
+    val plate: String? = null,
+    val cam: String? = null,
+    /** Plate canvas in first-frame coordinates (x0, y0, x1, y1; the frame is 0..1). */
+    val plateBox: List<Float> = listOf(0f, 0f, 1f, 1f),
+    val events: List<PowerEvent> = emptyList(),
+)
+
+/** One power at a source time [atUs] (µs) lasting [durUs]. */
+@Serializable
+data class PowerEvent(
+    val kind: Int,
+    val atUs: Long,
+    val durUs: Long = 1_000_000L,
+    /** Cloak: 0 dissolve away, 1 glass shimmer. Teleport: 0 out, 1 in. Trails: 0 echo, 1 lightning. */
+    val style: Int = 0,
+    /** 0 white-blue, 1 gold, 2 red, 3 green, 4 violet. */
+    val color: Int = 0,
+    val strength: Float = 1f,
+    val x: Float = 0.5f,
+    val y: Float = 0.55f,
+    val size: Float = 0.32f,
+    /** Portal: what's on the other side (image uri). */
+    val image: String? = null,
+) {
+    companion object { const val REMOVE = 1; const val CLOAK = 2; const val TELEPORT = 3; const val TRAILS = 4; const val PORTAL = 5 }
+}
 
 /** Mastering: target loudness (LUFS), measured make-up gain, peak ceiling (dBTP), dialogue EQ. */
 @Serializable

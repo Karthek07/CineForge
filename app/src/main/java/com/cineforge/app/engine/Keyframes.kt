@@ -454,4 +454,6 @@ class ClipAnim(
     val canvasH: Float = 1080f,
     /** Masks that follow a tracked subject. */
     val maskTracks: List<Pair<MaskTrackLink, BoxTrack>> = emptyList(),
+    /** Superpowers (loaded tracks), or null. */
+    val powers: PowerRuntime? = null,
 )
