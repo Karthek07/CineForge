@@ -324,7 +324,9 @@ object AudioLab {
         val keepOpen = min(min(8.0, total * 0.15), targetSec * 0.35)
         for (a in 1 until n - 2) {
             val ta = beatsSec[a]
-            val tb = ta + abs(delta)
+            // Shorter: skip exactly delta. Longer: repeat a section (several times if the film needs it).
+            val span = if (delta > 0) delta else min(-delta, max(2.0, (total - keepEnd - keepOpen) * 0.8))
+            val tb = ta + span
             if (tb > total - keepEnd) break                          // keep the ending
             if (ta < keepOpen) continue                              // keep the opening
             // nearest beat to the other side of the cut
