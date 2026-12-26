@@ -1,0 +1,105 @@
+package com.cineforge.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.util.Log
+import androidx.media3.common.MimeTypes
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+/** Shared helpers: test media, exports, frame comparison, a results log pulled by CI. */
+object TestKit {
+    const val TAG = "AmaruduTest"
+    val ctx: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    val out: File by lazy { File(ctx.getExternalFilesDir(null), "testout").apply { deleteRecursively(); mkdirs() } }
+    private val results = StringBuilder()
+
+    fun log(line: String) {
+        Log.i(TAG, line)
+        synchronized(results) { results.append(line).append('\n') }
+        File(out, "results.txt").appendText(line + "\n")
+    }
+
+    fun asset(name: String): Uri {
+        val f = File(ctx.filesDir, "test_$name")
+        if (!f.exists()) InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { i -> f.outputStream().use { i.copyTo(it) } }
+        return Uri.fromFile(f)
+    }
+
+    fun main(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
+
+    /** Polls [cond] (read on the main thread) until true or [sec] pass. */
+    fun waitFor(sec: Int, cond: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + sec * 1000L
+        while (System.currentTimeMillis() < end) {
+            var ok = false
+            main { ok = runCatching(cond).getOrDefault(false) }
+            if (ok) return true
+            Thread.sleep(200)
+        }
+        return false
+    }
+
+    /** Exports [comp] (H.264) and returns the file, or throws with the export error. */
+    fun export(comp: Composition, name: String, sec: Int = 240): File {
+        val f = File(out, "$name.mp4"); f.delete()
+        val done = CountDownLatch(1)
+        var err: ExportException? = null
+        main {
+            Transformer.Builder(ctx)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) { done.countDown() }
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) { err = exportException; done.countDown() }
+                }).build().start(comp, f.absolutePath)
+        }
+        check(done.await(sec.toLong(), TimeUnit.SECONDS)) { "export $name timed out" }
+        err?.let { throw AssertionError("export $name failed: ${it.errorCodeName}: ${it.message} / ${it.cause}", it) }
+        check(f.length() > 1000) { "export $name produced an empty file" }
+        return f
+    }
+
+    fun frame(uri: Uri, us: Long, w: Int = 320, h: Int = 180): Bitmap {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(ctx, uri)
+            return r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, w, h) ?: error("no frame at $us in $uri")
+        } finally { r.release() }
+    }
+
+    fun durationMs(f: File): Long {
+        val r = MediaMetadataRetriever()
+        try { r.setDataSource(f.absolutePath); return r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: -1 } finally { r.release() }
+    }
+
+    /** Mean absolute difference per channel (0..255) between two bitmaps (resized to the first). */
+    fun diff(a: Bitmap, b0: Bitmap): Double {
+        val b = if (b0.width != a.width || b0.height != a.height) Bitmap.createScaledBitmap(b0, a.width, a.height, true) else b0
+        val pa = IntArray(a.width * a.height); a.getPixels(pa, 0, a.width, 0, 0, a.width, a.height)
+        val pb = IntArray(pa.size); b.getPixels(pb, 0, a.width, 0, 0, a.width, a.height)
+        var d = 0.0
+        for (i in pa.indices) {
+            val x = pa[i]; val y = pb[i]
+            d += abs(((x shr 16) and 255) - ((y shr 16) and 255)) + abs(((x shr 8) and 255) - ((y shr 8) and 255)) + abs((x and 255) - (y and 255))
+        }
+        return d / (pa.size * 3.0)
+    }
+
+    fun save(b: Bitmap, name: String) { File(out, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+
+    /** "grade-…" / effect errors the engine logged since [mark] (CrashLog keeps recent events). */
+    fun engineErrors(): String = CrashLog.snapshot().lines().filter {
+        (it.contains("grade-") || it.contains("ERROR") || it.contains("Exception")) && !it.contains("selftest")
+    }.takeLast(8).joinToString(" | ")
+}

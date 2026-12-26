@@ -17,7 +17,12 @@ android {
         versionCode = 86
         versionName = "8.7.1"
         // The phone is arm64 (Snapdragon 8 Elite): ship only arm64 native code (keeps OpenCV small).
-        ndk { abiFilters += listOf("arm64-v8a") }
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+            // Instrumented tests on the x86_64 emulator (CI: -Pemu).
+            if (project.hasProperty("emu")) abiFilters += listOf("x86_64")
+        }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -61,6 +66,11 @@ android {
 
 dependencies {
     // Google's video engine (playback, GPU effects, export)
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("junit:junit:4.13.2")
+
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-effect:$media3")
     implementation("androidx.media3:media3-transformer:$media3")

@@ -1,0 +1,70 @@
+name: Device tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Fetch AI models
+        run: |
+          mkdir -p app/src/main/assets/models
+          curl -fL --retry 4 --retry-delay 3 -o app/src/main/assets/models/vittrack.onnx https://huggingface.co/opencv/object_tracking_vittrack/resolve/main/object_tracking_vittrack_2023sep.onnx
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/midas_small.onnx https://huggingface.co/simonguest/midas_v21_small_256x256-ONNX/resolve/main/onnx/model.onnx
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/realesr_x4v3.onnx https://huggingface.co/OwlMaster/AllFilesRope/resolve/main/realesr-general-x4v3.onnx
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/migan.onnx https://huggingface.co/andraniksargsyan/migan/resolve/main/migan.onnx
+          pip install --quiet onnx onnxsim
+          python3 tools/prep_models.py app/src/main/assets/models
+
+      - name: Build app + tests for the emulator
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug assembleDebugAndroidTest -Pemu --stacktrace
+
+      - name: Run on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          ram-size: 4096M
+          disk-size: 6G
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            adb logcat -c || true
+            adb logcat -v time > logcat.txt &
+            ./gradlew connectedDebugAndroidTest -Pemu --stacktrace || echo "TESTS_FAILED" > failed.txt
+            adb pull /sdcard/Android/data/com.cineforge.app/files/testout testout || true
+            pkill -f "adb logcat" || true
+
+      - name: Keep results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-test-results
+          path: |
+            testout
+            logcat.txt
+            failed.txt
+            app/build/reports/androidTests
+          if-no-files-found: warn

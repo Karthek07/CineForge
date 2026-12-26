@@ -2839,7 +2839,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun selectGradeTargetAtPlayhead() {
         val p = project ?: return
         val c = p.clips.firstOrNull { playheadInside(it) } ?: return
-        if (c.grade != null) selection = Selection.Clip(c.id)
+        // A clip with its own grade is edited directly; otherwise the film's grade — never a clip
+        // selected earlier somewhere else on the timeline (its changes wouldn't show on screen).
+        selection = if (c.grade != null) Selection.Clip(c.id) else Selection.None
     }
 
     fun selectClipAtPlayhead(): Boolean {
@@ -5895,6 +5897,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         keyPulse("vfxAmt", listOf(-40L to 0f, 0L to 1f, 45L to 0.6f, 90L to 0f), { it.copy(vfxType = 4, vfxX = x, vfxY = y, vfxSize = size) }, "Shot added.")
         keyPulse("shake", listOf(-20L to 0f, 15L to 0.45f, 160L to 0f), { it.copy(shakeType = 2) }, "Shot added at the playhead.")
         viewModelScope.launch { sfxNow(com.cineforge.app.engine.TrailerSounds.Kind.GUNSHOT, at, 0.85f) }
+    }
+
+    // ---------------------------------------------------------------- test hooks (instrumented tests)
+    /** The export composition of the current project, as Export builds it (SDR, [shortSide]). */
+    fun testComposition(shortSide: Int = 360): Composition? {
+        val p = project ?: return null
+        return CompositionFactory.build(playable(p), holder.snapshot(), shortSide, CompositionFactory.hdrMode(playable(p), false), deep = false)
     }
 
     @Volatile private var releasing = false
