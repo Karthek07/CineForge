@@ -126,6 +126,9 @@ class WorkflowTest {
         exportAndCompare("title3d", 2_000_000, u1, 2_000_000)
 
         // 7. Sound.
+        // Music fit needs at least 10 s of film after the music starts.
+        TestKit.main { vm.addClips(listOf(u2, u1)) }
+        TestKit.waitFor(60) { vm.project!!.totalMs() >= 12_000 }
         step("music layer", wait = 30) { vm.testSetPosition((0).toLong()); vm.addAudio(music, AudioClip.KIND_MUSIC) }
         TestKit.waitFor(30) { vm.project!!.audio.any { it.kind == AudioClip.KIND_MUSIC } }
         step("music fit", wait = 180, busy = { vm.soundBusy != null }, check = { val m = vm.project!!.audio.first { it.kind == AudioClip.KIND_MUSIC }; if (m.original == null) "music not re-cut" else null }) {
