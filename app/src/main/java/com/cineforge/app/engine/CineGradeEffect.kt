@@ -1269,7 +1269,9 @@ void main() {
 }
 """
 
-        private const val FRAGMENT_SHADER = """
+        // Split in two: one JVM string constant can hold at most 64 KB.
+        private val FRAGMENT_SHADER get() = FRAGMENT_SHADER_A + FRAGMENT_SHADER_B
+        private const val FRAGMENT_SHADER_A = """
 precision highp float;
 uniform sampler2D uTexSampler;
 uniform sampler2D uLut;
@@ -1933,7 +1935,8 @@ float lensR2(vec2 uv) {
   return dot(q, q) / (0.25 * (asp * asp + 1.0));   // 1 at the corners
 }
 
-float vh1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+"""
+        private const val FRAGMENT_SHADER_B = """float vh1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 
 // VFX elements drawn into the shot: fire, sparks, smoke, muzzle flash (frame-height units, y up).
 vec3 vfxElem(vec3 d, vec4 P, float amt, vec2 uv) {
