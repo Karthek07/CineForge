@@ -318,11 +318,15 @@ object AudioLab {
         val feats = beatsSec.map { featureAt(x, it) }
         val n = beatsSec.size
         var best: Triple<Int, Double, Double>? = null   // beat index a, b time, score
-        for (a in 4 until n - 8) {
+        // Keep the song's opening and its real ending; when the film is much shorter than the song
+        // the kept parts shrink so a cut always fits (opening + ending ≤ 85 % of the film).
+        val keepEnd = min(max(8.0, total * 0.15), targetSec * 0.5)
+        val keepOpen = min(min(8.0, total * 0.15), targetSec * 0.35)
+        for (a in 1 until n - 2) {
             val ta = beatsSec[a]
             val tb = ta + abs(delta)
-            if (tb > total - max(8.0, total * 0.15)) break          // keep the ending
-            if (ta < min(8.0, total * 0.15)) continue               // keep the opening
+            if (tb > total - keepEnd) break                          // keep the ending
+            if (ta < keepOpen) continue                              // keep the opening
             // nearest beat to the other side of the cut
             var j = a + 1; while (j < n - 1 && beatsSec[j] < tb) j++
             val jb = if (j > 0 && abs(beatsSec[j - 1] - tb) < abs(beatsSec[j] - tb)) j - 1 else j

@@ -5130,11 +5130,30 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             message = "Added to the export queue (${exportQueue.size} waiting). Keep editing — it starts when the current export finishes."
             return
         }
+        releasePreview()
         job()
     }
 
+    /**
+     * Exports (and the time-lapse bake) release the preview player first: phones have a limited
+     * number of video decoders, and an export competing with a prepared preview for them can stall.
+     * The preview comes back when the work is done.
+     */
+    private var previewReleased = false
+    private fun releasePreview() {
+        if (previewReleased) return
+        runCatching { player.pause(); player.stop() }
+        compositionSet = false
+        previewReleased = true
+    }
+    private fun restorePreview() {
+        if (!previewReleased) return
+        previewReleased = false
+        rebuild(positionMs)
+    }
+
     private fun nextExport() {
-        val j = pendingExports.removeFirstOrNull() ?: return
+        val j = pendingExports.removeFirstOrNull() ?: run { restorePreview(); return }
         exportQueue = exportQueue.drop(1)
         j()
     }
@@ -5704,8 +5723,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val rate = 11025
                     val total = (p.totalMs() * rate / 1000).toInt().coerceAtLeast(1)
                     val mix = FloatArray(total)
+                    // Decode each file once (the same take is often on the timeline many times).
+                    val need = HashMap<String, Long>()
+                    p.clips.forEach { c -> need[c.uri] = maxOf(need[c.uri] ?: 0L, c.endMs) }
+                    p.audio.forEach { a -> need[a.uri] = maxOf(need[a.uri] ?: 0L, a.endMs) }
+                    p.overlays.forEach { o -> need[o.clip.uri] = maxOf(need[o.clip.uri] ?: 0L, o.clip.endMs) }
+                    val cache = HashMap<String, Pair<FloatArray, Int>?>()
                     fun add(uri: String, fromMs: Long, toMs: Long, at: Long, vol: Float, speed: Float) {
-                        val (x, r) = com.cineforge.app.engine.SoundDesign.decodeMono(ctx, uri, ((toMs / 1000) + 2).toInt()) ?: return
+                        val (x, r) = cache.getOrPut(uri) { com.cineforge.app.engine.SoundDesign.decodeMono(ctx, uri, (((need[uri] ?: toMs) / 1000) + 2).toInt()) } ?: return
                         val s0 = (fromMs * r / 1000).toInt(); val n = ((toMs - fromMs) / speed * rate / 1000).toInt()
                         val o = (at * rate / 1000).toInt()
                         for (i in 0 until n) { val k = s0 + (i * speed).toInt(); val j = o + i; if (k in x.indices && j in mix.indices) mix[j] += x[k] * vol }
@@ -5738,7 +5763,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun hyperlapse(speed: Float, blend: Int, deflicker: Boolean) {
         val p = project ?: return
         val c = p.clips.getOrNull(p.clipIndexAt(positionMs))?.takeIf { !it.isImage } ?: run { message = "Put the playhead on a video clip."; return }
-        if (player.isPlaying) player.pause()
+        releasePreview()
         lapseBusy = "Making the time-lapse…"
         viewModelScope.launch {
             try {
@@ -5751,7 +5776,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 commit(cur.mapClip(c.id) { nc })
                 message = "Time-lapse made (${"%.1f".format(dur / 1000.0)}s). For a walking hyperlapse, run Stabilize on it now."
             } catch (e: Throwable) { CrashLog.error("hyperlapse", e); message = "Couldn't make it: ${e.message ?: e.javaClass.simpleName}" }
-            finally { lapseBusy = null }
+            finally { lapseBusy = null; restorePreview() }
         }
     }
 
@@ -5904,6 +5929,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- test hooks (instrumented tests)
     fun testSetPosition(ms: Long) { positionMs = ms }
     fun testClearMessage() { message = null }
+    fun testReleasePreview() = releasePreview()
+    fun testRestorePreview() = restorePreview()
     /** The export composition of the current project, as Export builds it (SDR, [shortSide]). */
     fun testComposition(shortSide: Int = 360): Composition? {
         val p = project ?: return null

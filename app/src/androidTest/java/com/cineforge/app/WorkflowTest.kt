@@ -37,8 +37,9 @@ class WorkflowTest {
     private fun exportAndCompare(name: String, atUs: Long, srcUri: Uri, srcUs: Long, minDiff: Double = 1.0) {
         try {
             var comp: androidx.media3.transformer.Composition? = null
-            TestKit.main { comp = vm.testComposition(360) }
-            val f = TestKit.export(comp ?: error("no composition"), name)
+            // Like the app's Export: the preview lets go of the decoders first.
+            TestKit.main { vm.testReleasePreview(); comp = vm.testComposition(360) }
+            val f = try { TestKit.export(comp ?: error("no composition"), name) } finally { TestKit.main { vm.testRestorePreview() } }
             val a = TestKit.frame(srcUri, srcUs); val b = TestKit.frame(Uri.fromFile(f), atUs)
             TestKit.save(b, "${name}_frame")
             val d = TestKit.diff(a, b)
