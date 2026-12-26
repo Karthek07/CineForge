@@ -95,9 +95,9 @@ class PowersTest {
             vm.testSetPosition(200L); vm.addPower(PowerEvent.CLONES, 0, 0, 3f, 1f, 4f)
         }
         step("touch-up brush", 10, { false }, { if (vm.project!!.clips[0].powers?.fixes?.isNotEmpty() != true) "no touch-up saved" else null }) {
-            vm.testSetPosition(1000L); vm.setShowSelection(true)
+            vm.testSetPosition(1000L); vm.showSelectionOn(true)
             vm.fixAdd = true; vm.fixStrokes.add(floatArrayOf(0.5f, 0.5f, 0.05f)); vm.fixStrokes.add(floatArrayOf(0.52f, 0.5f, 0.05f)); vm.saveFix(2f)
-            vm.setShowSelection(false)
+            vm.showSelectionOn(false)
         }
         try {
             var comp: androidx.media3.transformer.Composition? = null

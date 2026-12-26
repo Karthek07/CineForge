@@ -655,8 +655,8 @@ fun PowersPanel(vm: EditorViewModel) {
 
         Head("Touch up the selection")
         PillRow {
-            Pill("Show selection", vm.showSelection) { vm.setShowSelection(!vm.showSelection) }
-            Pill("Paint", vm.fixPainting) { vm.fixPainting = !vm.fixPainting; if (vm.fixPainting) { vm.pickPoint = null; if (!vm.showSelection) vm.setShowSelection(true) } }
+            Pill("Show selection", vm.showSelection) { vm.showSelectionOn(!vm.showSelection) }
+            Pill("Paint", vm.fixPainting) { vm.fixPainting = !vm.fixPainting; if (vm.fixPainting) { vm.pickPoint = null; if (!vm.showSelection) vm.showSelectionOn(true) } }
         }
         if (vm.fixPainting) {
             PillRow {

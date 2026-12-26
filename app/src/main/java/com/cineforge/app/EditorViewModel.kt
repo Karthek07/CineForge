@@ -3847,7 +3847,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var showSelection by mutableStateOf(false)
         private set
 
-    fun setShowSelection(on: Boolean) { showSelection = on; holder.showPowerMask = on; redraw() }
+    fun showSelectionOn(on: Boolean) { showSelection = on; holder.showPowerMask = on; redraw() }
 
     /** Saves the painted touch-up for this moment (± [holdSec]; a negative value = the whole clip). */
     fun saveFix(holdSec: Float) {
