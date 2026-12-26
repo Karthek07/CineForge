@@ -71,7 +71,10 @@ object CompositionFactory {
         val b = Composition.Builder(sequences).setHdrMode(hdrMode)
         // Export frame rate (e.g. 24 for film): frames are dropped evenly to the target rate.
         val fps = if (targetFps > 0) targetFps else if (project.cine24 && !preview) 24 else 0
-        if (fps > 0) b.setEffects(Effects(emptyList(), listOf(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat()))))
+        // Cinema mastering on the final mix (make-up gain to the loudness target, dialogue EQ, limiter).
+        val master = project.master?.takeIf { it.on }?.let { listOf<AudioProcessor>(MasterProcessor(it.gainDb, it.ceilingDb, it.dialogueEq)) } ?: emptyList()
+        val vfx = if (fps > 0) listOf<androidx.media3.common.Effect>(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat())) else emptyList()
+        if (master.isNotEmpty() || vfx.isNotEmpty()) b.setEffects(Effects(master, vfx))
         return b.build()
     }
 

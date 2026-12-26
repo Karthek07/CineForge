@@ -83,7 +83,7 @@ private val GRADE_TOOLS = setOf(
     Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
     Tool.CURVES, Tool.MASKS, Tool.PRESETS, Tool.NIGHT, Tool.RAYS, Tool.LENSES, Tool.RACK, Tool.VERTIGO,
     Tool.DIOPTER, Tool.STORM, Tool.HAZE, Tool.GOLDEN, Tool.LENS_RAIN,
-    Tool.SHAKE, Tool.FILMGATE, Tool.LETTERBOX, Tool.POV, Tool.TILT,
+    Tool.SHAKE, Tool.FILMGATE, Tool.LETTERBOX, Tool.POV, Tool.TILT, Tool.VFX, Tool.FLARES,
 )
 
 @Composable
@@ -478,7 +478,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             GuidesOverlay(vm, frameAspect, Modifier.fillMaxSize())
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
             if (tool == Tool.REMOVE || tool == Tool.CINEMAGRAPH || tool == Tool.TWINS) RemovePaintLayer(vm, frameAspect)
-            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS || tool == Tool.DIOPTER)) PointPickLayer(vm, frameAspect)
+            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS || tool == Tool.DIOPTER || tool == Tool.VFX || tool == Tool.FLARES)) PointPickLayer(vm, frameAspect)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -727,6 +727,10 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("POV looks", Glyph.EFFECTS) { onTool(Tool.POV) },
                         ToolItem("Miniature", Glyph.LENS) { onTool(Tool.TILT) },
                         ToolItem("Desqueeze", Glyph.RATIO, enabled = v) { onTool(Tool.DESQUEEZE) },
+                        ToolItem("Fire & sparks", Glyph.EFFECTS) { onTool(Tool.VFX) },
+                        ToolItem("Lens flares", Glyph.LENS) { onTool(Tool.FLARES) },
+                        ToolItem("Hyperlapse", Glyph.SPEED, enabled = v) { onTool(Tool.HYPERLAPSE) },
+                        ToolItem("3D titles", Glyph.CINEMA) { onTool(Tool.TRACKED_TITLE) },
                     )),
                 ),
             )
@@ -748,6 +752,12 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     ToolItem("Fade", Glyph.FADE) { onTool(Tool.AUDIO_FADE) },
                     ToolItem(if (vm.project?.duckMusic == true) "Duck: on" else "Duck: off", Glyph.VOLUME) { vm.setDuckMusic(vm.project?.duckMusic != true) },
                     ToolItem(if (vm.beatBusy) "Finding beat…" else "Cut to beat", Glyph.SPLIT, enabled = !vm.beatBusy) { vm.cutToBeat(2) },
+                )),
+                Sec("Hollywood", Glyph.MIC, listOf(
+                    ToolItem("Dialogue cleanup", Glyph.MIC) { onTool(Tool.DIALOGUE) },
+                    ToolItem("Room & space", Glyph.MIC) { onTool(Tool.ROOM) },
+                    ToolItem("Music fit", Glyph.MUSIC) { onTool(Tool.MUSICFIT) },
+                    ToolItem("Mastering", Glyph.VOLUME) { onTool(Tool.MASTER) },
                 )),
             ),
         )
@@ -843,12 +853,20 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("POV looks", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.POV) },
                             ToolItem("Miniature", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.TILT) },
                             ToolItem("Desqueeze", Glyph.RATIO, enabled = hasClips) { onTool(Tool.DESQUEEZE) },
+                            ToolItem("Fire & sparks", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.VFX) },
+                            ToolItem("Lens flares", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FLARES) },
+                            ToolItem("Hyperlapse", Glyph.SPEED, enabled = hasClips) { onTool(Tool.HYPERLAPSE) },
+                            ToolItem("3D titles", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRACKED_TITLE) },
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
                             ToolItem("Trailer sounds", Glyph.MUSIC, enabled = hasClips) { onTool(Tool.TRAILER_SFX) },
                             ToolItem("Clip volume", Glyph.VOLUME, enabled = hasClips) { clipTool(Tool.CLIP_VOLUME) },
                             ToolItem("AI Sound", Glyph.AI, onClick = onAi),
+                            ToolItem("Dialogue cleanup", Glyph.MIC, enabled = hasClips) { onTool(Tool.DIALOGUE) },
+                            ToolItem("Room & space", Glyph.MIC, enabled = hasClips) { onTool(Tool.ROOM) },
+                            ToolItem("Music fit", Glyph.MUSIC, enabled = hasClips) { onTool(Tool.MUSICFIT) },
+                            ToolItem("Cinema mastering", Glyph.VOLUME, enabled = hasClips) { onTool(Tool.MASTER) },
                             ToolItem(if (vm.beatBusy) "Finding beat…" else "Cut to beat", Glyph.SPLIT, enabled = hasClips && !vm.beatBusy) { vm.cutToBeat(2) },
                             ToolItem("Fast beat cuts", Glyph.SPLIT, enabled = hasClips && !vm.beatBusy) { vm.cutToBeat(1) },
                             ToolItem(if (vm.project?.duckMusic == true) "Duck: on" else "Duck: off", Glyph.VOLUME, enabled = hasClips) {
@@ -1038,6 +1056,14 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.POV -> PanelShell(title, reset, onDone) { PovPanel(vm) }
         Tool.TILT -> PanelShell(title, reset, onDone) { TiltShiftPanel(vm) }
         Tool.DESQUEEZE -> PanelShell(title, null, onDone) { DesqueezePanel(vm) }
+        Tool.VFX -> PanelShell(title, reset, onDone) { VfxElementsPanel(vm) }
+        Tool.FLARES -> PanelShell(title, reset, onDone) { FlareLibraryPanel(vm) }
+        Tool.HYPERLAPSE -> PanelShell(title, null, onDone) { HyperlapsePanel(vm) }
+        Tool.TRACKED_TITLE -> PanelShell(title, null, onDone) { TrackedTitlePanel(vm) }
+        Tool.DIALOGUE -> PanelShell(title, null, onDone) { DialogueCleanPanel(vm) }
+        Tool.ROOM -> PanelShell(title, null, onDone) { RoomSpacePanel(vm) }
+        Tool.MUSICFIT -> PanelShell(title, null, onDone) { MusicFitPanel(vm) }
+        Tool.MASTER -> PanelShell(title, null, onDone) { MasterPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

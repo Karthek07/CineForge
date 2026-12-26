@@ -114,6 +114,11 @@ data class GradeParams(
     val pov: Int = 0, val povAmt: Float = 1f,
     /** Tilt-shift miniature: amount, focus line (0 top .. 1 bottom), sharp band half-width. */
     val tilt: Float = 0f, val tiltY: Float = 0.55f, val tiltWidth: Float = 0.12f,
+    /** VFX elements (2 slots): type 0 none, 1 fire, 2 sparks, 3 smoke, 4 muzzle flash; position (0..1), size (frame heights), amount (keyframable). */
+    val vfxType: Int = 0, val vfxX: Float = 0.5f, val vfxY: Float = 0.75f, val vfxSize: Float = 0.3f, val vfxAmt: Float = 1f,
+    val vfx2Type: Int = 0, val vfx2X: Float = 0.3f, val vfx2Y: Float = 0.75f, val vfx2Size: Float = 0.3f, val vfx2Amt: Float = 1f,
+    /** Placed flare style: 0 anamorphic, 1 80s star, 2 sun ring, 3 ghost chain, 4 blue streak, 5 vintage warm; follow the brightest light. */
+    val flareType: Int = 0, val flareFollow: Boolean = false,
     /** Hollywood lens: 0 none, 1 Panavision anamorphic, 2 Cooke S4, 3 vintage (K35 / Super Baltar), 4 Zeiss Master Prime, 5 Helios swirl. */
     val lensType: Int = 0, val lensAmt: Float = 1f,
     /** Display transform: 0 standard, 1 ACES filmic, 2 film highlight roll-off. */

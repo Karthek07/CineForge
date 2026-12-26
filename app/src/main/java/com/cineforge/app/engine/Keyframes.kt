@@ -210,6 +210,8 @@ val GRADE_CHANNELS: Map<String, Channel<GradeParams>> = listOf<Channel<GradePara
     Channel("shake", "Camera shake", get = { it.shake }, set = { p, v -> p.copy(shake = v) }),
     Channel("filmBurn", "Film burn", get = { it.filmBurn }, set = { p, v -> p.copy(filmBurn = v) }),
     Channel("barsAmt", "Bars slide", get = { it.barsAmt }, set = { p, v -> p.copy(barsAmt = v) }),
+    Channel("vfxAmt", "VFX 1", get = { it.vfxAmt }, set = { p, v -> p.copy(vfxAmt = v) }),
+    Channel("vfx2Amt", "VFX 2", get = { it.vfx2Amt }, set = { p, v -> p.copy(vfx2Amt = v) }),
     Channel("vibrance", "Vibrance", get = { it.vibrance }, set = { p, v -> p.copy(vibrance = v) }),
     Channel("shadowHue", "Shadow hue", Interp.CIRCULAR, { it.shadowHue }, { p, v -> p.copy(shadowHue = v) }),
     Channel("shadowAmt", "Shadow wheel", get = { it.shadowAmt }, set = { p, v -> p.copy(shadowAmt = v) }),

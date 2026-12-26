@@ -458,6 +458,7 @@ internal class CineGradeShaderProgram(
             val blurAmt = maxOf(maxBlur, dBlur).let { if (it < 0.002f) maxOf(soft, tiltLvl) else it }
             val blurTex = if (blurAmt > 0.002f) renderBlur(inputTexId, blurAmt, if (dBlur > 0f) null else pm, lens.oval) else 0
             val raysTex = if (p.rays > 0.001f) renderRays(inputTexId, p) else 0
+            if (p.flareFollow && p.anamorphic > 0.001f && (raysTex == 0 || p.rayX >= 0f)) trackLight(inputTexId)
             val streakTex = if (p.lightStreaks > 0.001f) renderStreak(inputTexId) else 0
 
             program.use()
@@ -554,7 +555,11 @@ internal class CineGradeShaderProgram(
             f("uAna", p.anamorphic)
             f("uAnaTint", p.anaTint)
             f("uStreakAmt", p.lightStreaks)
-            fl("uFlarePos", floatArrayOf(p.flareX, 1f - p.flareY))
+            // A flare can follow the brightest light (found the same way as for god rays).
+            if (p.flareFollow && p.anamorphic > 0.001f) {
+                fl("uFlarePos", floatArrayOf(lightX, lightY))
+            } else fl("uFlarePos", floatArrayOf(p.flareX, 1f - p.flareY))
+            f("uFlareType", p.flareType.toFloat())
             f("uMist", p.mist)
             f("uFade", p.fade)
             f("uVignette", p.vignette)
@@ -603,6 +608,9 @@ internal class CineGradeShaderProgram(
             f("uStormSeed", fl.seed)
             vec("uHaze", p.haze, p.neon, p.hazeTint, 0f)
             f("uLensRain", p.lensRain)
+            vec("uVfxA", p.vfxType.toFloat(), p.vfxX, 1f - p.vfxY, p.vfxSize)
+            vec("uVfxB", p.vfx2Type.toFloat(), p.vfx2X, 1f - p.vfx2Y, p.vfx2Size)
+            vec("uVfxAmt", if (p.vfxType > 0) p.vfxAmt else 0f, if (p.vfx2Type > 0) p.vfx2Amt else 0f, 0f, 0f)
             val sh = Shake.at(presentationTimeUs / 1_000_000f, p.shakeType, p.shake)
             vec("uShake", sh.dx, sh.dy, sh.rot, sh.zoom)
             vec("uFilm", p.filmGate.toFloat(), p.filmDamage, p.filmBurn, (clipId?.hashCode() ?: 0).and(1023).toFloat())
@@ -765,12 +773,51 @@ internal class CineGradeShaderProgram(
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
         GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
         val w = (width / 4).coerceAtLeast(8); val h = (height / 4).coerceAtLeast(8)
+        ensureRayTex(w, h)
+        val lp = lightPass(inputTexId, p.rayX, p.rayY, w, h)
+        val len = p.rayLen.coerceIn(0.05f, 1f)
+        var src = 0
+        for ((i, rd) in listOf(len / 16f to 1f, len to 0.93f).withIndex()) {
+            val (reach, decay) = rd
+            val dst = 1 - src
+            GlUtil.focusFramebufferUsingCurrentContext(rayFbo[dst], w, h)
+            raysRadial.use()
+            raysRadial.setSamplerTexIdUniform("uTex", rayTex[src], 0)
+            raysRadial.setFloatsUniform("uLight", lp)
+            f("uLen", reach, raysRadial)
+            f("uDecay", decay, raysRadial)
+            f("uGain", if (i == 0) 1f else 5f, raysRadial)
+            quad(raysRadial)
+            src = dst
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
+        GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+        return rayTex[src]
+    }
+
+    /** Only finds the light (for a flare that follows it). */
+    private fun trackLight(inputTexId: Int) {
+        val saved = IntArray(1); val vp = IntArray(4)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        val w = (width / 4).coerceAtLeast(8); val h = (height / 4).coerceAtLeast(8)
+        ensureRayTex(w, h)
+        lightPass(inputTexId, -1f, 0f, w, h)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
+        GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+    }
+
+    private fun ensureRayTex(w: Int, h: Int) {
         if (rayTex[0] == 0 || rayW != w || rayH != h) {
             for (i in 0..2) if (rayTex[i] != 0) { runCatching { GlUtil.deleteFbo(rayFbo[i]); GlUtil.deleteTexture(rayTex[i]) } }
             for (i in 0..1) { rayTex[i] = GlUtil.createTexture(w, h, false); rayFbo[i] = GlUtil.createFboForTexture(rayTex[i]) }
             rayTex[2] = GlUtil.createTexture(32, 18, false); rayFbo[2] = GlUtil.createFboForTexture(rayTex[2])
             rayW = w; rayH = h
         }
+    }
+
+    /** Bright light at quarter size into rayTex[0]; the light position: placed ([mx] ≥ 0) or the brightest spot (re-measured every few frames). */
+    private fun lightPass(inputTexId: Int, mx: Float, my: Float, w: Int, h: Int): FloatArray {
         GlUtil.focusFramebufferUsingCurrentContext(rayFbo[0], w, h)
         raysExtract.use()
         raysExtract.setSamplerTexIdUniform("uTex", inputTexId, 0)
@@ -778,9 +825,8 @@ internal class CineGradeShaderProgram(
         f("uHdr", if (useHdr) 1f else 0f, raysExtract)
         f("uHdrWhite", holder.hdrWhite, raysExtract)
         quad(raysExtract)
-        // Where the light is: placed by hand, or the centre of the brightest light (re-measured every few frames).
-        if (p.rayX >= 0f) { lightX = p.rayX; lightY = 1f - p.rayY; lightSeen = true }
-        else if (rayFrame++ % 6 == 0 || !lightSeen) {
+        if (mx >= 0f) return floatArrayOf(mx, 1f - my)
+        if (rayFrame++ % 6 == 0 || !lightSeen) {
             GlUtil.focusFramebufferUsingCurrentContext(rayFbo[2], 32, 18)
             raysCopy.use(); raysCopy.setSamplerTexIdUniform("uTex", rayTex[0], 0); quad(raysCopy)
             val buf = ByteBuffer.allocateDirect(32 * 18 * 4).order(ByteOrder.nativeOrder())
@@ -798,24 +844,7 @@ internal class CineGradeShaderProgram(
                 lightX += (nx - lightX) * k; lightY += (ny - lightY) * k; lightSeen = true
             }
         }
-        val len = p.rayLen.coerceIn(0.05f, 1f)
-        var src = 0
-        for ((i, rd) in listOf(len / 16f to 1f, len to 0.93f).withIndex()) {
-            val (reach, decay) = rd
-            val dst = 1 - src
-            GlUtil.focusFramebufferUsingCurrentContext(rayFbo[dst], w, h)
-            raysRadial.use()
-            raysRadial.setSamplerTexIdUniform("uTex", rayTex[src], 0)
-            raysRadial.setFloatsUniform("uLight", floatArrayOf(lightX, lightY))
-            f("uLen", reach, raysRadial)
-            f("uDecay", decay, raysRadial)
-            f("uGain", if (i == 0) 1f else 5f, raysRadial)
-            quad(raysRadial)
-            src = dst
-        }
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
-        GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
-        return rayTex[src]
+        return floatArrayOf(lightX, lightY)
     }
 
     private fun quad(pr: GlProgram) {
@@ -1343,6 +1372,10 @@ uniform vec4 uFilm;           // gate, damage, burn, seed
 uniform float uBarsAmt;
 uniform vec4 uPov;            // type, amount
 uniform vec4 uTilt;           // blur weight, focus line (top-down), half-width
+uniform float uFlareType;
+uniform vec4 uVfxA;           // type, x, y (GL), size (frame heights)
+uniform vec4 uVfxB;
+uniform vec4 uVfxAmt;
 uniform float uSkyOn;         // sky type (0 off)
 uniform sampler2D uSkyMask;   // AI sky coverage (top-down rows)
 uniform sampler2D uSkyImg;    // your sky photo
@@ -1900,6 +1933,69 @@ float lensR2(vec2 uv) {
   return dot(q, q) / (0.25 * (asp * asp + 1.0));   // 1 at the corners
 }
 
+float vh1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+
+// VFX elements drawn into the shot: fire, sparks, smoke, muzzle flash (frame-height units, y up).
+vec3 vfxElem(vec3 d, vec4 P, float amt, vec2 uv) {
+  if (P.x < 0.5 || amt < 0.001) return d;
+  float asp = uTexelY / uTexelX;
+  vec2 q = vec2((uv.x - P.y) * asp, uv.y - P.z) / max(P.w, 0.01);
+  float t = uTime;
+  if (P.x < 1.5) {
+    // Fire: turbulent tongues rising from the base, hot core, flickering light thrown on the scene.
+    q.y *= 0.55;
+    float n = vnoise(vec2(q.x * 4.0, q.y * 3.0 - t * 3.2)) * 0.6 + vnoise(vec2(q.x * 9.0, q.y * 7.0 - t * 5.0)) * 0.4;
+    float yy = clamp(q.y, 0.0, 1.5);
+    float w = 0.3 * (1.0 - clamp(yy, 0.0, 1.0)) + 0.03;
+    float body = 1.0 - smoothstep(w * 0.45, w, abs(q.x + (n - 0.5) * 0.3 * yy));
+    float h = q.y + (n - 0.5) * 0.45;
+    float I = body * smoothstep(-0.06, 0.05, q.y) * (1.0 - smoothstep(0.25, 1.0, h)) * amt;
+    vec3 col = mix(vec3(0.55, 0.04, 0.0), vec3(1.0, 0.42, 0.04), smoothstep(0.05, 0.45, I));
+    col = mix(col, vec3(1.0, 0.88, 0.55), smoothstep(0.55, 0.95, I));
+    float fl = 0.85 + 0.15 * sin(t * 23.0) * sin(t * 7.3 + 1.0);
+    d += d * vec3(1.0, 0.55, 0.22) * amt * fl * 0.7 * exp(-dot(q - vec2(0.0, 0.3), q - vec2(0.0, 0.3)) * 0.6);
+    d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(col * I * 1.5, 0.0, 1.0));
+  } else if (P.x < 2.5) {
+    // Sparks: glowing bits thrown up and out, falling under gravity, each a short motion streak.
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 36; i++) {
+      float fi = float(i);
+      float per = 0.7 + 0.9 * vh1(fi + 1.0);
+      float ph = fract(t / per + vh1(fi + 7.0));
+      float vx = (vh1(fi + 3.0) - 0.5) * 1.6;
+      float vy = 1.0 + 1.2 * vh1(fi + 5.0);
+      vec2 pos = vec2(vx * ph, vy * ph - 2.2 * ph * ph) * 0.8;
+      vec2 vel = vec2(vx, vy - 4.4 * ph) * 0.8;
+      vec2 a0 = pos - vel * 0.07;
+      vec2 pa = q - a0; vec2 ba = pos - a0;
+      float hh = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+      float dl = length(pa - ba * hh);
+      float life = 1.0 - ph;
+      acc += mix(vec3(1.0, 0.35, 0.05), vec3(1.0, 0.85, 0.5), life) * (exp(-dl * 160.0) * 1.6 + exp(-dl * 35.0) * 0.25) * life;
+    }
+    d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(acc * amt, 0.0, 1.0));
+  } else if (P.x < 3.5) {
+    // Smoke: a rising, widening, slowly churning plume, lit by the scene.
+    float yy = clamp(q.y, 0.0, 3.0);
+    float w = 0.12 + 0.45 * yy;
+    float n = vnoise(vec2(q.x * 2.5, q.y * 2.0 - t * 0.45)) * 0.65 + vnoise(q * 5.0 - vec2(0.0, t * 0.9)) * 0.35;
+    float shape = 1.0 - smoothstep(w * 0.4, w, abs(q.x + (n - 0.5) * 0.4 * yy));
+    float dens = smoothstep(0.2, 0.6, n * 0.8 + shape * 0.5) * shape * smoothstep(-0.05, 0.15, q.y) * (1.0 - smoothstep(1.4, 2.6, q.y)) * amt;
+    vec3 sc = vec3(0.32 + 0.35 * n) * (0.6 + 0.6 * luma(clamp(d, 0.0, 1.0)));
+    d = mix(d, sc, clamp(dens * 1.1, 0.0, 0.92));
+  } else {
+    // Muzzle flash: a hot star burst with rays and a flash of light over the scene.
+    float r = length(q);
+    float ang = atan(q.y, q.x);
+    float rays = pow(abs(cos(ang * 3.0 + 0.4)), 10.0) * exp(-r * 6.0) + pow(abs(cos(ang * 5.0)), 30.0) * exp(-r * 4.0) * 0.6;
+    float core = exp(-r * 22.0) * 2.5 + exp(-r * 7.0) * 0.6;
+    vec3 col = mix(vec3(1.0, 0.55, 0.15), vec3(1.0, 0.95, 0.8), clamp(core, 0.0, 1.0));
+    d += d * vec3(1.0, 0.75, 0.45) * amt * 0.9 * exp(-r * 0.8);
+    d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(col * (rays + core) * amt * 1.6, 0.0, 1.0));
+  }
+  return d;
+}
+
 void main() {
   vec2 uv = clamp(vTexCoords + uWeave, vec2(0.0), vec2(1.0));
   if (uShake.w > 1.0001) {
@@ -2369,24 +2465,74 @@ void main() {
     float wFr = uTexelY / uTexelX;                                                          // width in heights
     float ax = abs(px.x) / wFr;
     // Line thickness scales with the frame (2.2 / 9 px at 1080p), so preview and 4K export match.
-    float line = exp(-pow(px.y * 1080.0 / 2.2, 2.0)) * exp(-ax / 0.33);
-    float wide = exp(-pow(px.y * 1080.0 / 9.0, 2.0)) * exp(-ax / 0.17) * 0.5;
-    float core = exp(-dot(px, px) / (2.0 * 0.02 * 0.02));
-    float halo = exp(-dot(px, px) / (2.0 * 0.11 * 0.11)) * 0.35;
-    vec3 add = tint * (line * 2.0 + wide * 1.2) + vec3(1.0, 0.95, 0.85) * core + vec3(1.0, 0.6, 0.25) * halo * 1.4;
-    // Ghosts mirror the light through the frame centre.
+    vec3 add = vec3(0.0);
     vec2 c = vec2(0.5);
-    for (int g = 0; g < 3; g++) {
-      float k = g == 0 ? 0.62 : (g == 1 ? 0.8 : 1.15);
-      float sz = g == 0 ? 0.028 : (g == 1 ? 0.013 : 0.046);
-      vec3 col = g == 0 ? vec3(0.4, 0.7, 1.0) : (g == 1 ? vec3(1.0, 0.6, 0.3) : vec3(0.3, 0.5, 1.0));
-      vec2 gp = c + (c - uFlarePos) * k;
-      vec2 dg = vec2((uv.x - gp.x) * wFr, uv.y - gp.y);
-      add += col * exp(-dot(dg, dg) / (2.0 * sz * sz)) * 0.18;
+    float rr = length(px);
+    if (uFlareType < 0.5) {
+      float line = exp(-pow(px.y * 1080.0 / 2.2, 2.0)) * exp(-ax / 0.33);
+      float wide = exp(-pow(px.y * 1080.0 / 9.0, 2.0)) * exp(-ax / 0.17) * 0.5;
+      float core = exp(-dot(px, px) / (2.0 * 0.02 * 0.02));
+      float halo = exp(-dot(px, px) / (2.0 * 0.11 * 0.11)) * 0.35;
+      add = tint * (line * 2.0 + wide * 1.2) + vec3(1.0, 0.95, 0.85) * core + vec3(1.0, 0.6, 0.25) * halo * 1.4;
+      // Ghosts mirror the light through the frame centre.
+      for (int g = 0; g < 3; g++) {
+        float k = g == 0 ? 0.62 : (g == 1 ? 0.8 : 1.15);
+        float sz = g == 0 ? 0.028 : (g == 1 ? 0.013 : 0.046);
+        vec3 col = g == 0 ? vec3(0.4, 0.7, 1.0) : (g == 1 ? vec3(1.0, 0.6, 0.3) : vec3(0.3, 0.5, 1.0));
+        vec2 gp = c + (c - uFlarePos) * k;
+        vec2 dg = vec2((uv.x - gp.x) * wFr, uv.y - gp.y);
+        add += col * exp(-dot(dg, dg) / (2.0 * sz * sz)) * 0.18;
+      }
+    } else if (uFlareType < 1.5) {
+      // 80s star: 6 sharp spikes from a hot core, a faint rainbow ring.
+      float ang = atan(px.y, px.x);
+      float spikes = pow(abs(cos(ang * 3.0)), 60.0) * exp(-rr / 0.25) + pow(abs(cos(ang * 3.0 + 0.5236)), 200.0) * exp(-rr / 0.12) * 0.5;
+      float core = exp(-rr * rr / (2.0 * 0.025 * 0.025)) + exp(-rr / 0.08) * 0.3;
+      float ring = exp(-pow((rr - 0.16) / 0.012, 2.0)) * 0.25;
+      vec3 rb = 0.5 + 0.5 * cos(6.2831 * (rr * 6.0 + vec3(0.0, 0.33, 0.67)));
+      add = vec3(1.0, 0.96, 0.9) * (spikes * 1.4 + core) + rb * ring;
+    } else if (uFlareType < 2.5) {
+      // Sun ring: a big soft halo ring around the sun and a wide glow (shooting into the sun).
+      float glow = exp(-rr / 0.22) * 0.6 + exp(-rr * rr / (2.0 * 0.03 * 0.03));
+      float ring = exp(-pow((rr - 0.32) / 0.04, 2.0)) * 0.22;
+      vec3 rb = 0.5 + 0.5 * cos(6.2831 * ((rr - 0.32) * 12.0 + vec3(0.0, 0.33, 0.67)));
+      add = vec3(1.0, 0.85, 0.6) * glow + mix(vec3(1.0, 0.9, 0.7), rb, 0.6) * ring;
+    } else if (uFlareType < 3.5) {
+      // Ghost chain: coloured polygon ghosts strung along the line through the centre.
+      add = vec3(1.0, 0.9, 0.75) * (exp(-rr * rr / (2.0 * 0.03 * 0.03)) + exp(-rr / 0.1) * 0.25);
+      for (int g = 0; g < 6; g++) {
+        float fg = float(g);
+        float k = -0.35 + fg * 0.42;
+        float sz = 0.018 + 0.035 * fract(fg * 0.618 + 0.2);
+        vec3 col = 0.55 + 0.45 * cos(6.2831 * (fg * 0.17 + vec3(0.0, 0.33, 0.67)));
+        vec2 gp = c + (c - uFlarePos) * k;
+        vec2 dg = vec2((uv.x - gp.x) * wFr, uv.y - gp.y);
+        float hexd = max(abs(dg.x) * 0.866 + abs(dg.y) * 0.5, abs(dg.y));
+        add += col * (1.0 - smoothstep(sz * 0.8, sz, hexd)) * 0.28;
+      }
+    } else if (uFlareType < 4.5) {
+      // Blue streak (sci-fi blockbuster): a very long, very thin blue line edge to edge.
+      float line = exp(-pow(px.y * 1080.0 / 1.6, 2.0)) * exp(-ax / 0.9);
+      float wide = exp(-pow(px.y * 1080.0 / 14.0, 2.0)) * exp(-ax / 0.4) * 0.35;
+      float core = exp(-rr * rr / (2.0 * 0.018 * 0.018));
+      add = vec3(0.25, 0.55, 1.0) * (line * 2.5 + wide) + vec3(0.85, 0.92, 1.0) * core;
+    } else {
+      // Vintage warm: amber veil and soft round ghosts, low contrast glow (old uncoated glass).
+      add = vec3(1.0, 0.7, 0.35) * (exp(-rr / 0.3) * 0.45 + exp(-rr * rr / (2.0 * 0.04 * 0.04)));
+      for (int g = 0; g < 3; g++) {
+        float k = 0.5 + float(g) * 0.4;
+        vec2 gp = c + (c - uFlarePos) * k;
+        vec2 dg = vec2((uv.x - gp.x) * wFr, uv.y - gp.y);
+        add += vec3(1.0, 0.6, 0.3) * exp(-dot(dg, dg) / (2.0 * 0.06 * 0.06)) * 0.12;
+      }
+      add += vec3(1.0, 0.75, 0.45) * 0.05;   // veiling glare
     }
     add *= uAna * 1.25;
     d = 1.0 - (1.0 - clamp(d, 0.0, 1.0)) * (1.0 - clamp(add, 0.0, 1.0)) + max(d - 1.0, 0.0);
   }
+
+  d = vfxElem(d, uVfxA, uVfxAmt.x, uv);
+  d = vfxElem(d, uVfxB, uVfxAmt.y, uv);
 
   // Matte fade
   d = d * (1.0 - uFade * 0.12) + uFade * 0.07;

@@ -547,6 +547,25 @@ private class OverlayCompositeProgram(
         val edit = holder.cropEditClipId == o.id
         var m = TransformMapping.of(tr, sw.toFloat(), sh.toFloat(), outW.toFloat(), outH.toFloat(), edit)
         holder.stabAt(o.id, t)?.let { (st, i) -> m = TransformMapping.withStab(m, st, i, sw.toFloat(), sh.toFloat()) }
+        // 3D title: follow the tracked surface (output px at t → output px when it was placed).
+        o.plane?.let { pl ->
+            PlaneTracker.at(pl, t)?.let { hn ->
+                val s = doubleArrayOf(outW.toDouble(), 0.0, 0.0, 0.0, outH.toDouble(), 0.0, 0.0, 0.0, 1.0)
+                val si = doubleArrayOf(1.0 / outW, 0.0, 0.0, 0.0, 1.0 / outH, 0.0, 0.0, 0.0, 1.0)
+                val g = Geometry.mul(s, Geometry.mul(Geometry.inv(hn), si))
+                // The picture-edge mapping is affine: linearise the surface warp at the frame centre.
+                val cx = outW / 2.0; val cy = outH / 2.0
+                val p0 = Geometry.apply(g, cx, cy); val px = Geometry.apply(g, cx + 1, cy); val py = Geometry.apply(g, cx, cy + 1)
+                val a = px[0] - p0[0]; val b = py[0] - p0[0]; val c = px[1] - p0[1]; val d = py[1] - p0[1]
+                val lin = doubleArrayOf(a, b, p0[0] - a * cx - b * cy, c, d, p0[1] - c * cx - d * cy)
+                val q = m.pic
+                val pic = doubleArrayOf(
+                    q[0] * lin[0] + q[1] * lin[3], q[0] * lin[1] + q[1] * lin[4], q[0] * lin[2] + q[1] * lin[5] + q[2],
+                    q[3] * lin[0] + q[4] * lin[3], q[3] * lin[1] + q[4] * lin[4], q[3] * lin[2] + q[4] * lin[5] + q[5],
+                )
+                m = TransformMapping(Geometry.mul(m.h, g), pic, m.crop, m.picFoot, m.picW, m.picH)
+            }
+        }
         lastMapping = m
         place.use()
         place.setSamplerTexIdUniform("uTex", srcTex, 0)

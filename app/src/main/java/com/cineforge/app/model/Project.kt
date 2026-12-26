@@ -82,6 +82,8 @@ data class AudioClip(
     val volume: Float = 1f,
     val fadeInMs: Long = 0L,
     val fadeOutMs: Long = 0L,
+    /** The untouched original, when this layer is a processed copy (dialogue cleanup, room, music fit). */
+    val original: String? = null,
 ) {
     val lengthMs: Long get() = (endMs - startMs).coerceAtLeast(1L)
 
@@ -187,6 +189,8 @@ data class OverlayClip(
     val gradeLike: String? = null,
     /** Greyscale mask image (white = show), in the overlay picture's own coordinates (Clone / twins). */
     val mask: String? = null,
+    /** Surface track (3D titles): the overlay sticks to the scene with its perspective. */
+    val plane: PlaneTrack? = null,
 ) {
     val id: String get() = clip.id
     val endMs: Long get() = offsetMs + clip.lengthMs
@@ -197,6 +201,21 @@ data class OverlayClip(
         val BLEND_NAMES = listOf("Normal", "Screen", "Multiply", "Overlay", "Soft light", "Add", "Lighten", "Darken", "Difference")
     }
 }
+
+/** Per frame (composition µs): homography from the first frame's surface to this frame's, normalised 0..1 coords, 9 floats each. */
+@Serializable
+data class PlaneTrack(val times: List<Long>, val h: List<Float>)
+
+/** Mastering: target loudness (LUFS), measured make-up gain, peak ceiling (dBTP), dialogue EQ. */
+@Serializable
+data class MasterSettings(
+    val on: Boolean = true,
+    val targetLufs: Float = -14f,
+    val gainDb: Float = 0f,
+    val ceilingDb: Float = -1f,
+    val dialogueEq: Boolean = true,
+    val measuredLufs: Float = 0f,
+)
 
 /** One camera angle of a multicam edit; [offsetMs] = where its first frame sits on the timeline. */
 @Serializable
@@ -235,6 +254,8 @@ data class Project(
     /** Music ducks (gets quieter) while the video's own sound — voices — plays. */
     val duckMusic: Boolean = false,
     val duckDb: Float = -12f,
+    /** Cinema mastering of the final mix (null = off). */
+    val master: MasterSettings? = null,
     /** Synthesised transition sounds: 0 off, 1 whoosh, 2 whoosh + low hit. */
     val transitionSfx: Int = 0,
     /** Multicam: the synced camera angles (offsets on this project's timeline). Empty = not a multicam edit. */

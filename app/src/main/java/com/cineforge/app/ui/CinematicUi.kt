@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -65,6 +66,9 @@ fun PointPickLayer(vm: EditorViewModel, aspect: Float) {
             "rackA", "rackB" -> { if (p.rackAx >= 0f) mark(p.rackAx, p.rackAy, true); if (p.rackBx >= 0f) mark(p.rackBx, p.rackBy, false) }
             "vert" -> mark(p.vertX, p.vertY, true)
             "ray" -> if (p.rayX >= 0f) mark(p.rayX, p.rayY, true)
+            "vfx1" -> mark(p.vfxX, p.vfxY, true)
+            "vfx2" -> mark(p.vfx2X, p.vfx2Y, true)
+            "flare" -> mark(p.flareX, p.flareY, true)
         }
     }
 }
@@ -399,5 +403,169 @@ fun DesqueezePanel(vm: EditorViewModel) {
         }
         Note(if (vm.selectedClip != null) "Applies to the selected clip." else "Applies to every clip (select one to change only that clip).", 8)
         Note("Then choose 2.39 bars or a 2.39 frame and fill it with Transform → zoom if needed.", 4)
+    }
+}
+
+@Composable
+fun VfxElementsPanel(vm: EditorViewModel) {
+    val p = vm.params
+    var slot by remember { mutableIntStateOf(1) }
+    DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Drawn VFX placed in the shot: a fire with flickering light on the scene, a shower of sparks, rising smoke, a muzzle flash. Two at once (slot 1 and 2).")
+        PillRow { Pill("Element 1", slot == 1) { slot = 1 }; Pill("Element 2", slot == 2) { slot = 2 } }
+        val type = if (slot == 1) p.vfxType else p.vfx2Type
+        Head("Type")
+        PillRow {
+            listOf("None", "Fire", "Sparks", "Smoke", "Muzzle flash").forEachIndexed { i, n ->
+                Pill(n, type == i) { vm.update(if (slot == 1) vm.params.copy(vfxType = i, vfxAmt = if (i == 4) 0f else 1f) else vm.params.copy(vfx2Type = i, vfx2Amt = if (i == 4) 0f else 1f)) }
+            }
+        }
+        if (type != 0) {
+            val key = if (slot == 1) "vfx1" else "vfx2"
+            PillRow { Pill("Place it (tap)", vm.pickPoint == key) { vm.pickPoint = if (vm.pickPoint == key) null else key } }
+            val size = if (slot == 1) p.vfxSize else p.vfx2Size
+            ValueSlider("Size", "${(size * 100).roundToInt()}", size, 0.05f..1f) { vm.update(if (slot == 1) vm.params.copy(vfxSize = it) else vm.params.copy(vfx2Size = it)) }
+            if (type == 4) PillRow { Pill("Flash at the playhead", false) { vm.muzzleFlash(slot) } }
+            else {
+                val amt = if (slot == 1) p.vfxAmt else p.vfx2Amt
+                ValueSlider("Amount", "${(amt * 100).roundToInt()}", amt, 0f..1f) { vm.update(if (slot == 1) vm.params.copy(vfxAmt = it) else vm.params.copy(vfx2Amt = it)) }
+            }
+        }
+        Note("Tap the base of the fire / smoke, or the gun's muzzle. Animate Amount in Keyframes (VFX 1 / 2) to light or put out a fire. Best on steady shots.", 8)
+    }
+}
+
+@Composable
+fun FlareLibraryPanel(vm: EditorViewModel) {
+    val p = vm.params
+    DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Cinema lens flares on a light in the shot. They can follow the brightest light as the camera moves.")
+        val types = listOf("Anamorphic", "80s star", "Sun ring", "Ghost chain", "Blue streak", "Vintage warm")
+        types.chunked(3).forEach { row ->
+            PillRow { row.forEach { n -> val i = types.indexOf(n); Pill(n, p.flareType == i) { vm.update(vm.params.copy(flareType = i, anamorphic = if (vm.params.anamorphic == 0f) 0.7f else vm.params.anamorphic)) } } }
+            Spacer(Modifier.height(6.dp))
+        }
+        ValueSlider("Flare", "${(p.anamorphic * 100).roundToInt()}", p.anamorphic, 0f..1f) { vm.update(vm.params.copy(anamorphic = it)) }
+        Head("Where")
+        PillRow {
+            Pill("Follow the brightest light", p.flareFollow) { vm.pickPoint = null; vm.update(vm.params.copy(flareFollow = !p.flareFollow)) }
+            Pill("Place it (tap)", vm.pickPoint == "flare") { vm.update(vm.params.copy(flareFollow = false)); vm.pickPoint = if (vm.pickPoint == "flare") null else "flare" }
+        }
+        Note("Anamorphic and Blue streak use the streak colour from Effects → Anamorphic.", 8)
+    }
+}
+
+@Composable
+fun HyperlapsePanel(vm: EditorViewModel) {
+    var speed by remember { mutableFloatStateOf(20f) }
+    var blend by remember { mutableIntStateOf(4) }
+    var defl by remember { mutableStateOf(true) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Speed a walk, a drive or a sky up 10-100×. Every real frame is used: several are blended into each (motion streaks smoothly, like a long-exposure time-lapse) and brightness flicker is evened out.")
+        Head("Speed")
+        PillRow { listOf(10f, 20f, 40f, 100f).forEach { s -> Pill("${s.toInt()}×", speed == s) { speed = s } } }
+        Head("Motion blend")
+        PillRow { listOf(1 to "Crisp", 4 to "Smooth", 8 to "Dreamy").forEach { (b, n) -> Pill(n, blend == b) { blend = b } } }
+        PillRow { Pill("Remove flicker", defl) { defl = !defl } }
+        Head("Make it")
+        PillRow { Pill(vm.lapseBusy ?: "Time-lapse the clip at the playhead", false) { if (vm.lapseBusy == null) vm.hyperlapse(speed, blend, defl) } }
+        Note("The clip is replaced by the baked time-lapse (Undo brings it back). For a walking hyperlapse, run Frame → Stabilize on the result.", 8)
+    }
+}
+
+@Composable
+fun TrackedTitlePanel(vm: EditorViewModel) {
+    var l1 by remember { mutableStateOf("") }
+    var l2 by remember { mutableStateOf("") }
+    var style by remember { mutableStateOf(com.cineforge.app.engine.Titles.Style.LOCATION) }
+    var dur by remember { mutableLongStateOf(4000L) }
+    val o = vm.selectedOverlay
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Text that lives in the scene: it sticks to a wall, the ground or the landscape and moves with real perspective as the camera moves (Fincher, Breaking Bad, Zombieland).")
+        Head("1 · The title")
+        PillRow {
+            listOf(com.cineforge.app.engine.Titles.Style.LOCATION, com.cineforge.app.engine.Titles.Style.FEATURE, com.cineforge.app.engine.Titles.Style.MINIMAL, com.cineforge.app.engine.Titles.Style.EPIC).forEach { s ->
+                Pill(s.label, style == s) { style = s }
+            }
+        }
+        androidx.compose.material3.OutlinedTextField(value = l1, onValueChange = { l1 = it }, placeholder = { Text(style.hint1, fontSize = 13.sp) }, singleLine = true,
+            colors = bwFieldColors(), modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp))
+        androidx.compose.material3.OutlinedTextField(value = l2, onValueChange = { l2 = it }, placeholder = { Text(style.hint2, fontSize = 13.sp) }, singleLine = true,
+            colors = bwFieldColors(), modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp))
+        PillRow { listOf(2500L, 4000L, 6000L).forEach { d -> Pill("${d / 1000.0}s", dur == d) { dur = d } } }
+        PillRow { Pill(if (vm.titleBusy) "Adding…" else "Add at the playhead", false) { if (!vm.titleBusy) vm.addTrackedTitle(style, l1, l2, dur) } }
+        Head("2 · Place it (Transform), then stick it")
+        PillRow {
+            if (vm.trackBusy != null) Pill("Cancel · ${vm.trackBusy}", false) { vm.cancelTrack() }
+            else {
+                Pill("Stick to the surface under it", false) { vm.stickToScene(false) }
+                Pill("Stick to the whole scene", false) { vm.stickToScene(true) }
+            }
+            if (o?.plane != null) Pill("Unstick", false) { vm.unstick() }
+        }
+        Note(if (o == null) "Select the title on the timeline to stick it." else if (o.plane != null) "This title is stuck to the scene." else "Selected: ${o.clip.name}.", 8)
+        Note("Works best on shots where the camera moves but the surface doesn't (pans, drone shots, walking past a wall).", 4)
+    }
+}
+
+@Composable
+fun DialogueCleanPanel(vm: EditorViewModel) {
+    var amt by remember { mutableFloatStateOf(0.6f) }
+    var wind by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Removes steady noise behind voices (traffic, fans, hiss, air conditioning) by learning it from the pauses between words. Wind mode also cuts rumble and gusts.")
+        ValueSlider("Strength", "${(amt * 100).roundToInt()}", amt, 0.1f..1f) { amt = it }
+        PillRow { Pill("Wind / rumble", wind) { wind = !wind } }
+        PillRow { Pill(vm.soundBusy ?: "Clean it", false) { if (vm.soundBusy == null) vm.cleanDialogue(amt, wind) } }
+        Note(if (vm.selectedAudio != null) "Cleans the selected sound layer." else "Cleans the sound of the clip at the playhead onto a voice layer (select a layer to clean that instead).", 8)
+    }
+}
+
+@Composable
+fun RoomSpacePanel(vm: EditorViewModel) {
+    var amt by remember { mutableFloatStateOf(0.7f) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Makes a voice-over sound like it was recorded in the scene. Built on the phone from real room acoustics: early echoes and a decaying tail.")
+        ValueSlider("Amount", "${(amt * 100).roundToInt()}", amt, 0.1f..1f) { amt = it }
+        com.cineforge.app.engine.AudioLab.Space.values().forEach { sp ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF111111))
+                .clickable { if (vm.soundBusy == null) vm.roomSpace(sp, amt) }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Text(sp.label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = White)
+                Text(sp.note, fontSize = 11.sp, color = Muted)
+            }
+        }
+        if (vm.selectedAudio?.original != null) PillRow { Pill("Restore original", false) { vm.restoreOriginalSound() } }
+        Note(vm.soundBusy ?: "Select the voice layer first. Each tap processes the sound as it is now (restore the original before trying another space).", 8)
+    }
+}
+
+@Composable
+fun MusicFitPanel(vm: EditorViewModel) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Re-cuts the song so it ends exactly when the film ends, on its real ending: whole bars are removed (or repeated) in the middle, where the music sounds most alike on both sides, joined on the beat.")
+        PillRow { Pill(vm.soundBusy ?: "Fit the music to the film", false) { if (vm.soundBusy == null) vm.musicFit() } }
+        if (vm.selectedAudio?.original != null) PillRow { Pill("Restore original", false) { vm.restoreOriginalSound() } }
+        Note("Uses the selected music layer (or the first one). Fit again after changing the edit.", 8)
+    }
+}
+
+@Composable
+fun MasterPanel(vm: EditorViewModel) {
+    val m = vm.project?.master
+    var eq by remember { mutableStateOf(m?.dialogueEq ?: true) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Note("Finishes the whole mix like a film: measured to the loudness standard where you'll show it, a limiter so nothing ever clips, and an EQ that keeps voices clear.")
+        PillRow { Pill("Dialogue EQ", eq) { eq = !eq } }
+        Head("Master for")
+        PillRow {
+            Pill("Streaming (-14)", false) { if (vm.soundBusy == null) vm.master(-14f, eq) }
+            Pill("YouTube (-14)", false) { if (vm.soundBusy == null) vm.master(-14f, eq) }
+            Pill("Cinema / TV (-24)", false) { if (vm.soundBusy == null) vm.master(-24f, eq) }
+            Pill("Loud social (-11)", false) { if (vm.soundBusy == null) vm.master(-11f, eq) }
+        }
+        if (m?.on == true) PillRow { Pill("Turn mastering off", false) { vm.masterOff() } }
+        Note(vm.soundBusy ?: (if (m?.on == true) "Mastered: measured ${"%.1f".format(m.measuredLufs)} LUFS → ${"%.0f".format(m.targetLufs)} LUFS (${"%.1f".format(m.gainDb)} dB)." else "Master after the edit and the music are done; again if you change them."), 8)
     }
 }

@@ -511,3 +511,12 @@ Preview error report: `IllegalStateException: Source not found` at DefaultAudioM
 - Matrix slow-mo targets the footage moment under the playhead even if the clip already had a ramp.
 - Split diopter off no longer raises depth blur.
 - All shaders re-compiled headless (CineGrade, rays, overlay COMP).
+
+## v8.6 (build 84): VFX + Hollywood sound
+- Fire / sparks / smoke / muzzle flash: 2 slots (vfx*/vfx2*), shader vfxElem(), channels vfxAmt/vfx2Amt, vm.muzzleFlash keys a pulse.
+- Lens flare library: flareType 0-5 in the uAna block; flareFollow uses the light tracker (lightPass/trackLight shared with god rays; manual rays no longer move the followed light).
+- Hyperlapse: engine/Timelapse.kt bakes with Transformer (speed N, TimelapseEffect blends last 1-8 frames + deflicker by running mean luma, 30 fps FrameDrop), clip replaced.
+- 3D titles: engine/PlaneTracker.kt (LK + RANSAC homography, chained, normalised frame coords incl. letterbox) → OverlayClip.plane; Overlays composes m.h with S·inv(H(t))·S⁻¹ (pic linearised).
+- Sound (engine/AudioLab.kt, tested headless: LUFS -3.05 for FS sine, denoise -12 dB noise / tone kept, rooms unit-energy IR, music fit exact length):
+  dialogue cleanup (spectral subtraction, noise print from quietest 15%), room & space (8 spaces incl. phone/radio), music fit (beat-aligned cut/repeat with similarity search, keeps ending), mastering (offline LUFS of the mix → MasterProcessor on the composition: gain + dialogue EQ + limiter -1 dB).
+- AudioClip.original = "uri|start|end|dur" of the untouched sound (Restore original).

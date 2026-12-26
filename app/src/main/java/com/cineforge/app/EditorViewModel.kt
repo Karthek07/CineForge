@@ -4523,7 +4523,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     // Spatial / AI effects can't live in a LUT either.
                     rain = 0f, snow = 0f, dust = 0f, embers = 0f, fog = 0f, leak = 0f, skyType = 0,
                     depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f, relight = 0f, rimLight = 0f, skinSmooth = 0f,
-                    night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0, storm = 0f, lightning = 0f, haze = 0f, neon = 0f, lensRain = 0f, diopter = false, shake = 0f, filmGate = 0, filmDamage = 0f, filmBurn = 0f, pov = 0, tilt = 0f,
+                    night = 0f, rays = 0f, rackAx = -1f, vertigo = 0f, lensType = 0, storm = 0f, lightning = 0f, haze = 0f, neon = 0f, lensRain = 0f, diopter = false, shake = 0f, filmGate = 0, filmDamage = 0f, filmBurn = 0f, pov = 0, tilt = 0f, vfxType = 0, vfx2Type = 0,
                 )
                 val h = src.also { it.params = g; it.clipParams = if (clip != null) mapOf(clipId to g) else emptyMap(); it.anim = emptyMap(); it.overlays = emptyList() }
                 val n = 33
@@ -5259,6 +5259,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             "rackB" -> update(g.copy(rackBx = x, rackBy = y))
             "vert" -> update(g.copy(vertX = x, vertY = y))
             "ray" -> update(g.copy(rayX = x, rayY = y))
+            "vfx1" -> update(g.copy(vfxX = x, vfxY = y))
+            "vfx2" -> update(g.copy(vfx2X = x, vfx2Y = y))
+            "flare" -> update(g.copy(flareX = x, flareY = y, flareFollow = false))
         }
         pickPoint = null
     }
@@ -5575,6 +5578,266 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         lastGradeUndoAt = 0L
         commit(p.copy(clips = p.clips.map { c -> if (c.isImage || (sel != null && c.id != sel.id)) c else c.copy(transform = c.transform.copy(squeeze = f)) }))
         message = if (sel != null) "Desqueeze ${"%.2f".format(f)}× on this clip." else "Desqueeze ${"%.2f".format(f)}× on all clips."
+    }
+
+    // ---------------------------------------------------------------- Hollywood sound
+    var soundBusy by mutableStateOf<String?>(null)
+        private set
+
+    /** "uri|start|end|duration" of a layer's untouched original. */
+    private fun origTag(a: AudioClip) = a.original ?: "${a.uri}|${a.startMs}|${a.endMs}|${a.sourceDurationMs}"
+    private fun origParts(tag: String): AudioClip? = tag.split('|').takeIf { it.size == 4 }?.let {
+        AudioClip(uri = it[0], startMs = it[1].toLong(), endMs = it[2].toLong(), sourceDurationMs = it[3].toLong())
+    }
+
+    private fun soundFile(tag: String) = java.io.File(java.io.File(ctx.filesDir, "sound").also { it.mkdirs() }, "${tag}_${System.currentTimeMillis()}.wav")
+
+    /** The audio layer to work on: the selected one, else the first of [kind]. */
+    private fun targetAudio(kind: String?): AudioClip? {
+        val p = project ?: return null
+        return selectedAudio ?: p.audio.firstOrNull { kind == null || it.kind == kind }
+    }
+
+    /**
+     * Dialogue cleanup. A selected sound layer is replaced by a cleaned copy; otherwise the sound of the
+     * clip at the playhead is cleaned onto a voice layer in its place (the clip's own sound is muted).
+     */
+    fun cleanDialogue(amount: Float, wind: Boolean) {
+        val p = project ?: return
+        val a = selectedAudio
+        val clip = if (a == null) p.clips.getOrNull(p.clipIndexAt(positionMs))?.takeIf { !it.isImage && it.hasAudio } else null
+        if (a == null && clip == null) { message = "Select a voice layer, or put the playhead on a clip with sound."; return }
+        if (clip != null && (kotlin.math.abs(clip.speed - 1f) > 0.01f || clip.hasRamp)) { message = "Clean the sound of clips at normal speed (or extract it to a layer first)."; return }
+        soundBusy = "Learning the noise…"
+        viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.Default) {
+                    val src = a?.uri ?: clip!!.uri
+                    val from = (a?.startMs ?: clip!!.startMs) * 1000L
+                    val to = (a?.endMs ?: clip!!.endMs) * 1000L
+                    val x = com.cineforge.app.engine.AudioLab.decode(ctx, src, from, to) ?: error("couldn't read the sound")
+                    val y = com.cineforge.app.engine.AudioLab.cleanDialogue(x, amount, wind) { soundBusy = "Cleaning… ${(it * 100).toInt()}%" }
+                    val f = soundFile("clean"); com.cineforge.app.engine.AudioLab.write(f, y); f to (y.size * 1000L / com.cineforge.app.engine.AudioLab.RATE)
+                }
+                val (f, len) = res
+                val cur = project ?: return@launch
+                val uri = Uri.fromFile(f).toString()
+                val np = if (a != null) cur.copy(audio = cur.audio.map { if (it.id == a.id) it.copy(uri = uri, original = origTag(it), startMs = 0L, endMs = len, sourceDurationMs = len) else it })
+                else {
+                    val at = cur.startMsOf(clip!!.id) ?: 0L
+                    cur.mapClip(clip.id) { it.copy(volume = 0f) }.copy(audio = cur.audio + AudioClip(uri = uri, name = "Clean dialogue", kind = AudioClip.KIND_VOICE,
+                        sourceDurationMs = len, startMs = 0L, endMs = len, offsetMs = at, volume = clip.volume.coerceAtLeast(0.01f)))
+                }
+                commit(np)
+                message = if (a != null) "Dialogue cleaned." else "Dialogue cleaned onto a voice layer (the clip's own sound is muted). If you move the clip, move the layer too."
+            } catch (e: Throwable) { CrashLog.error("clean", e); message = "Couldn't clean it: ${e.message ?: e.javaClass.simpleName}" }
+            finally { soundBusy = null }
+        }
+    }
+
+    /** Puts a voice layer into a space (room, hall, street, car, phone…). [amount] 0 = original. */
+    fun roomSpace(space: com.cineforge.app.engine.AudioLab.Space, amount: Float) {
+        val a = targetAudio(AudioClip.KIND_VOICE) ?: run { message = "Select a voice-over / dialogue layer first."; return }
+        soundBusy = "Building the ${space.label.lowercase()}…"
+        viewModelScope.launch {
+            try {
+                val (f, len) = withContext(Dispatchers.Default) {
+                    // What the layer plays now (already-cleaned sound stays cleaned).
+                    val x = com.cineforge.app.engine.AudioLab.decode(ctx, a.uri, a.startMs * 1000L, a.endMs * 1000L) ?: error("couldn't read the sound")
+                    val y = com.cineforge.app.engine.AudioLab.space(x, space, amount)
+                    val f = soundFile("space"); com.cineforge.app.engine.AudioLab.write(f, y); f to (y.size * 1000L / com.cineforge.app.engine.AudioLab.RATE)
+                }
+                updateAudio(a.id) { it.copy(uri = Uri.fromFile(f).toString(), original = origTag(it), startMs = 0L, endMs = len, sourceDurationMs = len) }
+                message = "${space.label} added. Undo, or Restore original, to take it off."
+            } catch (e: Throwable) { CrashLog.error("space", e); message = "Couldn't do it: ${e.message ?: e.javaClass.simpleName}" }
+            finally { soundBusy = null }
+        }
+    }
+
+    /** Back to the untouched sound of a processed layer. */
+    fun restoreOriginalSound() {
+        val a = selectedAudio ?: return
+        if (a.name == "Clean dialogue" && a.original == null) { message = "Delete this layer and turn the clip's sound back up to undo the cleanup (or use Undo)."; return }
+        val o = a.original?.let { origParts(it) } ?: run { message = "This layer is already the original."; return }
+        updateAudio(a.id) { it.copy(uri = o.uri, original = null, startMs = o.startMs, endMs = o.endMs, sourceDurationMs = o.sourceDurationMs) }
+        message = "Original restored."
+    }
+
+    /** Re-cuts the music layer on its beats so it ends exactly with the film, keeping its real ending. */
+    fun musicFit() {
+        val p = project ?: return
+        val a = targetAudio(AudioClip.KIND_MUSIC) ?: run { message = "Add or select a music layer first."; return }
+        val target = (p.totalMs() - a.offsetMs) / 1000.0
+        if (target < 10) { message = "The film after the music's start is too short to fit a song to."; return }
+        soundBusy = "Finding the beats…"
+        viewModelScope.launch {
+            try {
+                val (f, len) = withContext(Dispatchers.Default) {
+                    // Always from the untouched song, from where the layer starts to the song's real end.
+                    val o = a.original?.let { origParts(it) } ?: a
+                    val src = o.uri
+                    val x = com.cineforge.app.engine.AudioLab.decode(ctx, src, o.startMs * 1000L) ?: error("couldn't read the song")
+                    val beats = com.cineforge.app.engine.SoundDesign.beats(ctx, src) ?: error("couldn't find the beat")
+                    soundBusy = "Re-cutting on the beat…"
+                    val shifted = beats.timesSec.map { it - o.startMs / 1000.0 }.filter { it >= 0 }.toDoubleArray()
+                    val y = com.cineforge.app.engine.AudioLab.fitMusic(x, shifted, target) ?: error("no good place to cut this song")
+                    val f = soundFile("fit"); com.cineforge.app.engine.AudioLab.write(f, y); f to (y.size * 1000L / com.cineforge.app.engine.AudioLab.RATE)
+                }
+                updateAudio(a.id) { it.copy(uri = Uri.fromFile(f).toString(), original = origTag(it), startMs = 0L, endMs = len, sourceDurationMs = len, fadeOutMs = 0L) }
+                message = "Music re-cut to ${"%.1f".format(len / 1000.0)}s: it now ends with the film, on its real ending."
+            } catch (e: Throwable) { CrashLog.error("musicfit", e); message = "Couldn't fit it: ${e.message ?: e.javaClass.simpleName}" }
+            finally { soundBusy = null }
+        }
+    }
+
+    /** Measures the film's loudness (all sound mixed as it will be) and masters it to [targetLufs]. */
+    fun master(targetLufs: Float, dialogueEq: Boolean) {
+        val p = project ?: return
+        soundBusy = "Measuring the mix…"
+        viewModelScope.launch {
+            try {
+                val lufs = withContext(Dispatchers.Default) {
+                    val rate = 11025
+                    val total = (p.totalMs() * rate / 1000).toInt().coerceAtLeast(1)
+                    val mix = FloatArray(total)
+                    fun add(uri: String, fromMs: Long, toMs: Long, at: Long, vol: Float, speed: Float) {
+                        val (x, r) = com.cineforge.app.engine.SoundDesign.decodeMono(ctx, uri, ((toMs / 1000) + 2).toInt()) ?: return
+                        val s0 = (fromMs * r / 1000).toInt(); val n = ((toMs - fromMs) / speed * rate / 1000).toInt()
+                        val o = (at * rate / 1000).toInt()
+                        for (i in 0 until n) { val k = s0 + (i * speed).toInt(); val j = o + i; if (k in x.indices && j in mix.indices) mix[j] += x[k] * vol }
+                    }
+                    p.clips.forEachIndexed { i, c -> if (!c.isImage && c.hasAudio && c.volume > 0.001f) add(c.uri, c.startMs, c.endMs, p.clipStartMs(i), c.volume, c.speed) }
+                    p.audio.forEach { a -> add(a.uri, a.startMs, a.endMs, a.offsetMs, a.volume, 1f) }
+                    p.overlays.filter { !it.clip.isImage && it.clip.hasAudio && it.clip.volume > 0.001f }.forEach { o -> add(o.clip.uri, o.clip.startMs, o.clip.endMs, o.offsetMs, o.clip.volume, o.clip.speed) }
+                    com.cineforge.app.engine.AudioLab.lufs(mix, rate)
+                }
+                if (lufs < -60) { message = "There's no sound to master."; return@launch }
+                val gain = (targetLufs - lufs.toFloat()).coerceIn(-15f, 15f)
+                commit((project ?: return@launch).copy(master = com.cineforge.app.model.MasterSettings(true, targetLufs, gain, -1f, dialogueEq, lufs.toFloat())))
+                message = "Mix measured at ${"%.1f".format(lufs)} LUFS → mastered to ${"%.0f".format(targetLufs)} LUFS (${if (gain >= 0) "+" else ""}${"%.1f".format(gain)} dB), peaks held under -1 dB."
+            } catch (e: Throwable) { CrashLog.error("master", e); message = "Couldn't measure: ${e.message ?: e.javaClass.simpleName}" }
+            finally { soundBusy = null }
+        }
+    }
+
+    fun masterOff() { val p = project ?: return; commit(p.copy(master = p.master?.copy(on = false))); message = "Mastering off." }
+
+    // ---------------------------------------------------------------- VFX elements, flares
+    fun muzzleFlash(slot: Int) = keyPulse(if (slot == 2) "vfx2Amt" else "vfxAmt", listOf(-40L to 0f, 0L to 1f, 45L to 0.6f, 90L to 0f),
+        { if (slot == 2) it.copy(vfx2Type = 4) else it.copy(vfxType = 4) }, "Muzzle flash at the playhead (add Trailer sounds → Impact for the shot).")
+
+    // ---------------------------------------------------------------- hyperlapse
+    var lapseBusy by mutableStateOf<String?>(null)
+        private set
+
+    /** Bakes the clip at the playhead into a [speed]× time-lapse (blended frames, deflickered) and swaps it in. */
+    fun hyperlapse(speed: Float, blend: Int, deflicker: Boolean) {
+        val p = project ?: return
+        val c = p.clips.getOrNull(p.clipIndexAt(positionMs))?.takeIf { !it.isImage } ?: run { message = "Put the playhead on a video clip."; return }
+        if (player.isPlaying) player.pause()
+        lapseBusy = "Making the time-lapse…"
+        viewModelScope.launch {
+            try {
+                val f = com.cineforge.app.engine.Timelapse.bake(ctx, c, speed, blend, deflicker) { lapseBusy = "Making the time-lapse… $it%" } ?: error("export failed")
+                val info = withContext(Dispatchers.IO) { com.cineforge.app.model.MediaProbe.probe(ctx, Uri.fromFile(f)) }
+                val dur = info?.durationMs ?: ((c.endMs - c.startMs) / speed).toLong()
+                val cur = project ?: return@launch
+                val nc = c.copy(uri = Uri.fromFile(f).toString(), name = "${c.name} ${speed.toInt()}×", sourceDurationMs = dur, startMs = 0L, endMs = dur,
+                    speed = 1f, hasAudio = false, fps = 30f, rampCurve = null, rampPreset = 0, stab = null, keyframes = emptyList(), maskTracks = emptyList())
+                commit(cur.mapClip(c.id) { nc })
+                message = "Time-lapse made (${"%.1f".format(dur / 1000.0)}s). For a walking hyperlapse, run Stabilize on it now."
+            } catch (e: Throwable) { CrashLog.error("hyperlapse", e); message = "Couldn't make it: ${e.message ?: e.javaClass.simpleName}" }
+            finally { lapseBusy = null }
+        }
+    }
+
+    // ---------------------------------------------------------------- tracked 3D titles
+    var trackBusy by mutableStateOf<String?>(null)
+        private set
+    @Volatile private var trackCancel = false
+    fun cancelTrack() { trackCancel = true }
+
+    /** Adds a title at the playhead for [durMs] (no push-in, so it can stick to the scene). */
+    fun addTrackedTitle(style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String, durMs: Long) {
+        val p = project ?: return
+        if (p.clips.isEmpty()) { message = "Add a clip first."; return }
+        if (l1.isBlank() && l2.isBlank()) { message = "Type the title text first."; return }
+        titleBusy = true
+        viewModelScope.launch {
+            try {
+                val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.render(ctx, style, l1.trim(), l2.trim(), frameAspect(p)) }
+                placeTitle(f, style.label, durMs, push = false, scaleTo = 1f, crawlH = 0f)
+                message = "Title added. Move / size it where it should sit (Transform), then tap Stick to the scene."
+            } finally { titleBusy = false }
+        }
+    }
+
+    /**
+     * Sticks the selected overlay (a title) to the scene: the surface under it (or the whole frame) is
+     * tracked through the overlay's time and the title follows it with real perspective.
+     */
+    fun stickToScene(wholeFrame: Boolean) {
+        val p = project ?: return
+        val o = selectedOverlay ?: run { message = "Select the title on the timeline first."; return }
+        val i = p.clipIndexAt(o.offsetMs)
+        val c = p.clips.getOrNull(i)?.takeIf { !it.isImage } ?: run { message = "The title must sit over a video clip."; return }
+        if (!plainTransform(c) || c.hasRamp) { message = "Tracking needs the clip under it without zoom, move, crop or speed ramp."; return }
+        val clipStart = p.clipStartMs(i)
+        val fromLocal = (o.offsetMs - clipStart).coerceIn(0L, c.lengthMs)
+        val toLocal = (o.endMs - clipStart).coerceIn(0L, c.lengthMs)
+        // Where to look: the title's box in the frame (as placed), grown, or the whole frame.
+        val region = if (wholeFrame) floatArrayOf(0.03f, 0.03f, 0.97f, 0.97f) else {
+            val m = holder.mappingAt(o.id, (o.offsetMs + 10) * 1000L)
+            val pts = if (m == null) null else {
+                val inv = com.cineforge.app.engine.Geometry.inv(m.h)
+                val (sw, sh) = sourceSize(o.clip)
+                listOf(0.0 to 0.0, sw.toDouble() to 0.0, sw.toDouble() to sh.toDouble(), 0.0 to sh.toDouble()).map { (x, y) -> com.cineforge.app.engine.Geometry.apply(inv, x, y) }
+            }
+            val (cw, ch) = com.cineforge.app.engine.CompositionFactory.canvasSize(p.aspect, 1080)
+            if (pts == null) floatArrayOf(0.1f, 0.1f, 0.9f, 0.9f) else {
+                val xs = pts.map { it[0] / cw }; val ys = pts.map { it[1] / ch }
+                val gx = (xs.max() - xs.min()) * 0.4; val gy = (ys.max() - ys.min()) * 0.6
+                floatArrayOf((xs.min() - gx).toFloat().coerceIn(0f, 1f), (ys.min() - gy).toFloat().coerceIn(0f, 1f), (xs.max() + gx).toFloat().coerceIn(0f, 1f), (ys.max() + gy).toFloat().coerceIn(0f, 1f))
+            }
+        }
+        if (player.isPlaying) player.pause()
+        trackCancel = false
+        trackBusy = "Tracking the scene…"
+        val fa = frameAspect(p)
+        viewModelScope.launch {
+            try {
+                val pl = withContext(Dispatchers.Default) {
+                    // Video picture → frame (the video may be letterboxed inside the frame).
+                    val va = (if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height else fa)
+                    val fw = if (va > fa) 1f else va / fa; val fh = if (va > fa) fa / va else 1f
+                    val vRegion = floatArrayOf((region[0] - (1 - fw) / 2) / fw, (region[1] - (1 - fh) / 2) / fh, (region[2] - (1 - fw) / 2) / fw, (region[3] - (1 - fh) / 2) / fh).map { it.coerceIn(0f, 1f) }.toFloatArray()
+                    val t = com.cineforge.app.engine.PlaneTracker.track(ctx, Uri.parse(c.uri), c.sourceUsAt(fromLocal), c.sourceUsAt(toLocal), vRegion,
+                        { src -> (clipStart * 1000L) + ((src - c.startMs * 1000L) / c.speed).toLong() },
+                        { trackBusy = "Tracking the scene… ${(it * 100).toInt()}%" }, { trackCancel })
+                    // Express in frame coordinates: F · Hv · F⁻¹, F = video-normalised → frame-normalised.
+                    val fm = doubleArrayOf(fw.toDouble(), 0.0, (1 - fw) / 2.0, 0.0, fh.toDouble(), (1 - fh) / 2.0, 0.0, 0.0, 1.0)
+                    val fi = com.cineforge.app.engine.Geometry.inv(fm)
+                    val n = t.times.size
+                    com.cineforge.app.model.PlaneTrack(t.times, (0 until n).flatMap { k ->
+                        val hv = DoubleArray(9) { t.h[k * 9 + it].toDouble() }
+                        val hf = com.cineforge.app.engine.Geometry.mul(fm, com.cineforge.app.engine.Geometry.mul(hv, fi))
+                        hf.map { (it / hf[8]).toFloat() }
+                    })
+                }
+                if (pl.times.size < 3) error("not enough of the scene to follow")
+                val cur = project ?: return@launch
+                commit(cur.copy(overlays = cur.overlays.map { if (it.id == o.id) it.copy(plane = pl) else it }))
+                message = "The title now sticks to the scene. If you move the clip or the title later, stick it again."
+            } catch (e: com.cineforge.app.engine.PlaneTracker.Cancelled) { message = "Tracking cancelled." }
+            catch (e: Throwable) { CrashLog.error("planetrack", e); message = "Couldn't track: ${e.message ?: e.javaClass.simpleName}" }
+            finally { trackBusy = null }
+        }
+    }
+
+    fun unstick() {
+        val p = project ?: return
+        val o = selectedOverlay ?: return
+        commit(p.copy(overlays = p.overlays.map { if (it.id == o.id) it.copy(plane = null) else it }))
     }
 
     @Volatile private var releasing = false
