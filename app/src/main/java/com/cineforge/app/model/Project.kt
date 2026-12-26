@@ -297,6 +297,8 @@ data class Project(
     val duckDb: Float = -12f,
     /** Cinema mastering of the final mix (null = off). */
     val master: MasterSettings? = null,
+    /** Superpowers export in cinema quality (full-size AI masks and backgrounds; slower). */
+    val cinemaFx: Boolean = false,
     /** Synthesised transition sounds: 0 off, 1 whoosh, 2 whoosh + low hit. */
     val transitionSfx: Int = 0,
     /** Multicam: the synced camera angles (offsets on this project's timeline). Empty = not a multicam edit. */

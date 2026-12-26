@@ -870,6 +870,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun syncHolder(p: Project) {
         holder.params = p.grade
+        holder.cinemaFx = p.cinemaFx
         holder.clipParams = p.clips.mapNotNull { c -> c.grade?.let { c.id to it } }.toMap() +
             p.overlays.mapNotNull { o -> o.gradeLike?.let { id -> o.id to (p.clips.firstOrNull { it.id == id }?.grade ?: p.grade) } }.toMap()
         val plan = TransitionPlanner.plan(p)
@@ -3627,8 +3628,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (needPlate && pw.plate == null) {
                     val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
+                    val cin = project?.cinemaFx == true
                     val pl = withContext(Dispatchers.Default) {
-                        com.cineforge.app.engine.Powers.buildPlate(ctx, c, pw.target, box, dir, { powerBusy = it }, { false })
+                        com.cineforge.app.engine.Powers.buildPlate(ctx, c, pw.target, box, dir, { powerBusy = it }, { false }, cin)
                     }
                     pw = pw.copy(plate = pl.plate.absolutePath, cam = pl.cam?.absolutePath, plateBox = pl.box)
                 }
@@ -3647,6 +3649,54 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Throwable) {
                 CrashLog.error("powers", e); message = "Couldn't add it: ${e.message ?: e.javaClass.simpleName}"
             } finally { powerBusy = null }
+        }
+    }
+
+    /** Cinema quality for superpowers (export): the clip's clean background is rebuilt at full size. */
+    fun setCinemaFx(on: Boolean) {
+        val p = project ?: return
+        // Backgrounds made at the other quality are rebuilt the next time a power needs one.
+        val clips = p.clips.map { c -> c.powers?.let { pw -> if (pw.plate != null) c.copy(powers = pw.copy(plate = null, cam = null)) else c } ?: c }
+        commit(p.copy(cinemaFx = on, clips = clips))
+        val stale = clips.any { c -> c.powers?.let { pw -> pw.plate == null && pw.events.any { it.kind <= com.cineforge.app.model.PowerEvent.TELEPORT } } == true }
+        message = if (on) "Cinema quality on: exports use full-size AI masks${if (stale) ". Tap Rebuild backgrounds so erased areas are full resolution too" else ""}." else "Cinema quality off: faster exports."
+    }
+
+    /** Rebuilds the clean background of the clip at the playhead (after a quality change). */
+    fun rebuildPlate() {
+        val p = project ?: return
+        val c = shotClip() ?: return
+        val pw = c.powers ?: run { message = "No powers on this clip."; return }
+        if (powerBusy != null) return
+        powerBusy = "Getting ready…"
+        viewModelScope.launch {
+            try {
+                val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
+                val cin = p.cinemaFx
+                val pl = withContext(Dispatchers.Default) {
+                    com.cineforge.app.engine.Powers.buildPlate(ctx, c, pw.target, box, File(ctx.filesDir, "powers"), { powerBusy = it }, { false }, cin)
+                }
+                val now = project ?: return@launch
+                commit(now.mapClip(c.id) { it.copy(powers = (it.powers ?: pw).copy(plate = pl.plate.absolutePath, cam = pl.cam?.absolutePath, plateBox = pl.box)) })
+                message = "Clean background rebuilt${if (cin) " at full resolution" else ""}."
+            } catch (e: Throwable) { CrashLog.error("powers", e); message = "Couldn't rebuild it: ${e.message ?: e.javaClass.simpleName}" }
+            finally { powerBusy = null }
+        }
+    }
+
+    val lamaReady: Boolean get() = com.cineforge.app.engine.Lama.ready(ctx)
+    var lamaProgress by mutableStateOf<Float?>(null)
+        private set
+
+    fun downloadLama() {
+        if (lamaProgress != null) return
+        lamaProgress = 0f
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { com.cineforge.app.engine.Lama.download(ctx) { f -> lamaProgress = f } }
+                message = "Sharp fill model ready."
+            } catch (e: Throwable) { CrashLog.error("lama", e); message = "Couldn't download it: ${e.message ?: e.javaClass.simpleName}" }
+            finally { lamaProgress = null }
         }
     }
 

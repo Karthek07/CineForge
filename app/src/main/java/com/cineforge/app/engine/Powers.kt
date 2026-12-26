@@ -33,6 +33,7 @@ import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.MatOfByte
 import org.opencv.core.MatOfFloat
+import org.opencv.core.MatOfInt
 import org.opencv.core.MatOfPoint
 import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
@@ -121,9 +122,18 @@ object Powers {
      * Coverage (0..1, bmp size, top row first) of the target in [bmp]. [stream] = video preview
      * (faster people model). [target]: 0 everyone, 1 the person in [box], 2 the object in [box].
      */
-    fun maskFor(ctx: Context, bmp: Bitmap, target: Int, box: FloatArray?, stream: Boolean): FloatArray {
+    fun maskFor(ctx: Context, bmp: Bitmap, target: Int, box: FloatArray?, stream: Boolean, matting: Matting? = null): FloatArray {
         val w = bmp.width; val h = bmp.height
-        val v: FloatArray = if (target == 2) {
+        val v: FloatArray = if (target == 2 && Sam.available(ctx)) {
+            // Segment anything, prompted with the tracked box.
+            val b = box ?: floatArrayOf(0.5f, 0.5f, 1f, 1f)
+            val e = Sam.encode(ctx, bmp)
+            Sam.mask(ctx, e, floatArrayOf((b[0] - b[2] / 2.4f).coerceIn(0f, 1f), (b[1] - b[3] / 2.4f).coerceIn(0f, 1f),
+                (b[0] + b[2] / 2.4f).coerceIn(0f, 1f), (b[1] + b[3] / 2.4f).coerceIn(0f, 1f)), null, w, h)
+        } else if (target != 2 && matting != null && Matting.available(ctx)) {
+            // Video matting: real alpha with hair and motion blur, steady from frame to frame.
+            matting.alpha(bmp, if (max(w, h) >= 1000) 0.25f else 0.5f)
+        } else if (target == 2) {
             val s = AiMasks.subjectsShared(ctx, bmp)
             val out = FloatArray(w * h)
             val b = box ?: floatArrayOf(0.5f, 0.5f, 1f, 1f)
@@ -162,10 +172,12 @@ object Powers {
     /** The box (cx, cy, w, h) of the person / object under the tap (u, v, source 0..1), or null. */
     fun boxUnderTap(ctx: Context, bmp: Bitmap, target: Int, u: Float, v: Float): FloatArray? {
         val w = bmp.width; val h = bmp.height
-        val cov = if (target == 2) {
+        val cov = if (target == 2 && Sam.available(ctx)) {
+            Sam.mask(ctx, Sam.encode(ctx, bmp), null, floatArrayOf(u, v), w, h)
+        } else if (target == 2) {
             val s = AiMasks.subjectsShared(ctx, bmp)
             AiMasks.objectAt(s, (u * w).toInt(), (v * h).toInt())?.let { AiMasks.resize(it, w, h).v } ?: return null
-        } else maskFor(ctx, bmp, 0, null, false)
+        } else maskFor(ctx, bmp, 0, null, false, if (Matting.available(ctx)) Matting(ctx) else null)
         // Connected region under (or nearest to) the tap.
         check(OpenCVLoader.initLocal())
         val m = Mat(h, w, CvType.CV_8UC1)
@@ -195,114 +207,134 @@ object Powers {
      * Frames are read once: grey copies for the camera track, colour copies (about 24) for the plate.
      */
     fun buildPlate(ctx: Context, c: VideoClip, target: Int, box: BoxTrack?, dir: File,
-                   progress: (String) -> Unit, cancelled: () -> Boolean): Plate {
+                   progress: (String) -> Unit, cancelled: () -> Boolean, cinema: Boolean = false): Plate {
         check(OpenCVLoader.initLocal())
         val uri = Uri.parse(c.uri)
         val fromUs = c.startMs * 1000L; val toUs = c.endMs * 1000L
+        // Cinema quality: the camera's own resolution (up to 4K) and fewer, sharper samples.
+        val srcLong = max(c.width, c.height).coerceAtLeast(1280)
+        val long = if (cinema) min(srcLong, 3840) else min(srcLong, 1920)
+        val want = if (cinema) 16 else 24
         val est = ((toUs - fromUs) / 1e6 * c.fps.coerceAtLeast(10f)).toInt().coerceAtLeast(1)
-        val every = max(1, est / 24)
-        val keep = ArrayList<Triple<Long, Mat, DoubleArray>>()   // time, BGR frame, frame0 → t (normalised)
+        val every = max(1, est / want)
+        class Kept(val t: Long, val jpg: MatOfByte, val hm: DoubleArray, var clean: Mat? = null)
+        val keep = ArrayList<Kept>()
         val times = ArrayList<Long>(); val hs = ArrayList<DoubleArray>()
         var prev: Mat? = null
         var acc = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         var gw = 1.0; var gh = 1.0
+        var fw = 1; var fh = 1
         var n = 0
+        val matting = if (target != 2 && Matting.available(ctx)) Matting(ctx) else null
+        fun cleanMask(bgr: Mat, t: Long): Mat {
+            // The target's mask at 640 px (255 = clean background), grown away from its edge.
+            val sw = 640.0; val shh = 640.0 * bgr.rows() / bgr.cols()
+            val small = Mat(); Imgproc.resize(bgr, small, org.opencv.core.Size(sw, shh), 0.0, 0.0, Imgproc.INTER_AREA)
+            val rgba = Mat(); Imgproc.cvtColor(small, rgba, Imgproc.COLOR_BGR2RGBA); small.release()
+            val bmp = Bitmap.createBitmap(rgba.cols(), rgba.rows(), Bitmap.Config.ARGB_8888); Utils.matToBitmap(rgba, bmp); rgba.release()
+            matting?.reset()
+            val cov = runCatching {
+                if (matting != null) matting.alpha(bmp, 0.5f, passes = 3).let { a ->
+                    // Only the tapped person (box), like in the effect.
+                    if (target == 1) { val bx = boxAt(box, t); if (bx != null) gate(a, bmp.width, bmp.height, bx) }; a
+                } else maskFor(ctx, bmp, target, boxAt(box, t), false)
+            }.getOrElse { FloatArray(bmp.width * bmp.height) }
+            val mw = bmp.width; val mh = bmp.height; bmp.recycle()
+            val m8 = Mat(mh, mw, CvType.CV_8UC1); m8.put(0, 0, ByteArray(mw * mh) { if (cov[it] > 0.1f) 0 else -1 })
+            val er = Mat(); Imgproc.erode(m8, er, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(13.0, 13.0))); m8.release()
+            return er
+        }
         try {
-            VideoFrames.decode(ctx, uri, fromUs, toUs, 1280, color = true, isCancelled = cancelled) { t, bgr ->
+            VideoFrames.decode(ctx, uri, fromUs, toUs, long, color = true, isCancelled = cancelled) { t, bgr ->
+                fw = bgr.cols(); fh = bgr.rows()
                 val g0 = Mat(); Imgproc.cvtColor(bgr, g0, Imgproc.COLOR_BGR2GRAY)
-                val gray = Mat(); Imgproc.resize(g0, gray, org.opencv.core.Size(bgr.cols() / 2.0, bgr.rows() / 2.0), 0.0, 0.0, Imgproc.INTER_AREA); g0.release()
+                val gray = Mat(); Imgproc.resize(g0, gray, org.opencv.core.Size(640.0, 640.0 * fh / fw), 0.0, 0.0, Imgproc.INTER_AREA); g0.release()
                 gw = gray.cols().toDouble(); gh = gray.rows().toDouble()
                 prev?.let { p ->
-                    val b = boxAt(box, t)
-                    step(p, gray, b)?.let { acc = Geometry.mul(it, acc) }
+                    step(p, gray, boxAt(box, t))?.let { acc = Geometry.mul(it, acc) }
                     p.release()
                 }
                 prev = gray
                 val nm = doubleArrayOf(acc[0], acc[1] * gh / gw, acc[2] / gw, acc[3] * gw / gh, acc[4], acc[5] / gh, acc[6] * gw, acc[7] * gh, acc[8])
                 val norm = DoubleArray(9) { nm[it] / nm[8] }
                 times.add(t); hs.add(norm)
-                if (n % every == 0) keep.add(Triple(t, bgr, norm)) else bgr.release()
+                if (n % every == 0) {
+                    // Kept frames are stored compressed (16 × 4K raw would not fit comfortably).
+                    val jpg = MatOfByte(); org.opencv.imgcodecs.Imgcodecs.imencode(".jpg", bgr, jpg, MatOfInt(org.opencv.imgcodecs.Imgcodecs.IMWRITE_JPEG_QUALITY, 96))
+                    val k = Kept(t, jpg, norm)
+                    k.clean = cleanMask(bgr, t)
+                    keep.add(k)
+                }
+                bgr.release()
                 n++
-                if (n % 10 == 0) progress("Following the camera… ${(100f * (t - fromUs) / max(1L, toUs - fromUs)).toInt()}%")
+                if (n % 10 == 0) progress("Following the camera and the target… ${(100f * (t - fromUs) / max(1L, toUs - fromUs)).toInt()}%")
             }
-        } catch (e: VideoFrames.Cancelled) { keep.forEach { it.second.release() }; throw Cancelled() } finally { prev?.release() }
+        } catch (e: VideoFrames.Cancelled) { keep.forEach { it.jpg.release(); it.clean?.release() }; throw Cancelled() } finally { prev?.release() }
         if (keep.isEmpty()) error("couldn't read the clip")
         val order = times.indices.sortedBy { times[it] }
         val track = PlaneTrack(order.map { times[it] }, order.flatMap { i -> hs[i].map { it.toFloat() } })
-        // Locked-off? (every corner stays within half a percent)
         val moving = hs.any { hm -> listOf(0.0 to 0.0, 1.0 to 0.0, 0.0 to 1.0, 1.0 to 1.0).any { (x, y) ->
             val q = Geometry.apply(hm, x, y); hypot(q[0] - x, q[1] - y) > 0.005 } }
-        // Canvas: everything any kept frame saw, in first-frame coordinates.
         var x0 = 0.0; var y0 = 0.0; var x1 = 1.0; var y1 = 1.0
-        if (moving) for ((_, _, hm) in keep) {
-            val inv = Geometry.inv(hm)
+        if (moving) for (k in keep) {
+            val inv = Geometry.inv(k.hm)
             for ((x, y) in listOf(0.0 to 0.0, 1.0 to 0.0, 0.0 to 1.0, 1.0 to 1.0)) {
                 val q = Geometry.apply(inv, x, y)
                 x0 = min(x0, q[0]); y0 = min(y0, q[1]); x1 = max(x1, q[0]); y1 = max(y1, q[1])
             }
         }
         x0 = x0.coerceAtLeast(-0.6); y0 = y0.coerceAtLeast(-0.6); x1 = x1.coerceAtMost(1.6); y1 = y1.coerceAtMost(1.6)
-        val fw = keep[0].second.cols(); val fh = keep[0].second.rows()
         var cw = ((x1 - x0) * fw).roundToInt(); var ch = ((y1 - y0) * fh).roundToInt()
-        val lim = 2400.0 / max(cw, ch); if (lim < 1) { cw = (cw * lim).roundToInt(); ch = (ch * lim).roundToInt() }
-        // Warp every kept frame (and its target mask) onto the canvas.
-        val warped = ArrayList<Pair<Mat, Mat>>()   // BGR, usable (255 = clean background)
+        val cap = if (cinema) 6000.0 else 3000.0
+        val lim = cap / max(cw, ch); if (lim < 1) { cw = (cw * lim).roundToInt(); ch = (ch * lim).roundToInt() }
         val canvasToF0 = doubleArrayOf((x1 - x0) / cw, 0.0, x0, 0.0, (y1 - y0) / ch, y0, 0.0, 0.0, 1.0)
-        keep.forEachIndexed { i, (t, bgr, hm) ->
-            if (cancelled()) { keep.forEach { it.second.release() }; warped.forEach { it.first.release(); it.second.release() }; throw Cancelled() }
-            progress("Finding the target in the frames… ${i + 1}/${keep.size}")
-            val small = Mat(); Imgproc.resize(bgr, small, org.opencv.core.Size(640.0, 640.0 * fh / fw), 0.0, 0.0, Imgproc.INTER_AREA)
-            val rgba = Mat(); Imgproc.cvtColor(small, rgba, Imgproc.COLOR_BGR2RGBA); small.release()
-            val bmp = Bitmap.createBitmap(rgba.cols(), rgba.rows(), Bitmap.Config.ARGB_8888); Utils.matToBitmap(rgba, bmp); rgba.release()
-            val cov = runCatching { maskFor(ctx, bmp, target, boxAt(box, t), false) }.getOrElse { FloatArray(bmp.width * bmp.height) }
-            val mw = bmp.width; val mh = bmp.height; bmp.recycle()
-            val m8 = Mat(mh, mw, CvType.CV_8UC1); m8.put(0, 0, ByteArray(mw * mh) { if (cov[it] > 0.15f) 0 else -1 })
-            // Keep well away from the target's edge (hair, motion blur, shadow).
-            val eroded = Mat(); Imgproc.erode(m8, eroded, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(15.0, 15.0))); m8.release()
-            val clean = Mat(); Imgproc.resize(eroded, clean, org.opencv.core.Size(fw.toDouble(), fh.toDouble()), 0.0, 0.0, Imgproc.INTER_NEAREST); eroded.release()
-            // canvas px → frame px = S_f · H · canvasToF0
-            val sf = doubleArrayOf(fw.toDouble(), 0.0, 0.0, 0.0, fh.toDouble(), 0.0, 0.0, 0.0, 1.0)
-            val mm = Geometry.mul(sf, Geometry.mul(hm, canvasToF0))
-            val m = Mat(3, 3, CvType.CV_64F); m.put(0, 0, *mm)
-            val wb = Mat(); val wm = Mat()
-            Imgproc.warpPerspective(bgr, wb, m, org.opencv.core.Size(cw.toDouble(), ch.toDouble()), Imgproc.INTER_LINEAR or Imgproc.WARP_INVERSE_MAP, Core.BORDER_CONSTANT, Scalar(0.0))
-            Imgproc.warpPerspective(clean, wm, m, org.opencv.core.Size(cw.toDouble(), ch.toDouble()), Imgproc.INTER_NEAREST or Imgproc.WARP_INVERSE_MAP, Core.BORDER_CONSTANT, Scalar(0.0))
-            m.release(); clean.release(); bgr.release()
-            warped.add(wb to wm)
-        }
-        // Per-pixel median of the clean samples, band by band.
-        progress("Building the clean background…")
         val out = Mat(ch, cw, CvType.CV_8UC3)
         val hole = Mat(ch, cw, CvType.CV_8UC1)
-        val k = warped.size
-        val band = 32
-        val vals = IntArray(k)
+        val kN = keep.size
+        // Bands of the canvas: each kept frame is decoded and warped into the band, then the per-pixel median.
+        val band = if (cinema) 384 else 512
+        val vals = IntArray(kN)
         var y = 0
         while (y < ch) {
+            if (cancelled()) { keep.forEach { it.jpg.release(); it.clean?.release() }; out.release(); hole.release(); throw Cancelled() }
+            progress("Building the clean background… ${100 * y / ch}%")
             val bh = min(band, ch - y)
-            val cols = ArrayList<ByteArray>(k); val ms = ArrayList<ByteArray>(k)
-            for ((wb, wm) in warped) {
-                val a = ByteArray(bh * cw * 3); wb.submat(y, y + bh, 0, cw).get(0, 0, a); cols.add(a)
-                val b = ByteArray(bh * cw); wm.submat(y, y + bh, 0, cw).get(0, 0, b); ms.add(b)
+            val cols = ArrayList<ByteArray>(kN); val ms = ArrayList<ByteArray>(kN)
+            for (k in keep) {
+                val bgr = org.opencv.imgcodecs.Imgcodecs.imdecode(k.jpg, org.opencv.imgcodecs.Imgcodecs.IMREAD_COLOR)
+                val sf = doubleArrayOf(fw.toDouble(), 0.0, 0.0, 0.0, fh.toDouble(), 0.0, 0.0, 0.0, 1.0)
+                val shift = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, y.toDouble(), 0.0, 0.0, 1.0)
+                val mm = Geometry.mul(sf, Geometry.mul(k.hm, Geometry.mul(canvasToF0, shift)))
+                val m = Mat(3, 3, CvType.CV_64F); m.put(0, 0, *mm)
+                val cm = k.clean!!
+                val ks = cm.cols().toDouble() / fw
+                val mmM = Geometry.mul(doubleArrayOf(ks, 0.0, 0.0, 0.0, ks, 0.0, 0.0, 0.0, 1.0), mm)
+                val m2 = Mat(3, 3, CvType.CV_64F); m2.put(0, 0, *mmM)
+                val wb = Mat(); val wm = Mat()
+                Imgproc.warpPerspective(bgr, wb, m, org.opencv.core.Size(cw.toDouble(), bh.toDouble()), Imgproc.INTER_CUBIC or Imgproc.WARP_INVERSE_MAP, Core.BORDER_CONSTANT, Scalar(0.0))
+                Imgproc.warpPerspective(cm, wm, m2, org.opencv.core.Size(cw.toDouble(), bh.toDouble()), Imgproc.INTER_NEAREST or Imgproc.WARP_INVERSE_MAP, Core.BORDER_CONSTANT, Scalar(0.0))
+                val a = ByteArray(bh * cw * 3); wb.get(0, 0, a); cols.add(a)
+                val bb = ByteArray(bh * cw); wm.get(0, 0, bb); ms.add(bb)
+                listOf(bgr, m, m2, wb, wm).forEach { it.release() }
             }
             val o = ByteArray(bh * cw * 3); val ho = ByteArray(bh * cw)
+            val tmp = IntArray(kN)
             for (i in 0 until bh * cw) {
                 var cnt = 0
-                for (f in 0 until k) if (ms[f][i] != 0.toByte()) vals[cnt++] = f
+                for (f in 0 until kN) if (ms[f][i] != 0.toByte()) vals[cnt++] = f
                 if (cnt == 0) { ho[i] = -1; continue }
                 for (chn in 0 until 3) {
-                    val tmp = IntArray(cnt) { cols[vals[it]][i * 3 + chn].toInt() and 255 }
-                    tmp.sort()
+                    for (j in 0 until cnt) tmp[j] = cols[vals[j]][i * 3 + chn].toInt() and 255
+                    java.util.Arrays.sort(tmp, 0, cnt)
                     o[i * 3 + chn] = tmp[cnt / 2].toByte()
                 }
             }
             out.submat(y, y + bh, 0, cw).put(0, 0, o); hole.submat(y, y + bh, 0, cw).put(0, 0, ho)
             y += bh
         }
-        warped.forEach { it.first.release(); it.second.release() }
+        keep.forEach { it.jpg.release(); it.clean?.release() }
         // Holes inside the first frame (never seen clean): AI fill around them; the rest by diffusion.
-        val holePx = Core.countNonZero(hole)
-        if (holePx > 0) {
+        if (Core.countNonZero(hole) > 0) {
             progress("Filling what was never seen…")
             val fx0 = ((0 - x0) / (x1 - x0) * cw).toInt().coerceIn(0, cw - 1); val fx1 = ((1 - x0) / (x1 - x0) * cw).toInt().coerceIn(fx0 + 1, cw)
             val fy0 = ((0 - y0) / (y1 - y0) * ch).toInt().coerceIn(0, ch - 1); val fy1 = ((1 - y0) / (y1 - y0) * ch).toInt().coerceIn(fy0 + 1, ch)
@@ -316,7 +348,8 @@ object Powers {
                 val rgba = Mat(); Imgproc.cvtColor(roi, rgba, Imgproc.COLOR_BGR2RGBA)
                 val bmp = Bitmap.createBitmap(rgba.cols(), rgba.rows(), Bitmap.Config.ARGB_8888); Utils.matToBitmap(rgba, bmp)
                 val hb = ByteArray(rgba.cols() * rgba.rows()); rh.get(0, 0, hb)
-                val filled = AiImage.inpaint(ctx, bmp, BooleanArray(hb.size) { hb[it] == 0.toByte() })
+                val keepPx = BooleanArray(hb.size) { hb[it] == 0.toByte() }
+                val filled = if (Lama.ready(ctx)) Lama.inpaint(ctx, bmp, keepPx) else AiImage.inpaint(ctx, bmp, keepPx)
                 Utils.bitmapToMat(filled, rgba); bmp.recycle(); filled.recycle()
                 val bgr = Mat(); Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR)
                 bgr.copyTo(roi, rh); rh.setTo(Scalar(0.0))
@@ -338,11 +371,20 @@ object Powers {
         dir.mkdirs()
         val stamp = System.currentTimeMillis()
         val pf = File(dir, "plate_$stamp.png")
-        val rgba = Mat(); Imgproc.cvtColor(out, rgba, Imgproc.COLOR_BGR2RGBA); out.release()
-        val bmp = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888); Utils.matToBitmap(rgba, bmp); rgba.release()
-        pf.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }; bmp.recycle()
+        org.opencv.imgcodecs.Imgcodecs.imwrite(pf.absolutePath, out)
+        out.release()
         val cf = if (moving) File(dir, "cam_$stamp.bin").also { saveCam(track, it) } else null
         return Plate(pf, cf, listOf(x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat()))
+    }
+
+    /** Keeps only what's inside [box] (cx, cy, w, h) with soft edges. */
+    fun gate(v: FloatArray, w: Int, h: Int, box: FloatArray) {
+        val ex = 0.06f
+        for (y in 0 until h) for (x in 0 until w) {
+            val dx = abs(x.toFloat() / w - box[0]) - box[2] / 2; val dy = abs(y.toFloat() / h - box[1]) - box[3] / 2
+            val d = max(dx, dy)
+            if (d > 0f) v[y * w + x] *= (1f - d / ex).coerceIn(0f, 1f)
+        }
     }
 
     /** prev → cur homography (px) of the background (the target's box left out). */
@@ -450,7 +492,12 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     @Volatile private var job: Future<*>? = null
     private var gain = floatArrayOf(1f, 1f, 1f)
     private var centroid = floatArrayOf(0.5f, 0.5f, 0f)
-    private val n = 192
+    private var mw = 1; private var mh = 1
+    @Volatile private var latestW = 0; @Volatile private var latestH = 0
+    private var matting: Matting? = null
+    private var mattingTried = false
+    /** Cinema quality export: big masks from the full-size models; preview: light and fast. */
+    private val cinema get() = !holder.realtime && holder.cinemaFx
 
     init {
         for (pr in listOf(main, copy, trailProg)) pr.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
@@ -479,8 +526,8 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     }.getOrNull()
 
     /** A small display-referred copy of the frame (top row first), for the AI. */
-    private fun grab(inputTexId: Int): Bitmap {
-        val ww = 320; val hh = (ww * h / w.coerceAtLeast(1)).coerceIn(16, 640)
+    private fun grab(inputTexId: Int, ww0: Int = 320): Bitmap {
+        val ww = ww0.coerceAtMost(w); val hh = (ww * h / w.coerceAtLeast(1)).coerceIn(16, 640)
         val saved = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
         val vp = IntArray(4); GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
         if (thumbTex == 0 || tw != ww || th != hh) {
@@ -501,9 +548,9 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     }
 
     private fun computeMask(rt: PowerRuntime, bmp: Bitmap, s: Long, stream: Boolean): FloatArray {
-        val ctx = holder.appContext ?: return FloatArray(n * n)
-        val v = Powers.maskFor(ctx, bmp, rt.p.target, Powers.boxAt(rt.box, s), stream)
-        return AiMasks.resize(AiMasks.Coverage(bmp.width, bmp.height, v), n, n).v
+        val ctx = holder.appContext ?: return FloatArray(bmp.width * bmp.height)
+        if (!mattingTried) { mattingTried = true; matting = runCatching { if (Matting.available(ctx)) Matting(ctx) else null }.getOrNull() }
+        return Powers.maskFor(ctx, bmp, rt.p.target, Powers.boxAt(rt.box, s), stream, matting)
     }
 
     /** Plate colour vs the frame around the target (auto exposure drifts): a per-channel gain. */
@@ -512,7 +559,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
         var sr = 0.0; var sg = 0.0; var sb = 0.0; var pr = 0.0; var pg = 0.0; var pb = 0.0; var cnt = 0
         for (gy in 1 until 24) for (gx in 1 until 40) {
             val u = gx / 40f; val v = gy / 24f
-            if (m[(v * n).toInt().coerceIn(0, n - 1) * n + (u * n).toInt().coerceIn(0, n - 1)] > 0.05f) continue
+            if (m[(v * mh).toInt().coerceIn(0, mh - 1) * mw + (u * mw).toInt().coerceIn(0, mw - 1)] > 0.05f) continue
             val q = if (hInv != null) Geometry.apply(hInv, u.toDouble(), v.toDouble()) else doubleArrayOf(u.toDouble(), v.toDouble())
             val pu = ((q[0] - box[0]) / (box[2] - box[0])); val pv = ((q[1] - box[1]) / (box[3] - box[1]))
             if (pu !in 0.0..1.0 || pv !in 0.0..1.0) continue
@@ -526,17 +573,21 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
         for (i in 0..2) gain[i] = gain[i] * 0.7f + g[i].coerceIn(0.6f, 1.6f) * 0.3f
     }
 
-    private fun uploadMask(m: FloatArray) {
+    private fun uploadMask(m: FloatArray, w0: Int, h0: Int) {
         if (maskTex == 0) maskTex = tex()
-        val buf = ByteBuffer.allocateDirect(n * n * 4)
-        for (k in 0 until n * n) { val b = (m[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte(); buf.put(b); buf.put(b); buf.put(b); buf.put(-1) }
+        mw = w0; mh = h0
+        val buf = ByteBuffer.allocateDirect(mw * mh * 4)
+        for (k in 0 until mw * mh) { val b = (m[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte(); buf.put(b); buf.put(b); buf.put(b); buf.put(-1) }
         buf.rewind()
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
-        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, mw, mh, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         // Centroid and height (teleport beam / shockwave).
         var sx = 0.0; var sy = 0.0; var sw = 0.0; var top = 1f
-        for (y in 0 until n) for (x in 0 until n) { val v = m[y * n + x]; if (v > 0.3f) { sx += x * v; sy += y * v; sw += v; top = min(top, y.toFloat() / n) } }
-        if (sw > 4) centroid = floatArrayOf((sx / sw / n).toFloat(), (sy / sw / n).toFloat(), top)
+        val st = max(1, mw / 192)
+        var y = 0
+        while (y < mh) { var x = 0; while (x < mw) { val v = m[y * mw + x]; if (v > 0.3f) { sx += x * v; sy += y * v; sw += v; top = min(top, y.toFloat() / mh) }; x += st }; y += st }
+        if (sw > 4) centroid = floatArrayOf((sx / sw / mw).toFloat(), (sy / sw / mh).toFloat(), top)
     }
 
     private fun ensureAcc() {
@@ -566,7 +617,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             var hInv: DoubleArray? = null
             val plateOn = rt != null && rt.p.plate != null && (st.hide > 0.001f || st.shimmer > 0.001f)
             if (rt != null && rt.p.plate != null && plateFile != rt.p.plate) {
-                loadBitmap(rt.p.plate, 4096)?.let { b ->
+                loadBitmap(rt.p.plate, 8192)?.let { b ->
                     if (plateTex == 0) plateTex = tex(); upload(plateTex, b)
                     plateSmall?.recycle(); plateSmall = Bitmap.createScaledBitmap(b, 320, max(8, 320 * b.height / b.width), true); b.recycle()
                     plateFile = rt.p.plate
@@ -575,31 +626,37 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             rt?.cam?.let { cam -> PlaneTracker.at(cam, s)?.let { hInv = Geometry.inv(it) } }
             if (rt != null && st.needsMask) {
                 val stream = holder.realtime
+                if (jumped) matting?.reset()
                 if (!stream) {
-                    val bmp = grab(inputTexId)
-                    val m = runCatching { computeMask(rt, bmp, s, false) }.getOrElse { com.cineforge.app.CrashLog.error("powers-mask", it); FloatArray(n * n) }
-                    prevMask?.let { p -> if (!jumped) for (i in m.indices) m[i] = m[i] * 0.7f + p[i] * 0.3f }
+                    // Export: every frame, at 1280 px in cinema quality (the matting model keeps hair), else 512.
+                    val bmp = grab(inputTexId, if (cinema) 1280 else 512)
+                    val m = runCatching { computeMask(rt, bmp, s, false) }.getOrElse { com.cineforge.app.CrashLog.error("powers-mask", it); FloatArray(bmp.width * bmp.height) }
+                    // Matting already has memory; the old models get a little smoothing.
+                    val smooth = matting == null || rt.p.target == 2
+                    prevMask?.let { p -> if (smooth && !jumped && p.size == m.size) for (i in m.indices) m[i] = m[i] * 0.7f + p[i] * 0.3f }
                     prevMask = m
                     if (plateOn) matchGain(bmp, m, hInv, rt.p.plateBox)
+                    uploadMask(m, bmp.width, bmp.height)
                     bmp.recycle()
-                    uploadMask(m)
                 } else {
                     val j = job
                     if (j == null || j.isDone) {
-                        val bmp = grab(inputTexId)
+                        val bmp = grab(inputTexId, 384)
                         val hi = hInv; val box = rt.p.plateBox; val po = plateOn
                         job = EXEC.submit {
                             runCatching {
                                 val m = computeMask(rt, bmp, s, true)
-                                prevMask?.let { p -> for (i in m.indices) m[i] = m[i] * 0.7f + p[i] * 0.3f }
+                                val smooth = matting == null || rt.p.target == 2
+                                prevMask?.let { p -> if (smooth && p.size == m.size) for (i in m.indices) m[i] = m[i] * 0.7f + p[i] * 0.3f }
                                 prevMask = m
                                 if (po) matchGain(bmp, m, hi, box)
+                                latestW = bmp.width; latestH = bmp.height
                                 latest = m
                             }.onFailure { com.cineforge.app.CrashLog.error("powers-mask", it) }
                             bmp.recycle()
                         }
                     }
-                    latest?.let { uploadMask(it); latest = null }
+                    latest?.let { if (it.size == latestW * latestH) uploadMask(it, latestW, latestH); latest = null }
                 }
             }
             // Speed trails: accumulate the target into a ghost buffer (half size).
@@ -641,6 +698,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             main.setFloatsUniform("uGain", gain)
             main.setFloatUniform("uHdr", if (useHdr) 1f else 0f); main.setFloatUniform("uWhite", holder.hdrWhite)
             main.setFloatUniform("uAspect", w.toFloat() / h.coerceAtLeast(1))
+            main.setFloatsUniform("uMaskTexel", floatArrayOf(1f / mw.coerceAtLeast(1), 1f / mh.coerceAtLeast(1)))
             main.setFloatUniform("uTime", (s / 1e6).toFloat() % 1000f)
             main.setFloatUniform("uHide", st.hide); main.setFloatUniform("uDissolve", if (st.dissolve) 1f else 0f)
             main.setFloatUniform("uShimmer", st.shimmer); main.setFloatUniform("uCharge", st.charge)
@@ -668,6 +726,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }
             for (i in 0..1) if (accTex[i] != 0) { GlUtil.deleteFbo(accFbo[i]); GlUtil.deleteTexture(accTex[i]) }
             plateSmall?.recycle()
+            matting?.reset()
             main.delete(); copy.delete(); trailProg.delete()
         }
     }
@@ -732,6 +791,7 @@ uniform float uHasPlate;
 uniform vec3 uGain;
 uniform float uHdr; uniform float uWhite;
 uniform float uAspect; uniform float uTime;
+uniform vec2 uMaskTexel;
 uniform float uHide; uniform float uDissolve; uniform float uShimmer; uniform float uCharge;
 uniform float uFlash; uniform float uFlashAge;
 uniform vec3 uCol; uniform vec3 uCentroid;
@@ -749,6 +809,22 @@ float noise(vec2 p) {
 float fbm(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 3.1) * 0.3 + noise(p * 4.3 + 7.7) * 0.15; }
 float mask(vec2 q) { return texture2D(uMask, q).r; }
 vec3 src(vec2 uv) { return toD(texture2D(uTex, uv).rgb); }
+// The mask sharpened against the full-size picture: neighbours of similar colour vote (edges snap to the image).
+float maskR(vec2 q, vec2 uv) {
+  vec3 c0 = src(uv);
+  float s = 0.0; float ws = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 o = vec2(float(i), float(j)) * uMaskTexel * 0.75;
+    vec3 ci = src(uv + vec2(o.x, -o.y));
+    vec3 d = ci - c0;
+    float w = exp(-dot(d, d) * 60.0) * exp(-float(i * i + j * j) * 0.18);
+    s += texture2D(uMask, q + o).r * w; ws += w;
+  }
+  float r = s / max(ws, 1e-5);
+  float m0 = texture2D(uMask, q).r;
+  // Only refine the edge band; solid inside / outside stay as they are.
+  return mix(m0, r, smoothstep(0.02, 0.2, m0) * (1.0 - smoothstep(0.8, 0.98, m0)));
+}
 vec3 plate(vec2 q) {
   vec3 f = vec3(dot(uH0, vec3(q, 1.0)), dot(uH1, vec3(q, 1.0)), dot(uH2, vec3(q, 1.0)));
   vec2 p0 = f.xy / f.z;
@@ -761,7 +837,7 @@ void main() {
   vec2 q = vec2(uv.x, 1.0 - uv.y);           // picture coordinates (top row first)
   vec2 asp = vec2(uAspect, 1.0);
   float e = 1.5 / 192.0;
-  float m = mask(q);
+  float m = (uHide > 0.001 || uFront > 0.5 || uShimmer > 0.001) ? maskR(q, uv) : mask(q);
   float mg = length(vec2(mask(q + vec2(e, 0.0)) - mask(q - vec2(e, 0.0)), mask(q + vec2(0.0, e)) - mask(q - vec2(0.0, e))));
   vec2 grad = vec2(mask(q + vec2(e, 0.0)) - mask(q - vec2(e, 0.0)), mask(q + vec2(0.0, e)) - mask(q - vec2(0.0, e)));
 

@@ -46,6 +46,9 @@ jobs:
           curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/midas_small.onnx https://huggingface.co/simonguest/midas_v21_small_256x256-ONNX/resolve/main/onnx/model.onnx
           curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/realesr_x4v3.onnx https://huggingface.co/OwlMaster/AllFilesRope/resolve/main/realesr-general-x4v3.onnx
           curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/migan.onnx https://huggingface.co/andraniksargsyan/migan/resolve/main/migan.onnx
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/rvm.onnx https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/sam_enc.onnx https://huggingface.co/Acly/MobileSAM/resolve/main/mobile_sam_image_encoder.onnx
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/sam_dec.onnx https://huggingface.co/Acly/MobileSAM/resolve/main/sam_mask_decoder_single.onnx
           pip install --quiet onnx onnxsim
           python3 tools/prep_models.py app/src/main/assets/models
 

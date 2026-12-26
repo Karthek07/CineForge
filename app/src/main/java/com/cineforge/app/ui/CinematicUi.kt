@@ -631,6 +631,17 @@ fun PowersPanel(vm: EditorViewModel) {
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
         if (busy != null) Note(busy + " (keep the app open)")
+        Head("Quality")
+        val cin = vm.project?.cinemaFx == true
+        PillRow {
+            Pill("Fast", !cin) { vm.setCinemaFx(false) }
+            Pill("Cinema quality", cin) { vm.setCinemaFx(true) }
+            if (cin) Pill("Rebuild backgrounds", false) { vm.rebuildPlate() }
+        }
+        Note(if (cin) "Exports use the AI at full size: crisp hair and edges, and erased areas at your video's own resolution. Slower to export." else "Quick to export. Switch to Cinema quality for your final export.", 4)
+        val lp = vm.lamaProgress
+        if (!vm.lamaReady) PillRow { Pill(if (lp != null) "Downloading… ${(lp * 100).toInt()}%" else "Get the sharp fill model (208 MB, once)", false) { vm.downloadLama() } }
+        if (!vm.lamaReady) Note("Fills spots the camera never saw behind the target with much more detail. Free, downloaded once over Wi-Fi.", 4)
         Head("Who")
         PillRow {
             Pill("Everyone", vm.powerTarget == 0) { vm.powerTarget = 0 }

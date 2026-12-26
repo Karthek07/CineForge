@@ -224,6 +224,8 @@ class ParamsHolder {
 
     /** App context (AI masks in videos run ML Kit). */
     @Volatile var appContext: android.content.Context? = null
+    /** Superpowers in cinema quality (export only): full-size AI masks and edges. */
+    @Volatile var cinemaFx: Boolean = false
     /** Preview only: a live AI mask finished in the background; redraw the paused frame. */
     @Volatile var onLiveMask: (() -> Unit)? = null
 
@@ -337,5 +339,6 @@ class ParamsHolder {
         it.hdrWhite = hdrWhite
         it.overlays = overlays
         it.appContext = appContext
+        it.cinemaFx = cinemaFx
     }
 }

@@ -59,6 +59,25 @@ class PowersTest {
         } catch (e: Throwable) { failures.add("powers export: ${e.message}"); TestKit.log("ERR  export powers: ${e.message}") }
         step("undo last power", 10, { false }, { if (events() != 4) "undo didn't remove one" else null }) { vm.testSetPosition(200L); vm.undoLastPower() }
 
+        // Cinema quality + segment anything on a tapped object (a building in the test scene).
+        TestKit.log("models: matting=${com.cineforge.app.engine.Matting.available(TestKit.ctx)} sam=${com.cineforge.app.engine.Sam.available(TestKit.ctx)}")
+        step("cinema quality on", 10, { false }, { if (vm.project!!.cinemaFx != true) "not on" else null }) { vm.setCinemaFx(true) }
+        step("tap an object + vanish (segment anything)", 900, busy, {
+            val pw = vm.project!!.clips[0].powers
+            if (pw?.target != 2 || pw.track == null || pw.plate == null) "object not followed / no plate (target=${pw?.target} track=${pw?.track} plate=${pw?.plate})" else null
+        }) { vm.powerTarget = 2; vm.pickPoint = "power"; vm.placePoint(0.13f, 0.42f); vm.testSetPosition(300L); vm.addPower(PowerEvent.CLOAK, 0, 1, 1f) }
+        try {
+            val t0 = System.currentTimeMillis()
+            var comp: androidx.media3.transformer.Composition? = null
+            TestKit.main { vm.testReleasePreview(); comp = vm.testComposition(360) }
+            val f = try { TestKit.export(comp ?: error("no composition"), "powers_cinema") } finally { TestKit.main { vm.testRestorePreview() } }
+            val a = TestKit.frame(u1, 2_000_000L); val b = TestKit.frame(Uri.fromFile(f), 2_000_000L)
+            TestKit.save(b, "powers_cinema_2000")
+            val d = TestKit.diff(a, b)
+            if (d < 1.0) failures.add("cinema export looks like the source ($d)")
+            TestKit.log("${if (d >= 1.0) "OK  " else "FAIL"} export powers cinema: change=${"%.2f".format(d)} in ${(System.currentTimeMillis() - t0) / 1000}s")
+        } catch (e: Throwable) { failures.add("cinema export: ${e.message}"); TestKit.log("ERR  export powers cinema: ${e.message}") }
+
         // Genre trailer (needs more footage than two 4 s takes: add copies).
         TestKit.main { vm.addClips(listOf(u1, u2, u1, u2, u1, u2)) }
         TestKit.waitFor(60) { vm.project!!.clips.size >= 8 }

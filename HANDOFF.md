@@ -554,3 +554,15 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   UI: Superpowers panel (CinematicUi.PowersPanel), pickPoint "power" / "portal".
 - Trailer: genres (Action, Epic, Thriller, Drama, Adventure) with look, auto cards, hero ramp, hit shakes, film burns,
   impacts/whooshes, and beat-locked shot/card lengths when the project has a song.
+
+## v9.0 — Superpowers at cinema quality (personal use: licences no longer restrict model choice)
+- ONNX Runtime (onnxruntime-android 1.20.0) + engine/AiModels.kt:
+  Matting = Robust Video Matting MobileNetV3 (recurrent; assets/models/rvm.onnx), Sam = MobileSAM encoder/decoder
+  (assets/models/sam_enc.onnx, sam_dec.onnx, Acly export: HWC 0..255 encoder input), Lama = big-LaMa 512 (downloaded
+  once on request to files/models, 208 MB).
+- Powers: people → matting alpha (hair), objects → SAM with the tracked box; tap on an object → SAM point prompt.
+  Shader refines the mask edge against the full-size picture (joint bilateral, maskR). Variable mask size
+  (preview 384 px async, export 512, cinema 1280).
+- Clean plate: frames kept as JPEG, canvas built band by band (up to 6000 px in cinema, source res up to 4K),
+  LaMa for never-seen holes when downloaded.
+- Project.cinemaFx (holder.cinemaFx, export only). Powers panel: Fast / Cinema quality, Rebuild backgrounds, LaMa download.
