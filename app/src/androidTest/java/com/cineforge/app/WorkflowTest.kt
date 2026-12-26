@@ -23,7 +23,7 @@ class WorkflowTest {
 
     private fun step(name: String, wait: Int = 60, busy: () -> Boolean = { false }, check: () -> String? = { null }, action: () -> Unit) {
         var thrown: Throwable? = null
-        TestKit.main { vm.message = null; try { action() } catch (e: Throwable) { thrown = e } }
+        TestKit.main { vm.testClearMessage(); try { action() } catch (e: Throwable) { thrown = e } }
         if (thrown != null) { failures.add("$name: threw ${thrown!!.javaClass.simpleName} ${thrown!!.message}"); TestKit.log("ERR  $name: $thrown"); return }
         Thread.sleep(300)
         if (!TestKit.waitFor(wait) { !busy() }) { failures.add("$name: still busy after ${wait}s"); TestKit.log("FAIL $name: timed out"); return }
@@ -67,67 +67,67 @@ class WorkflowTest {
         exportAndCompare("plain", 1_000_000, u1, 1_000_000, minDiff = -1.0)
 
         // 1. Colour from the main dock: film grade on the clip at the playhead.
-        step("grade from main dock") { vm.positionMs = 500; vm.selectGradeTargetAtPlayhead(); vm.update(vm.params.copy(look = 1, saturation = -0.6f, contrast = 0.4f, vignette = 0.8f)) }
+        step("grade from main dock") { vm.testSetPosition((500).toLong()); vm.selectGradeTargetAtPlayhead(); vm.update(vm.params.copy(look = 1, saturation = -0.6f, contrast = 0.4f, vignette = 0.8f)) }
         exportAndCompare("grade", 1_000_000, u1, 1_000_000)
 
         // 2. Colour with another clip selected earlier: must still change the clip on screen.
         step("grade with stale selection") {
             vm.select(Selection.Clip(clip(1).id))
-            vm.positionMs = 300; vm.selectGradeTargetAtPlayhead(); vm.update(vm.params.copy(exposure = 0.8f))
+            vm.testSetPosition((300).toLong()); vm.selectGradeTargetAtPlayhead(); vm.update(vm.params.copy(exposure = 0.8f))
         }
 
         // 3. Shots on clip 1.
-        step("rack points") { vm.positionMs = 300; vm.pickPoint = "rackA"; vm.placePoint(0.3f, 0.5f); vm.placePoint(0.7f, 0.5f) }
-        step("rack focus", check = { if (clip(0).keyframes.none { it.id == "rackT" }) "no rackT keys" else null }) { vm.positionMs = 300; vm.rackFocus(1500) }
+        step("rack points") { vm.testSetPosition((300).toLong()); vm.pickPoint = "rackA"; vm.placePoint(0.3f, 0.5f); vm.placePoint(0.7f, 0.5f) }
+        step("rack focus", check = { if (clip(0).keyframes.none { it.id == "rackT" }) "no rackT keys" else null }) { vm.testSetPosition((300).toLong()); vm.rackFocus(1500) }
         step("vertigo", check = { if (clip(0).keyframes.none { it.id == "vertigo" }) "no vertigo keys" else null }) { vm.vertigoMove(-0.7f) }
-        step("impact shake", check = { if (clip(0).keyframes.none { it.id == "shake" }) "no shake keys" else null }) { vm.positionMs = 1200; vm.shakeImpact() }
-        step("film burn") { vm.positionMs = 2500; vm.filmBurnAt() }
-        step("bars slide") { vm.positionMs = 400; vm.barsSlide(true) }
-        step("explosion") { vm.positionMs = 1500; vm.explosionAt(0.6f, 0.6f, 0.4f) }
-        step("gunshot") { vm.positionMs = 2200; vm.gunshotAt(0.4f, 0.5f, 0.15f) }
-        step("day for night + rays + haze + lens") { vm.positionMs = 300; vm.update(vm.params.copy(night = 0.6f, rays = 0.5f, haze = 0.4f, lensType = 1)) }
+        step("impact shake", check = { if (clip(0).keyframes.none { it.id == "shake" }) "no shake keys" else null }) { vm.testSetPosition((1200).toLong()); vm.shakeImpact() }
+        step("film burn") { vm.testSetPosition((2500).toLong()); vm.filmBurnAt() }
+        step("bars slide") { vm.testSetPosition((400).toLong()); vm.barsSlide(true) }
+        step("explosion") { vm.testSetPosition((1500).toLong()); vm.explosionAt(0.6f, 0.6f, 0.4f) }
+        step("gunshot") { vm.testSetPosition((2200).toLong()); vm.gunshotAt(0.4f, 0.5f, 0.15f) }
+        step("day for night + rays + haze + lens") { vm.testSetPosition((300).toLong()); vm.update(vm.params.copy(night = 0.6f, rays = 0.5f, haze = 0.4f, lensType = 1)) }
         step("golden hour") { vm.goldenHour(1, false) }
-        step("storm + thunder", busy = { false }) { vm.update(vm.params.copy(storm = 0.5f, lightning = 1f)); vm.addThunder() }
+        step("storm + thunder", wait = 30, busy = { vm.project!!.audio.none { it.name == "Thunder" } }) { vm.update(vm.params.copy(storm = 0.5f, lightning = 1f)); vm.addThunder() }
         step("POV + film gate + tilt") { vm.update(vm.params.copy(pov = 0, filmGate = 2, filmDamage = 0.5f, tilt = 0.5f)) }
         step("fire element") { vm.update(vm.params.copy(vfxType = 1, vfxX = 0.2f, vfxY = 0.8f, vfxSize = 0.3f)) }
         step("flare follow") { vm.update(vm.params.copy(anamorphic = 0.6f, flareType = 1, flareFollow = true)) }
         exportAndCompare("shots", 1_600_000, u1, 1_600_000)
 
         // 4. Time.
-        step("matrix slow-mo", check = { if (clip(0).rampCurve == null) "no ramp" else null }) { vm.positionMs = 1500; vm.matrixSlowMo(0.2f, 1000, true) }
-        step("bullet time", wait = 60, check = { if (vm.project!!.clips.none { it.name == "Freeze" }) "no freeze clip" else null }) { vm.positionMs = 2000; vm.freezeFrame(3, "", 2000) }
+        step("matrix slow-mo", wait = 30, busy = { clip(0).rampCurve == null }, check = { if (clip(0).rampCurve == null) "no ramp" else null }) { vm.testSetPosition((1500).toLong()); vm.matrixSlowMo(0.2f, 1000, true) }
+        step("bullet time", wait = 60, busy = { vm.project!!.clips.none { it.name == "Freeze" } }, check = { if (vm.project!!.clips.none { it.name == "Freeze" }) "no freeze clip" else null }) { vm.testSetPosition((2000).toLong()); vm.freezeFrame(3, "", 2000) }
         exportAndCompare("time", 1_000_000, u1, 1_000_000)
         step("hyperlapse", wait = 300, busy = { vm.lapseBusy != null }, check = { if (vm.project!!.clips.none { it.name.contains("×") }) "no time-lapse clip" else null }) {
-            vm.positionMs = clipStart(vm.project!!.clips.size - 1) + 200; vm.hyperlapse(4f, 4, true)
+            vm.testSetPosition((clipStart(vm.project!!.clips.size - 1) + 200).toLong()); vm.hyperlapse(4f, 4, true)
         }
 
         // 5. Cinemagraph and twins need clean (untransformed) clips: a fresh project.
         TestKit.main { vm.createProject(listOf(u1, u2), Project.ASPECT_16_9) }
         TestKit.waitFor(60) { vm.project?.clips?.size == 2 && vm.project?.clips?.all { it.grade == null } == true }
         step("cinemagraph", wait = 120, busy = { vm.shotBusy != null }, check = { if (vm.project!!.overlays.none { it.clip.name == "Cinemagraph" }) "no cinemagraph overlay" else null }) {
-            vm.positionMs = 1000; vm.removeStrokes.clear(); vm.removeStrokes.add(floatArrayOf(0.5f, 0.5f, 0.1f)); vm.cinemagraph()
+            vm.testSetPosition((1000).toLong()); vm.removeStrokes.clear(); vm.removeStrokes.add(floatArrayOf(0.5f, 0.5f, 0.1f)); vm.cinemagraph()
         }
         exportAndCompare("cinemagraph", 2_500_000, u1, 2_500_000, minDiff = 0.5)
         step("twins", wait = 120, busy = { vm.shotBusy != null }, check = { if (vm.project!!.overlays.none { it.mask != null }) "no twin overlay" else null }) {
-            vm.positionMs = 500; vm.twins(1)
+            vm.testSetPosition((500).toLong()); vm.twins(1)
         }
         exportAndCompare("twins", 1_000_000, u1, 1_000_000)
         step("desqueeze") { vm.select(Selection.Clip(clip(0).id)); vm.setSqueeze(1.33f) }
         exportAndCompare("desqueeze", 1_000_000, u1, 1_000_000)
 
         // 6. Titles stuck to the scene.
-        step("3D title", wait = 60, busy = { vm.titleBusy }) { vm.positionMs = 300; vm.addTrackedTitle(com.cineforge.app.engine.Titles.Style.LOCATION, "TEST CITY", "", 2500) }
+        step("3D title", wait = 60, busy = { vm.titleBusy }) { vm.testSetPosition((300).toLong()); vm.addTrackedTitle(com.cineforge.app.engine.Titles.Style.LOCATION, "TEST CITY", "", 2500) }
         step("stick to scene", wait = 180, busy = { vm.trackBusy != null }, check = { if (vm.selectedOverlay?.plane == null) "no plane track" else null }) { vm.stickToScene(true) }
         exportAndCompare("title3d", 2_000_000, u1, 2_000_000)
 
         // 7. Sound.
-        step("music layer", wait = 30) { vm.positionMs = 0; vm.addAudio(music, AudioClip.KIND_MUSIC) }
+        step("music layer", wait = 30) { vm.testSetPosition((0).toLong()); vm.addAudio(music, AudioClip.KIND_MUSIC) }
         TestKit.waitFor(30) { vm.project!!.audio.any { it.kind == AudioClip.KIND_MUSIC } }
         step("music fit", wait = 180, busy = { vm.soundBusy != null }, check = { val m = vm.project!!.audio.first { it.kind == AudioClip.KIND_MUSIC }; if (m.original == null) "music not re-cut" else null }) {
             vm.select(Selection.Audio(vm.project!!.audio.first { it.kind == AudioClip.KIND_MUSIC }.id)); vm.musicFit()
         }
         step("dialogue cleanup", wait = 180, busy = { vm.soundBusy != null }, check = { if (vm.project!!.audio.none { it.name == "Clean dialogue" }) "no clean layer" else null }) {
-            vm.clearSelection(); vm.positionMs = 500; vm.cleanDialogue(0.6f, false)
+            vm.clearSelection(); vm.testSetPosition((500).toLong()); vm.cleanDialogue(0.6f, false)
         }
         step("room & space", wait = 180, busy = { vm.soundBusy != null }) {
             vm.select(Selection.Audio(vm.project!!.audio.first { it.name == "Clean dialogue" }.id)); vm.roomSpace(AudioLab.Space.HALL, 0.7f)

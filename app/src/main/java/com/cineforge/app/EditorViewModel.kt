@@ -5900,6 +5900,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- test hooks (instrumented tests)
+    fun testSetPosition(ms: Long) { positionMs = ms }
+    fun testClearMessage() { message = null }
     /** The export composition of the current project, as Export builds it (SDR, [shortSide]). */
     fun testComposition(shortSide: Int = 360): Composition? {
         val p = project ?: return null
