@@ -73,7 +73,7 @@ import com.cineforge.app.model.AudioClip
 import kotlin.math.min
 
 /** Height of the floating-dock toolbar (tool card + dock). */
-internal const val DOCK_H = 246f
+internal const val DOCK_H = 218f
 
 internal class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
@@ -952,7 +952,7 @@ internal class Sec(val name: String, val glyph: Glyph, val tools: List<ToolItem>
 
 /**
  * Floating dock: the sections sit in a floating pill at thumb height (the active one is a white
- * circle); only that section's tools show, in one calm card above it (2 rows of 4).
+ * circle); only that section's tools show, in one row above it that is swiped sideways.
  */
 @Composable
 internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (String) -> Unit)? = null) {
@@ -968,13 +968,13 @@ internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (St
             if (header != null) header(secs[idx].name)
             else Text(secs[idx].name.uppercase(), fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp))
             androidx.compose.animation.Crossfade(targetState = idx, label = "dockTools") { i ->
-                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    secs[i].tools.chunked(4).forEach { row ->
-                        Row(Modifier.fillMaxWidth()) {
-                            row.forEach { t -> DockTool(t, Modifier.weight(1f)) }
-                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
+                // One row, swiped sideways; it stays where you left it, also after a tool was open.
+                val list = dockScroll.getOrPut("$key/${secs[i].name}") { androidx.compose.foundation.lazy.LazyListState() }
+                Box(Modifier.fillMaxWidth()) {
+                    LazyRow(state = list, contentPadding = PaddingValues(horizontal = 4.dp)) { items(secs[i].tools) { t -> DockTool(t, Modifier.width(80.dp)) } }
+                    // Soft edges where there is more to swipe to.
+                    if (list.canScrollBackward) Box(Modifier.align(Alignment.CenterStart).width(22.dp).height(88.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF121212), Color(0x00121212)))))
+                    if (list.canScrollForward) Box(Modifier.align(Alignment.CenterEnd).width(22.dp).height(88.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0x00121212), Color(0xFF121212)))))
                 }
             }
         }
@@ -997,17 +997,21 @@ internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (St
     }
 }
 
+/** Where each section's row was left. */
+private val dockScroll = HashMap<String, androidx.compose.foundation.lazy.LazyListState>()
+
 @Composable
 private fun DockTool(t: ToolItem, modifier: Modifier) {
     Column(
         modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = t.enabled, onClick = t.onClick).padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1F1F1F)), contentAlignment = Alignment.Center) {
-            GlyphIcon(t.glyph, Modifier.size(20.dp), color = if (t.enabled) White else Dim)
+        Box(Modifier.size(54.dp).clip(RoundedCornerShape(27.dp)).background(Color(0xFF1F1F1F)), contentAlignment = Alignment.Center) {
+            GlyphIcon(t.glyph, Modifier.size(26.dp), color = if (t.enabled) White else Dim)
         }
         Spacer(Modifier.height(5.dp))
-        Text(t.label, fontSize = 11.sp, color = if (t.enabled) Color(0xFFDDDDDD) else Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(t.label, fontSize = 12.sp, lineHeight = 14.sp, color = if (t.enabled) Color(0xFFDDDDDD) else Dim, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 3.dp))
     }
 }
 
