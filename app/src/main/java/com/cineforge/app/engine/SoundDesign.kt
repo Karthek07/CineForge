@@ -47,7 +47,7 @@ object SoundDesign {
         var codec: MediaCodec? = null
         try {
             ex.setDataSource(ctx, Uri.parse(uri), null)
-            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
+            val track = Pcm.track(ex) ?: return null
             val fmt = ex.getTrackFormat(track)
             ex.selectTrack(track)
             val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
@@ -59,7 +59,7 @@ object SoundDesign {
             dec.start()
             val info = MediaCodec.BufferInfo()
             var inDone = false; var outDone = false
-            var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var enc = Pcm.encoding(fmt); var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             while (!outDone) {
                 if (!inDone) {
                     val i = dec.dequeueInputBuffer(5_000)
@@ -74,15 +74,14 @@ object SoundDesign {
                 // A decoder that got nothing out for this long is starved: let go of it, or it can hold up a running export.
                 if (o >= 0) alive = System.currentTimeMillis() else check(System.currentTimeMillis() - alive < 5_000) { "the sound decoder stopped answering" }
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    enc = Pcm.encoding(dec.outputFormat); rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 } else if (o >= 0) {
                     val b = dec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)
                     b.position(info.offset); b.limit(info.offset + info.size)
-                    val sh = b.asShortBuffer()
-                    val frames = sh.remaining() / ch.coerceAtLeast(1)
+                    val frames = info.size / Pcm.bytes(enc) / ch.coerceAtLeast(1)
                     for (f in 0 until frames) {
                         var v = 0f
-                        for (c in 0 until ch) v += sh.get(f * ch + c) / 32768f
+                        for (c in 0 until ch) v += Pcm.at(b, info.offset, f * ch + c, enc)
                         v /= ch
                         val t = info.presentationTimeUs + f * 1_000_000L / rate.coerceAtLeast(1)
                         val k = (t / STEP_US).toInt()
@@ -216,10 +215,10 @@ object SoundDesign {
         var codec: MediaCodec? = null
         try {
             ex.setDataSource(ctx, Uri.parse(uri), null)
-            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
+            val track = Pcm.track(ex) ?: return null
             val fmt = ex.getTrackFormat(track)
             ex.selectTrack(track)
-            var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var enc = Pcm.encoding(fmt); var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
             var alive = System.currentTimeMillis()
             dec.configure(fmt, null, null, 0); dec.start()
@@ -242,16 +241,15 @@ object SoundDesign {
                 // A decoder that got nothing out for this long is starved: let go of it, or it can hold up a running export.
                 if (o >= 0) alive = System.currentTimeMillis() else check(System.currentTimeMillis() - alive < 5_000) { "the sound decoder stopped answering" }
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    enc = Pcm.encoding(dec.outputFormat); rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 } else if (o >= 0) {
                     val b = dec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)
                     b.position(info.offset); b.limit(info.offset + info.size)
-                    val sh = b.asShortBuffer()
-                    val frames = sh.remaining() / ch.coerceAtLeast(1)
+                    val frames = info.size / Pcm.bytes(enc) / ch.coerceAtLeast(1)
                     val step = outRate.toDouble() / rate
                     for (f in 0 until frames) {
                         var v = 0f
-                        for (c in 0 until ch) v += sh.get(f * ch + c) / 32768f
+                        for (c in 0 until ch) v += Pcm.at(b, info.offset, f * ch + c, enc)
                         acc += v / ch; accN++
                         phase += step
                         if (phase >= 1.0) {

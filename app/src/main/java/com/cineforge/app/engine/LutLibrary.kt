@@ -575,6 +575,8 @@ object LutLibrary {
     private val BT2020 = toRec709(0.708, 0.292, 0.170, 0.797, 0.131, 0.046)
     private val SGAMUT3CINE = toRec709(0.766, 0.275, 0.225, 0.800, 0.089, -0.087)
     private val VGAMUT = toRec709(0.730, 0.280, 0.165, 0.840, 0.100, -0.030)
+    private val DGAMUT = toRec709(0.71, 0.31, 0.21, 0.88, 0.09, -0.08)
+    private val CGAMUT = toRec709(0.740, 0.270, 0.170, 1.140, 0.080, -0.100)
     private val AWG3 = toRec709(0.6840, 0.3130, 0.2210, 0.8480, 0.0861, -0.1020)
 
     /** Normalised video-range value (what the decoder hands over) → 10-bit code / 1023. */
@@ -596,6 +598,12 @@ object LutLibrary {
         val cut = 0.010591; val a = 5.555556; val b = 0.052272; val c = 0.247190; val d = 0.385537; val e = 5.367655; val f = 0.092809
         return if (t > e * cut + f) (10.0.pow((t - d) / c) - b) / a else (t - f) / e
     }
+
+    /** DJI's published curve (D-Log / D-Gamut white paper). */
+    private fun dlog(v: Double): Double { val x = cv(v); return if (x <= 0.14) (x - 0.0929) / 6.025 else (10.0.pow(3.89616 * x - 2.27752) - 0.0108) / 0.9892 }
+
+    /** Canon Log 3 (published curve, full-range code). */
+    private fun clog3(v: Double): Double { val x = cv(v); return when { x < 0.097465473 -> -(10.0.pow((0.12783901 - x) / 0.36726845) - 1) / 14.98325; x <= 0.15277891 -> (x - 0.12512219) / 1.9754798; else -> (10.0.pow((x - 0.12240537) / 0.36726845) - 1) / 14.98325 } * 0.9 }
 
     private fun appleLog(p: Double): Double {
         val r0 = -0.05641088; val rt = 0.01; val c = 47.28711236; val beta = 0.00964052; val gamma = 0.08550479; val delta = 0.69336945
@@ -633,6 +641,8 @@ object LutLibrary {
         logDef("log.samsung", "Samsung Log", "Galaxy S25 Log (BT.2020). Samsung's curve is close to S-Log3, which this uses; for an exact match import Samsung's official LUT.", ::slog3, BT2020),
         logDef("log.apple", "Apple Log", "iPhone 15 Pro and later, Apple Log / BT.2020 (Apple's published curve).", ::appleLog, BT2020),
         logDef("log.slog3", "S-Log3 · S-Gamut3.Cine", "Sony S-Log3 with S-Gamut3.Cine primaries.", ::slog3, SGAMUT3CINE),
+        logDef("log.dlog", "D-Log · D-Gamut", "DJI D-Log with D-Gamut (DJI's published curve). D-Log M has no published curve: import DJI's free D-Log M LUT for your camera.", ::dlog, DGAMUT),
+        logDef("log.clog3", "Canon Log 3", "Canon Log 3 with Cinema Gamut.", ::clog3, CGAMUT),
         logDef("log.vlog", "V-Log · V-Gamut", "Panasonic V-Log with V-Gamut primaries.", ::vlog, VGAMUT),
         logDef("log.logc3", "LogC3 · AWG3", "ARRI LogC3 (EI 800) with ARRI Wide Gamut 3.", ::logc3, AWG3),
     )

@@ -54,8 +54,10 @@ object CompositionFactory {
         // Two-shot transitions decode the other shot themselves: the proxy in the preview, the original in the export.
         val cross = TransitionPlanner.planCross(project) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }
         val hasOverlays = project.overlays.isNotEmpty()
+        // An HDR film takes the kind of HDR of its first HDR clip.
+        val filmTransfer = project.clips.firstOrNull { it.isHdr }?.colorTransfer ?: 0
         val carry = HdrMix.testCarrier != null && !preview || hdrMode == Composition.HDR_MODE_KEEP_HDR && HdrMix.mixed(project)
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24, deep, if (carry) HdrMix.carrier(project, c) else null) }
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24, deep, if (carry) HdrMix.carrier(project, c) else null, if (hdrMode == Composition.HDR_MODE_KEEP_HDR && c.isHdr && c.colorTransfer != filmTransfer) filmTransfer else 0) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
@@ -124,7 +126,7 @@ object CompositionFactory {
         return seq.build()
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false, deep: Boolean = false, carrier: String? = null): EditedMediaItem {
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false, deep: Boolean = false, carrier: String? = null, match: Int = 0): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
@@ -133,6 +135,7 @@ object CompositionFactory {
         val smooth = if (c.isImage || !c.smoothSlowMo || carrier != null) 1 else SmoothMotionEffect.factorFor(c.fps, minSpeed)
         val video = buildList<Effect> {
             if (carrier != null) add(PictureEffect(holder, c))
+            else if (match != 0) add(HdrMatch(match == 7))
             // Smooth slow motion first, so everything downstream sees the new frames like real ones.
             if (smooth > 1) add(SmoothMotionEffect(smooth, fine = !preview))
             // Night denoise on the camera frames, before anything else touches them.

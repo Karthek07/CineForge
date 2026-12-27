@@ -890,7 +890,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         refreshBeats(p0)
         val p = playable(p0)
         syncHolder(p)
-        holder.hdrWhite = if (p.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
+        holder.hdrWhite = com.cineforge.app.engine.HdrColor.white(p.clips.firstOrNull { it.isHdr }?.colorTransfer)
         val mode = CompositionFactory.hdrMode(p, keepHdr = true)
         if (playerHdrMode != null && playerHdrMode != mode) {
             // HDR ↔ SDR: the old player can't switch its output colour; start a fresh one.
@@ -2893,10 +2893,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
 
-    fun addClips(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    // ---- files the phone can't play by itself
+    private var importStop = false
+
+    /** The files to really use: unchanged, or a converted copy (ProRes). Files that can't be used are left out, with a message. */
+    private suspend fun opened(uris: List<Uri>): List<Uri> {
+        val out = ArrayList<Uri>(); val was = busy
+        uris.forEachIndexed { i, u ->
+            withContext(Dispatchers.IO) { persist(u) }
+            try { out += withContext(Dispatchers.IO) { com.cineforge.app.engine.MediaImport.open(ctx, u, { importStop }) { p -> busy = "Opening ProRes${if (uris.size > 1) " (${i + 1} of ${uris.size})" else ""}… $p%" } } }
+            catch (e: com.cineforge.app.engine.MediaImport.CantOpen) { message = e.message }
+            catch (e: Throwable) { CrashLog.error("import", e); message = "A file couldn't be opened: ${e.message ?: e.javaClass.simpleName}" }
+        }
+        busy = was; return out
+    }
+
+    fun addClips(uris0: List<Uri>) {
+        if (uris0.isEmpty()) return
         viewModelScope.launch {
-            busy = "Adding ${uris.size} clip${if (uris.size > 1) "s" else ""}…"
+            busy = "Adding ${uris0.size} clip${if (uris0.size > 1) "s" else ""}…"
+            val uris = opened(uris0)
+            if (uris.isEmpty()) { busy = null; return@launch }
             val clips = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
                     persist(uri)
@@ -3081,12 +3098,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Adds photos / videos as overlays at the playhead, on the lowest free layer. */
-    fun addOverlays(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    fun addOverlays(uris0: List<Uri>) {
+        if (uris0.isEmpty()) return
         val p0 = project ?: return
         if (p0.clips.isEmpty()) { message = "Add a main clip first, then overlays on top of it"; return }
         viewModelScope.launch {
             busy = "Adding overlay…"
+            val uris = opened(uris0)
+            if (uris.isEmpty()) { busy = null; return@launch }
             val clips = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
                     persist(uri)
@@ -3122,12 +3141,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Double exposure: [uri] fills the silhouette of the people in the shot at the playhead, for that whole shot. */
-    fun addDoubleExposure(uri: Uri, white: Boolean) {
+    fun addDoubleExposure(uri0: Uri, white: Boolean) {
         val p0 = project ?: return
         val i = p0.clipIndexAt(positionMs)
         if (i < 0) { message = "Add a clip with a person first."; return }
         viewModelScope.launch {
             busy = "Adding…"
+            val uri = opened(listOf(uri0)).firstOrNull() ?: run { busy = null; return@launch }
             val info = withContext(Dispatchers.IO) { persist(uri); MediaProbe.probe(ctx, uri) }
             busy = null
             if (info == null || (!info.isImage && !info.hasVideo)) { message = "That file couldn't be opened as video or photo."; return@launch }
@@ -3151,11 +3171,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         return p.overlays.firstOrNull { it.place != null && positionMs in it.offsetMs until it.endMs } }
 
     /** Puts [uri] (photo or video) behind the people of the shot at the playhead, for that whole shot. */
-    fun setPlace(uri: Uri) {
+    fun setPlace(uri0: Uri) {
         val p0 = project ?: return
         val i = p0.clipIndexAt(positionMs); val shot = p0.clips.getOrNull(i) ?: run { message = "Put the playhead on a clip with a person."; return }
         viewModelScope.launch {
             busy = "Adding…"
+            val uri = opened(listOf(uri0)).firstOrNull() ?: run { busy = null; return@launch }
             val info = withContext(Dispatchers.IO) { persist(uri); MediaProbe.probe(ctx, uri) }
             busy = null
             if (info == null || (!info.isImage && !info.hasVideo)) { message = "That file couldn't be opened as video or photo."; return@launch }
@@ -3250,11 +3271,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteTemplate(id: String) { viewModelScope.launch { withContext(Dispatchers.IO) { File(templateDir, id).deleteRecursively() }; loadMyTemplates() } }
 
     /** A new project from a template with other footage. The project that is open stays as it is. */
-    fun useTemplate(id: String, uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    fun useTemplate(id: String, uris0: List<Uri>) {
+        if (uris0.isEmpty()) return
         val d = File(templateDir, id)
         viewModelScope.launch {
             busy = "Building your film…"
+            val uris = opened(uris0)
             val made = withContext(Dispatchers.IO) { runCatching {
                 val t = templateJson.decodeFromString(Project.serializer(), File(d, "template.json").readText())
                 val media = uris.mapNotNull { u -> persist(u); val i = MediaProbe.probe(ctx, u) ?: return@mapNotNull null
@@ -7284,7 +7306,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         syncHolder(real)
         val snap = holder.snapshot()
         project?.let { syncHolder(it) }
-        snap.hdrWhite = if (real.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
+        snap.hdrWhite = com.cineforge.app.engine.HdrColor.white(real.clips.firstOrNull { it.isHdr }?.colorTransfer)
         val short = if (testBakeShort > 0) testBakeShort else real.clips.filterNot { it.gap }.maxOfOrNull { minOf(it.width, it.height) }?.coerceIn(1080, 2160)?.let { it / 2 * 2 } ?: 1080
         val mode = CompositionFactory.hdrMode(real, keepHdr = true)
         suspend fun go(deep: Boolean) {

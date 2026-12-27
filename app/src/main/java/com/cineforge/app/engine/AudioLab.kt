@@ -27,12 +27,12 @@ object AudioLab {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(ctx, Uri.parse(uri), null)
-            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
+            val track = Pcm.track(ex) ?: return null
             val fmt = ex.getTrackFormat(track)
             ex.selectTrack(track)
             if (fromUs > 0) ex.seekTo(fromUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            var pcmFloat = false
+            var enc = Pcm.encoding(fmt)
             val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
             dec.configure(fmt, null, null, 0); dec.start()
             val cap = RATE * maxSec
@@ -55,20 +55,18 @@ object AudioLab {
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val of = dec.outputFormat
                     rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                    pcmFloat = of.containsKey(MediaFormat.KEY_PCM_ENCODING) && of.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT
+                    enc = Pcm.encoding(of)
                 } else if (o >= 0) {
                     val b = dec.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN)
                     b.position(info.offset); b.limit(info.offset + info.size)
                     val c = ch.coerceAtLeast(1)
-                    val frames = if (pcmFloat) b.remaining() / 4 / c else b.remaining() / 2 / c
-                    val fb = if (pcmFloat) b.asFloatBuffer() else null
-                    val sb = if (pcmFloat) null else b.asShortBuffer()
+                    val frames = info.size / Pcm.bytes(enc) / c
                     val t0 = info.presentationTimeUs
                     val step = rate.toDouble() / RATE
                     for (f in 0 until frames) {
                         val tUs = t0 + f * 1_000_000L / rate
-                        val vl = if (fb != null) fb.get(f * c) else sb!!.get(f * c) / 32768f
-                        val vr = if (c > 1) (if (fb != null) fb.get(f * c + 1) else sb!!.get(f * c + 1) / 32768f) else vl
+                        val vl = Pcm.at(b, info.offset, f * c, enc)
+                        val vr = if (c > 1) Pcm.at(b, info.offset, f * c + 1, enc) else vl
                         if (tUs >= fromUs && tUs <= toUs) {
                             // Linear resample to 48 kHz.
                             while (pos <= inIdx && n < cap) {

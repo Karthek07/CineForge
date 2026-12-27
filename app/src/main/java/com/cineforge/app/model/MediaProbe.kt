@@ -55,9 +55,11 @@ object MediaProbe {
             val transfer = if (Build.VERSION.SDK_INT >= 30) {
                 r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)?.toIntOrNull() ?: 0
             } else 0
+            // Some files say it only in the track itself.
+            val kind = if (transfer > 0) transfer else runCatching { val ex = android.media.MediaExtractor(); try { ex.setDataSource(context, uri, null); (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }?.let { if (it.containsKey(android.media.MediaFormat.KEY_COLOR_TRANSFER)) it.getInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER) else 0 } ?: 0 } finally { ex.release() } }.getOrDefault(0)
             val frames = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toLongOrNull() ?: 0L
             val fps = if (frames > 0 && dur > 0) (frames * 1000f / dur) else 30f
-            MediaInfo(dur, w, h, transfer, fps.coerceIn(1f, 240f), name, isImage = false, hasAudio = hasAudio, hasVideo = hasVideo)
+            MediaInfo(dur, w, h, kind, fps.coerceIn(1f, 240f), name, isImage = false, hasAudio = hasAudio, hasVideo = hasVideo)
         } catch (e: Exception) {
             null
         } finally {

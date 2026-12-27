@@ -225,8 +225,7 @@ private class CrossTransitionProgram(
         pr.use()
         pr.setSamplerTexIdUniform("uTex", src.texId, 0)
         pr.setFloatsUniform("uTexMatrix", src.matrix)
-        pr.f("uHdr", if (useHdr) 1f else 0f)
-        pr.f("uHdrWhite", holder.hdrWhite)
+        pr.f("uFrom", if (o.isImage) 0f else HdrColor.from(holder.clipTransfer[o.clipId] ?: 3)); pr.f("uTo", if (useHdr) 1f else 0f); pr.f("uFilmWhite", holder.hdrWhite)
         draw(pr)
 
         // 2. its own framing (fit, crop, keyframed transform, stabilization)
@@ -349,14 +348,11 @@ void main() {
 precision highp float;
 uniform sampler2D uTex;
 uniform mat4 uTexMatrix;
-uniform float uHdr;
-uniform float uHdrWhite;
 varying vec2 vTexCoords;
+""" + HdrColor.GLSL + """
 void main() {
   vec2 uv = (uTexMatrix * vec4(vTexCoords, 0.0, 1.0)).xy;
-  vec3 c = clamp(texture2D(uTex, uv).rgb, 0.0, 1.0);
-  if (uHdr > 0.5) c = pow(c, vec3(2.2)) * uHdrWhite;
-  gl_FragColor = vec4(c, 1.0);
+  gl_FragColor = vec4(intoFilm(clamp(texture2D(uTex, uv).rgb, 0.0, 1.0)), 1.0);
 }
 """
 

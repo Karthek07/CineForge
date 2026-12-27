@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import java.io.File
 import java.nio.ByteOrder
+import com.cineforge.app.engine.Pcm as P
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -93,10 +94,10 @@ object Waveform {
                     if (out != null && info.size > 0) {
                         out.position(info.offset)
                         out.limit(info.offset + info.size)
-                        val shorts = out.order(ByteOrder.nativeOrder()).asShortBuffer()
-                        val frames = shorts.remaining() / channels
+                        out.order(ByteOrder.LITTLE_ENDIAN); val enc = P.encoding(codec.outputFormat)
+                        val frames = info.size / P.bytes(enc) / channels
                         for (f in 0 until frames) {
-                            val v = abs(shorts.get(f * channels).toInt()) / 32768f
+                            val v = abs(P.at(out, info.offset, f * channels, enc))
                             val b = (frameIndex / samplesPerBucket).toInt()
                             if (b < bucketCount && v > peaks[b]) peaks[b] = v
                             frameIndex++

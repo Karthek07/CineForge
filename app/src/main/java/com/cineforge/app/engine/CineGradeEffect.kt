@@ -2093,11 +2093,14 @@ vec3 inLut(vec3 c) {
 }
 vec3 fromLog(vec3 c) {
   vec3 code = c;
-  if (uInMode > 2.5) code = pow(max(c, 0.0) / uHdrWhite, vec3(1.0 / 2.2));
-  else if (uInMode > 1.5) code = pqInv(c);
+  // The engine hands over light in Rec.2020, 1.0 = 1000 nits.
+  if (uInMode > 2.5) { vec3 k = max(c, 0.0) / uHdrWhite; code = pow(max(vec3(dot(k, vec3(1.660491, -0.587641, -0.072850)), dot(k, vec3(-0.124550, 1.132900, -0.008349)), dot(k, vec3(-0.018151, -0.100579, 1.118730))), 0.0), vec3(1.0 / 2.2)); }
+  else if (uInMode > 1.5) code = pqInv(c * 0.1);
   else if (uInMode > 0.5) code = hlgOetf(c);
   vec3 d = inLut(code);
-  return uHdr > 0.5 ? pow(d, vec3(2.2)) * uHdrWhite : d;
+  if (uHdr < 0.5) return d;
+  d = pow(max(d, 0.0), vec3(2.2)) * uHdrWhite;
+  return vec3(dot(d, vec3(0.6274, 0.3293, 0.0433)), dot(d, vec3(0.0691, 0.9195, 0.0114)), dot(d, vec3(0.0164, 0.0880, 0.8956)));
 }
 
 // Raw sample with the camera Log conversion applied (neighbour taps for sharpen / clarity / glow).

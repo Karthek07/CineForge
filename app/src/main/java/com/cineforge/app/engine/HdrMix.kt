@@ -49,6 +49,21 @@ object HdrMix {
     fun carrierMs(): Long = if (testCarrier != null) 60_000L else 600_000L
 }
 
+/** An HLG clip in an HDR10 film, or the other way round: HLG counts the light of the scene, HDR10 that of the screen. */
+class HdrMatch(private val toHlg: Boolean) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = object : BaseGlShaderProgram(useHdr, 1) {
+        private val prog = GlProgram(PlaceFx.VERTEX, """
+precision highp float;
+uniform sampler2D uTex; uniform float uPow;
+varying vec2 vTexCoords;
+void main() { vec3 c = max(texture2D(uTex, vTexCoords).rgb, 0.0); float y = max(dot(c, vec3(0.2627, 0.6780, 0.0593)), 1e-6); gl_FragColor = vec4(c * pow(y, uPow), 1.0); }
+""").also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE) }
+        override fun configure(inputWidth: Int, inputHeight: Int) = Size(inputWidth, inputHeight)
+        override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) { prog.use(); prog.setSamplerTexIdUniform("uTex", inputTexId, 0); prog.setFloatUniform("uPow", if (toHlg) 1f / 1.2f - 1f else 0.2f); prog.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4) }
+        override fun release() { super.release(); runCatching { prog.delete() } }
+    }
+}
+
 /** Replaces the frame by [clip]'s own picture at that moment, at the picture's size. */
 class PictureEffect(private val holder: ParamsHolder, private val clip: VideoClip) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = PictureProgram(context.applicationContext, useHdr, holder, clip)
@@ -76,7 +91,7 @@ private class PictureProgram(private val ctx: Context, private val hdr: Boolean,
             if (!ok) { if (!shown) com.cineforge.app.CrashLog.log("hdr-mix", "no picture for ${clip.name} at $at"); shown = true; GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT); return }
             if (prog == null || oes != s!!.oes) { prog?.delete(); oes = s!!.oes; prog = pr(oes) }
             val p = prog!!; p.use(); p.setSamplerTexIdUniform("uTex", s.texId, 0); p.setFloatsUniform("uTexMatrix", s.matrix)
-            p.setFloatUniform("uHdr", if (hdr) 1f else 0f); p.setFloatUniform("uHdrWhite", holder.hdrWhite)
+            p.setFloatUniform("uFrom", if (clip.isImage) 0f else HdrColor.from(clip.colorTransfer)); p.setFloatUniform("uTo", if (hdr) 1f else 0f); p.setFloatUniform("uFilmWhite", holder.hdrWhite)
             p.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4); GlUtil.checkGlError()
         } catch (e: Exception) { throw VideoFrameProcessingException(e, presentationTimeUs) }
     }
@@ -84,19 +99,12 @@ private class PictureProgram(private val ctx: Context, private val hdr: Boolean,
     override fun release() { super.release(); runCatching { prog?.delete() } }
 
     companion object {
-        /** Standard colours (gamma 2.2, Rec.709) → light in Rec.2020, the colours of an HDR film. */
         const val FS = """
 precision highp float;
-uniform sampler2D uTex; uniform mat4 uTexMatrix; uniform float uHdr; uniform float uHdrWhite;
+uniform sampler2D uTex; uniform mat4 uTexMatrix;
 varying vec2 vTexCoords;
-void main() {
-  vec3 c = clamp(texture2D(uTex, (uTexMatrix * vec4(vTexCoords, 0.0, 1.0)).xy).rgb, 0.0, 1.0);
-  if (uHdr > 0.5) {
-    c = pow(c, vec3(2.2)) * uHdrWhite;
-    c = vec3(dot(c, vec3(0.6274, 0.3293, 0.0433)), dot(c, vec3(0.0691, 0.9195, 0.0114)), dot(c, vec3(0.0164, 0.0880, 0.8956)));
-  }
-  gl_FragColor = vec4(c, 1.0);
-}
+""" + HdrColor.GLSL + """
+void main() { gl_FragColor = vec4(intoFilm(clamp(texture2D(uTex, (uTexMatrix * vec4(vTexCoords, 0.0, 1.0)).xy).rgb, 0.0, 1.0)), 1.0); }
 """
     }
 }
