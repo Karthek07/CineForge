@@ -5059,6 +5059,47 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelAiFill() { runCatching { fillTransformer?.cancel() }; fillTransformer = null; fillBusy = null }
 
+    // ---- AI upscale of a video clip
+    var upscaleBusy by mutableStateOf<String?>(null)
+        private set
+    private var upscaleJob: kotlinx.coroutines.Job? = null
+    @Volatile private var upscaleStop = false
+    val upscaleClip: VideoClip? get() { val p = project ?: return null; return (selectedClip?.takeIf { s -> p.clips.any { it.id == s.id } } ?: p.clips.getOrNull(p.clipIndexAt(positionMs)))?.takeIf { !it.isImage } }
+
+    /** Rebuilds the used part of the clip up to 4K; the result takes the clip's place. [fine] = AI on every 3rd frame, else every 8th. */
+    fun upscaleVideo(fine: Boolean) {
+        val c = upscaleClip ?: run { message = "Put the playhead on a video clip."; return }
+        if (upscaleBusy != null) return
+        val E = com.cineforge.app.engine.UpscaleEffect
+        val k = E.scaleFor(c.width, c.height); if (k == 0) { message = "This clip is already about 4K."; return }
+        if (player.isPlaying) player.pause()
+        val (ow, oh) = E.outSize(c.width, c.height, k); val lenUs = (c.endMs - c.startMs) * 1000L; val every = if (fine) 3 else 8
+        upscaleStop = false; upscaleBusy = "Preparing…"; val began = System.currentTimeMillis()
+        upscaleJob = viewModelScope.launch {
+            val out = File(File(ctx.filesDir, "ai").also { it.mkdirs() }, "up_${System.currentTimeMillis()}.mp4")
+            try {
+                val e = E(ctx, k, every, { pts, _ ->
+                    val f = (pts.toDouble() / lenUs.coerceAtLeast(1)).coerceIn(0.0, 1.0); val gone = System.currentTimeMillis() - began
+                    val left = if (f > 0.004) (gone / f - gone) / 60_000 else -1.0
+                    upscaleBusy = "Rebuilding detail… ${(f * 100).toInt()}%" + if (left < 0) "" else if (left < 1) ", under a minute left" else ", about ${kotlin.math.ceil(left).toInt()} min left"
+                }, { upscaleStop })
+                val item = androidx.media3.transformer.EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.parse(c.uri)).setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build()).build()).setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(e))).build()
+                val comp = Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item))).setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
+                com.cineforge.app.engine.Bake.render(ctx, comp, out, com.cineforge.app.engine.Bake.bitrate(minOf(ow, oh)), intra = false) {}
+                val cur = project ?: return@launch; val len = c.endMs - c.startMs; val shift = c.startMs * 1000L
+                commit(cur.mapClip(c.id) { cl -> cl.copy(uri = Uri.fromFile(out).toString(), name = cl.name + " (AI 4K)", startMs = 0L, endMs = len, sourceDurationMs = len, width = ow, height = oh, colorTransfer = 0, stab = null, maskTracks = emptyList(),
+                    keyframes = cl.keyframes.map { tr -> tr.copy(keys = tr.keys.map { kf -> kf.copy(tUs = (kf.tUs - shift).coerceAtLeast(0L)) }) }) })
+                project?.clips?.firstOrNull { it.id == c.id }?.let { n -> loadThumbs(n); if (com.cineforge.app.engine.Proxies.recommended(n)) queueProxies(listOf(n)) }
+                note("Done: the clip is now ${ow}×$oh. Undo brings the original back.")
+            } catch (e: kotlinx.coroutines.CancellationException) { out.delete(); throw e
+            } catch (e: Throwable) { out.delete(); if (!upscaleStop) { CrashLog.error("upscale-video", e); message = "The upscale didn't finish: ${e.message ?: e.javaClass.simpleName}" } }
+            finally { upscaleBusy = null }
+        }
+    }
+
+    fun cancelUpscale() { upscaleStop = true; upscaleJob?.cancel(); upscaleBusy = null }
+
     /** Photo: AI upscale (Real-ESRGAN) of the graded photo, 2× or 4×, saved to the gallery. */
     fun upscalePhoto(scale: Int, format: com.cineforge.app.engine.PhotoRenderer.Format) {
         val p = project ?: return

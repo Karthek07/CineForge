@@ -37,7 +37,9 @@ object AiImage {
 
     /** AI upscale of [src] by [scale] (2 or 4; 2 = the 4× result averaged down, sharper than resizing). */
     fun upscale(ctx: Context, src: Bitmap, scale: Int, progress: (Float) -> Unit): Bitmap {
-        val net = esr(ctx)
+        // ONNX Runtime is the faster engine for this model; OpenCV stands in when it can't load it.
+        val ort = runCatching { Ort.asset(ctx, "realesr_x4v3.onnx") }.getOrNull()
+        val net = if (ort == null) esr(ctx) else null
         val w = src.width; val h = src.height
         val sp = IntArray(w * h); src.getPixels(sp, 0, w, 0, 0, w, h)
         val f = if (scale >= 4) 4 else 2
@@ -60,10 +62,8 @@ object AiImage {
                     data[i] = ((v shr 16) and 255) / 255f; data[TILE * TILE + i] = ((v shr 8) and 255) / 255f; data[2 * TILE * TILE + i] = (v and 255) / 255f
                 }
             }
-            blob.put(intArrayOf(0, 0, 0, 0), data)
-            val o: Mat
-            synchronized(net) { net.setInput(blob); o = net.forward() }
-            o.reshape(1, 1).get(0, 0, res); o.release()
+            if (ort != null) Ort.tensor(data, 1, 3, TILE.toLong(), TILE.toLong()).use { t -> ort.run(mapOf(ort.inputNames.first() to t)).use { r -> (r.get(0) as ai.onnxruntime.OnnxTensor).floatBuffer.get(res) } }
+            else { blob.put(intArrayOf(0, 0, 0, 0), data); val o: Mat; synchronized(net!!) { net.setInput(blob); o = net.forward() }; o.reshape(1, 1).get(0, 0, res); o.release() }
             val cw = min(step, w - tx * step); val ch = min(step, h - ty * step)
             val k4 = 4 / f
             for (yy in 0 until ch * f) {

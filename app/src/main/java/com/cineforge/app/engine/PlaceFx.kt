@@ -222,7 +222,7 @@ void main() {
     float c0 = 0.0;
     for (int i = -4; i <= 4; i++) c0 += ppl(vec2(uv.x + float(i) * 0.005 / asp, 1.0 - (ft - 0.014)));
     float contact = c0 / 9.0 * exp(-(dy / 0.010) * (dy / 0.010));
-    bg *= mix(vec3(1.0), vec3(0.10, 0.12, 0.16), clamp(max(s * 0.7, contact * 0.9) * uShade.x * on, 0.0, 0.95));
+    bg *= mix(vec3(1.0), vec3(0.10, 0.12, 0.16), clamp(max(s * 0.7, contact * 0.9) * uShade.x * on * step(0.01, uShade.z), 0.0, 0.95));
   }
 
   vec3 fg = sc;

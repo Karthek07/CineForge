@@ -91,3 +91,19 @@ fun Photo3DPanel(vm: EditorViewModel) {
         }
     }
 }
+
+/** AI rebuilds the detail of a small or soft clip. */
+@Composable
+fun UpscalePanel(vm: EditorViewModel) {
+    val c = vm.upscaleClip; val busy = vm.upscaleBusy
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+        if (c == null) { Small("Put the playhead on a video clip."); return@Column }
+        val k = com.cineforge.app.engine.UpscaleEffect.scaleFor(c.width, c.height); val o = com.cineforge.app.engine.UpscaleEffect.outSize(c.width, c.height, k.coerceAtLeast(1)); val sec = (c.endMs - c.startMs) / 1000f
+        if (k == 0) { Small("This clip is ${c.width}×${c.height}: already sharp enough for a 4K film."); return@Column }
+        Small("AI rebuilds fine detail, from ${c.width}×${c.height} to ${o.first}×${o.second}. The new version takes the clip's place.", 4)
+        Spacer(Modifier.height(12.dp))
+        if (busy != null) { Text(busy, fontSize = 14.sp, color = White, modifier = Modifier.padding(horizontal = 20.dp)); Small("Keep the app open and the phone on a charger."); Spacer(Modifier.height(10.dp)); SwipeRow { Pill("Stop", false) { vm.cancelUpscale() } } }
+        else { SwipeRow { Pill("Best", true) { vm.upscaleVideo(true) }; Pill("Faster", false) { vm.upscaleVideo(false) } }
+            Small("%.1f s of video. This is slow: it can take many minutes for a few seconds. Cut the clip to the part you need first. You see the time left after a moment.".format(sec), 10) }
+    }
+}

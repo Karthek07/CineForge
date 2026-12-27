@@ -755,6 +755,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Relight", Glyph.LENS, enabled = v) { onTool(Tool.RELIGHT) },
                         ToolItem("Skin & face", Glyph.ADJUST) { onTool(Tool.SKIN) },
                         ToolItem("Night denoise", Glyph.ADJUST, enabled = v) { onTool(Tool.DENOISE) },
+                        ToolItem("AI upscale", Glyph.EXPAND, enabled = v) { onTool(Tool.UPSCALE) },
                         ToolItem("Remove object", Glyph.MASK, enabled = v) { onTool(Tool.REMOVE) },
                     )),
                     Sec("Shots", Glyph.LENS, listOf(
@@ -898,6 +899,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Skin & face", Glyph.ADJUST, enabled = hasClips) { gradeTool(Tool.SKIN) },
                             ToolItem("Remove object", Glyph.MASK, enabled = hasClips) { onTool(Tool.REMOVE) },
                             ToolItem("Night denoise", Glyph.ADJUST, enabled = hasClips) { onTool(Tool.DENOISE) },
+                            ToolItem("AI upscale", Glyph.EXPAND, enabled = vm.upscaleClip != null) { onTool(Tool.UPSCALE) },
                         )),
                         Sec("Shots", Glyph.LENS, listOf(
                             ToolItem("Rack focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.RACK) },
@@ -1163,7 +1165,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.PLACE -> PanelShell(title, if (vm.placeOverlay != null) reset else null, onDone) { PlacePanel(vm) }
         Tool.PHOTO3D -> PanelShell(title, null, onDone) { Photo3DPanel(vm) }
         Tool.MOVIESOUND -> PanelShell(title, null, onDone) { MovieSoundPanel(vm) }
-        Tool.UPSCALE -> PanelShell(title, null, onDone) { }
+        Tool.UPSCALE -> PanelShell(title, null, onDone) { UpscalePanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }
