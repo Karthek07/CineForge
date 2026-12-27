@@ -119,6 +119,8 @@ class PowersTest {
         step("action trailer", 300, { vm.trailerBusy != null }, { if (vm.project!!.id == before) "no trailer project" else null }) { vm.buildTrailer("TEST FILM", emptyList(), "", 30, 0) }
         TestKit.log(if (failures.isEmpty()) "== powers: all OK ==" else "== powers: ${failures.size} problem(s) ==")
         failures.forEach { TestKit.log("PROBLEM: $it") }
+        // Let go of the preview player's decoders (the emulator has very few) before the next test.
+        TestKit.main { vm.testReleasePreview() }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 }

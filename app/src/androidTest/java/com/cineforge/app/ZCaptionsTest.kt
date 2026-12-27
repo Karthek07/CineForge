@@ -37,5 +37,7 @@ class ZCaptionsTest {
         TestKit.log("make captions: ${vm.message} (count ${vm.captionCount})")
         assertTrue("no captions added: ${vm.message}", vm.captionCount > 0)
         TestKit.log("== captions: OK ==")
+        // Let go of the preview player's decoders (the emulator has very few) before the next test.
+        TestKit.main { vm.testReleasePreview() }
     }
 }
