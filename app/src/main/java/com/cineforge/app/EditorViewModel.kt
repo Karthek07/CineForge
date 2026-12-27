@@ -5078,7 +5078,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         upscaleJob = viewModelScope.launch {
             val out = File(File(ctx.filesDir, "ai").also { it.mkdirs() }, "up_${System.currentTimeMillis()}.mp4")
             try {
-                val e = E(ctx, k, every, { pts, _ ->
+                val e = com.cineforge.app.engine.UpscaleEffect(ctx, k, every, { pts, _ ->
                     val f = (pts.toDouble() / lenUs.coerceAtLeast(1)).coerceIn(0.0, 1.0); val gone = System.currentTimeMillis() - began
                     val left = if (f > 0.004) (gone / f - gone) / 60_000 else -1.0
                     upscaleBusy = "Rebuilding detail… ${(f * 100).toInt()}%" + if (left < 0) "" else if (left < 1) ", under a minute left" else ", about ${kotlin.math.ceil(left).toInt()} min left"
