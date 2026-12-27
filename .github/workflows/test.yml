@@ -62,7 +62,16 @@ jobs:
           pip install --quiet onnx onnxsim
           python3 tools/prep_models.py app/src/main/assets/models
 
+      - name: Signing key (from secrets)
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_B64" ]; then echo "::error::Add the SIGNING_KEYSTORE_B64 and SIGNING_PASSWORD repository secrets"; exit 1; fi
+          mkdir -p signing && echo "$SIGNING_KEYSTORE_B64" | base64 -d > signing/cineforge.keystore
+
       - name: Build app + tests for the emulator
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug assembleDebugAndroidTest -Pemu --stacktrace

@@ -28,10 +28,20 @@ android {
     signingConfigs {
         create("cine") {
             // Fixed personal key so every new build installs over the previous one.
-            storeFile = file("cineforge.keystore")
-            storePassword = "REMOVED"
-            keyAlias = "cineforge"
-            keyPassword = "REMOVED"
+            // The personal signing key lives in GitHub secrets (SIGNING_KEYSTORE_B64, SIGNING_PASSWORD), never in
+            // the repository; CI writes it to signing/cineforge.keystore. Same key as always, so updates install over.
+            val ks = rootProject.file("signing/cineforge.keystore")
+            val pw = System.getenv("SIGNING_PASSWORD") ?: ""
+            if (ks.exists() && pw.isNotEmpty()) {
+                storeFile = ks
+                storePassword = pw
+                keyAlias = "cineforge"
+                keyPassword = pw
+            } else {
+                // Without the secret (e.g. a local build) fall back to the standard debug key.
+                val dbg = File(System.getProperty("user.home"), ".android/debug.keystore")
+                storeFile = dbg; storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+            }
         }
     }
 

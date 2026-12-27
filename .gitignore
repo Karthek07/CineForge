@@ -8,3 +8,4 @@ local.properties
 
 # AI models are downloaded by CI
 app/src/main/assets/models/
+signing/
