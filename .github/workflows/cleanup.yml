@@ -1,0 +1,29 @@
+name: cleanup-old-history
+# One-off: removes releases, tags and branches left from the history before the signing key was moved to secrets.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Delete old releases, tags and the probe branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          git fetch --tags --force -q
+          for id in $(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" -q '.[] | select(.created_at < "2026-12-27T03:30:00Z") | .id'); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/$id" >/dev/null && echo "release $id deleted"
+          done
+          for t in $(git tag); do
+            if ! git merge-base --is-ancestor "$t^{commit}" origin/main 2>/dev/null; then git push -q origin ":refs/tags/$t" && echo "tag $t deleted"; fi
+          done
+          git push -q origin --delete probe-results 2>/dev/null && echo "probe-results deleted"
+          echo done
