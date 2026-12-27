@@ -38,6 +38,14 @@ object HdrMix {
         val f = if (c.isImage) (p.clips.first { it.isHdr }.fps) else c.fps * c.speed.coerceIn(0.5f, 2f)
         return "asset:///hdr/black_${kind}_${if (f < 26f) 24 else if (f < 40f) 30 else 60}.mp4"
     }
+    private val sound = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    /** Clips say they have sound without having been asked; a sound-only item of a silent file stops the export. */
+    fun hasSound(uri: String): Boolean = sound.getOrPut(uri) {
+        val ex = android.media.MediaExtractor()
+        try { ex.setDataSource(CompositionFactory.appContext ?: return false, android.net.Uri.parse(uri), null); (0 until ex.trackCount).any { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true } }
+        catch (e: Exception) { false } finally { ex.release() }
+    }
+
     fun carrierMs(): Long = if (testCarrier != null) 60_000L else 600_000L
 }
 

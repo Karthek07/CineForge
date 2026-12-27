@@ -110,10 +110,11 @@ object CompositionFactory {
 
     /** The own sound of clips whose picture is drawn onto an HDR carrier ([HdrMix]), as a track of its own. */
     private fun carriedSound(p: Project, plan: List<ClipTransitions>, cross: List<CrossPlan>, carried: (VideoClip) -> Boolean): EditedMediaItemSequence? {
-        if (p.clips.none { carried(it) && !it.isImage && it.hasAudio && it.volume > 0.001f }) return null
+        fun heard(c: VideoClip) = carried(c) && !c.isImage && c.hasAudio && c.volume > 0.001f && HdrMix.hasSound(c.uri)
+        if (p.clips.none { heard(it) }) return null
         val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
         p.clips.forEachIndexed { i, c ->
-            if (!carried(c) || c.isImage || !c.hasAudio || c.volume <= 0.001f) { seq.addGap(c.lengthMs * 1000L); return@forEachIndexed }
+            if (!heard(c)) { seq.addGap(c.lengthMs * 1000L); return@forEachIndexed }
             val mi = MediaItem.Builder().setUri(c.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build()).build()
             val b = EditedMediaItem.Builder(mi).setRemoveVideo(true).setDurationUs(c.sourceDurationMs * 1000L).setEffects(Effects(clipSound(c, cross[i]), emptyList()))
             val ramp = TransitionPlanner.rampSpeedProvider(c, plan[i])
