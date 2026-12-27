@@ -47,8 +47,41 @@ object CrashLog {
 
     @Synchronized
     fun log(tag: String, msg: String) {
-        ring.addLast("${fmt.format(Date())} [$tag] $msg")
+        val line = "${fmt.format(Date())} [$tag] $msg"
+        ring.addLast(line)
         while (ring.size > 300) ring.removeFirst()
+        // Also on disk: if the system kills the app, the next start can still show what it was doing.
+        if (installed) runCatching {
+            val f = File(dir, "events.txt")
+            if (f.length() > 200_000) { File(dir, "events_prev.txt").delete(); f.renameTo(File(dir, "events_prev.txt")) }
+            f.appendText(line + "\n")
+        }
+    }
+
+    /** Everything useful for finding a problem: how recent runs ended, saved reports and the last events. */
+    fun diagnostics(context: Context): String = buildString {
+        append("${BuildConfigInfo.APP_NAME} ${BuildConfigInfo.VERSION} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            append("memory: ${mi.availMem / 1_048_576} MB free of ${mi.totalMem / 1_048_576} MB, app limit ${am.largeMemoryClass} MB\n")
+            if (Build.VERSION.SDK_INT >= 30) {
+                append("\n--- how the last runs ended ---\n")
+                am.getHistoricalProcessExitReasons(context.packageName, 0, 6).forEach { i ->
+                    append("${SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(i.timestamp))}  ${reasonName(i.reason)}  importance ${i.importance}  status ${i.status}  pss ${i.pss / 1024} MB rss ${i.rss / 1024} MB  ${i.description ?: ""}\n")
+                }
+            }
+        }
+        listOf("crash.txt", "freeze.txt", "error.txt", "stall.txt").map { File(dir, it) }.filter { it.exists() }.forEach { append("\n--- ${it.name} ---\n").append(it.readText().take(6000)).append('\n') }
+        val prev = File(dir, "events_prev.txt").takeIf { it.exists() }?.readText().orEmpty()
+        val ev = (prev + (File(dir, "events.txt").takeIf { it.exists() }?.readText().orEmpty())).lines().takeLast(250)
+        append("\n--- last events (this and earlier runs) ---\n").append(ev.joinToString("\n"))
+    }
+
+    private fun reasonName(r: Int) = when (r) {
+        1 -> "EXIT_SELF"; 2 -> "SIGNALED"; 3 -> "LOW_MEMORY"; 4 -> "CRASH"; 5 -> "CRASH_NATIVE"; 6 -> "ANR"; 7 -> "INIT_FAILURE"
+        8 -> "PERMISSION_CHANGE"; 9 -> "EXCESSIVE_RESOURCE_USAGE"; 10 -> "USER_REQUESTED"; 11 -> "USER_STOPPED"; 12 -> "DEPENDENCY_DIED"
+        13 -> "OTHER"; 14 -> "FREEZER"; 15 -> "PACKAGE_STATE_CHANGE"; 16 -> "PACKAGE_UPDATED"; else -> "UNKNOWN($r)"
     }
 
     fun log(tag: String, e: Throwable) = log(tag, stack(e).take(2000))
@@ -125,11 +158,15 @@ object CrashLog {
             if (info.timestamp <= seen) return
             seenF.writeText(info.timestamp.toString())
             val r = info.reason
-            if (r != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && r != android.app.ApplicationExitInfo.REASON_ANR &&
-                r != android.app.ApplicationExitInfo.REASON_CRASH) return
+            val onScreen = info.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+            val bad = r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE || r == android.app.ApplicationExitInfo.REASON_ANR ||
+                r == android.app.ApplicationExitInfo.REASON_CRASH ||
+                (onScreen && r in listOf(2, 3, 9, 12, 13, 0))   // killed while on screen: signal, low memory, resources, other
+            if (!bad) return
             lastExitWasCrash = true
             if (r == android.app.ApplicationExitInfo.REASON_CRASH && File(dir, "crash.txt").exists()) return   // the Java handler already wrote it
-            val kind = when (r) { android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"; android.app.ApplicationExitInfo.REASON_ANR -> "freeze (not responding)"; else -> "crash" }
+            val kind = when (r) { android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"; android.app.ApplicationExitInfo.REASON_ANR -> "freeze (not responding)"
+                3 -> "killed: out of memory"; 2 -> "killed by a signal"; 9 -> "killed: too many resources"; 4 -> "crash"; else -> "closed by the system (${reasonName(r)})" }
             // The tombstone / ANR trace: keep the readable lines (libraries, functions, the abort message).
             val trace = runCatching {
                 info.traceInputStream?.use { ins ->
@@ -143,7 +180,8 @@ object CrashLog {
             }.getOrNull().orEmpty()
             val head = if (r == android.app.ApplicationExitInfo.REASON_ANR) "FREEZE" else "CRASH"
             write(if (head == "FREEZE") "freeze.txt" else "crash.txt",
-                "$head ($kind) at ${fmt.format(Date(info.timestamp))}\n${info.description ?: ""}\nstatus ${info.status}\n\n$trace")
+                "$head ($kind) at ${fmt.format(Date(info.timestamp))}\n${info.description ?: ""}\nstatus ${info.status} · memory pss ${info.pss / 1024} MB rss ${info.rss / 1024} MB\n\n$trace\n\n--- events before it ---\n" +
+                    (File(dir, "events.txt").takeIf { it.exists() }?.readText()?.lines()?.takeLast(120)?.joinToString("\n").orEmpty()))
         }
     }
 

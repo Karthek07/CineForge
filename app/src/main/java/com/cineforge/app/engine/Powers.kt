@@ -569,6 +569,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     private val cinema get() = !holder.realtime && holder.cinemaFx
 
     init {
+        com.cineforge.app.CrashLog.log("powers", "effect ready for clip $clipId (hdr $useHdr)")
         for (pr in listOf(main, copy, trailProg)) pr.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
     }
 
@@ -699,7 +700,9 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             var hInv: DoubleArray? = null
             val plateOn = rt != null && rt.p.plate != null && (st.hide > 0.001f || st.shimmer > 0.001f || st.freeze > 0.001f || st.dust > 0.001f)
             if (rt != null && rt.p.plate != null && plateFile != rt.p.plate) {
+                com.cineforge.app.CrashLog.log("powers", "loading the clean background")
                 loadBitmap(rt.p.plate, 8192)?.let { b ->
+                    com.cineforge.app.CrashLog.log("powers", "background ${b.width}x${b.height}")
                     if (plateTex == 0) plateTex = tex(); upload(plateTex, b)
                     plateSmall?.recycle(); plateSmall = Bitmap.createScaledBitmap(b, 320, max(8, 320 * b.height / b.width), true); b.recycle()
                     plateFile = rt.p.plate

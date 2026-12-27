@@ -294,7 +294,15 @@ private fun SettingsDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                     "Free: huggingface.co/settings/tokens → Create new token → Read.",
                     fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
                 )
-                Text("${BuildConfigInfo.APP_NAME} ${BuildConfigInfo.VERSION}", fontSize = 11.sp, color = Dim, modifier = Modifier.padding(top = 16.dp))
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                TextButton(onClick = {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"; putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu diagnostics")
+                        putExtra(android.content.Intent.EXTRA_TEXT, com.cineforge.app.CrashLog.diagnostics(ctx))
+                    }
+                    ctx.startActivity(android.content.Intent.createChooser(send, "Share diagnostics"))
+                }, modifier = Modifier.padding(top = 10.dp)) { Text("Share diagnostics (for Claude)", color = White) }
+                Text("${BuildConfigInfo.APP_NAME} ${BuildConfigInfo.VERSION}", fontSize = 11.sp, color = Dim, modifier = Modifier.padding(top = 6.dp))
             }
         },
         confirmButton = { TextButton(onClick = { vm.saveFreesoundKey(key); vm.saveHfToken(hf); onDismiss() }) { Text("Save", color = White) } },

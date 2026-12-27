@@ -785,8 +785,11 @@ internal class CineGradeShaderProgram(
         if (mask in badVariants) return program
         variants[mask]?.let { return it }
         val defs = FLAGS.indices.filter { mask and (1L shl it) != 0L }.joinToString("") { "#define ${FLAGS[it]} 1\n" }
+        val t0 = android.os.SystemClock.uptimeMillis()
+        com.cineforge.app.CrashLog.log("grade", "compiling look ${java.lang.Long.toHexString(mask)} (${variants.size} cached)")
         val pr = try {
             GlProgram(VERTEX_SHADER, defs + FRAGMENT_SHADER).also {
+                com.cineforge.app.CrashLog.log("grade", "compiled in ${android.os.SystemClock.uptimeMillis() - t0} ms")
                 it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
             }
         } catch (e: Exception) {

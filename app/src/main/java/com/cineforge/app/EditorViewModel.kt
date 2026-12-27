@@ -622,6 +622,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun open(p: Project) {
+        CrashLog.log("open", "${p.clips.size} clips (" + p.clips.take(6).joinToString { "${it.width}x${it.height} ${it.fps.toInt()}fps ${if (it.isImage) "photo" else "${it.lengthMs / 1000}s"}${if (it.powers != null) " powers" else ""}" } + "), cinemaFx ${p.cinemaFx}")
         checkMissing(p)
         undoStack.clear()
         redoStack.clear()

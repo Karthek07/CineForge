@@ -45,6 +45,7 @@ object CompositionFactory {
     }
 
     fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, targetFps: Int = 0, deep: Boolean = false, proxyOf: (VideoClip) -> String? = { null }): Composition? {
+        com.cineforge.app.CrashLog.log("comp", "build ${if (preview) "preview" else "export"} ${project.clips.size} clips, ${project.overlays.size} overlays, short side $shortSide, hdr $hdrMode, powers ${project.clips.count { it.powers != null }}")
         if (project.clips.isEmpty()) return null
         val (w, h) = canvasSize(project.aspect, shortSide)
         val plan = TransitionPlanner.plan(project)
