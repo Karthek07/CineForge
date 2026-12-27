@@ -93,7 +93,7 @@ jobs:
             adb logcat -v brief -s AmaruduTest:I AndroidRuntime:E &
             ./gradlew connectedDebugAndroidTest -Pemu --stacktrace ${{ github.event.inputs.only != '' && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', github.event.inputs.only) || '' }} || echo "TESTS_FAILED" > failed.txt
             adb pull /sdcard/Android/data/com.cineforge.app/files/testout testout || true
-            pkill -f "adb logcat" || true
+            pkill -f "[a]db logcat" || true
 
       - name: Publish results to the device-results branch
         if: always()
