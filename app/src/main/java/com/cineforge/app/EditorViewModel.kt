@@ -5088,7 +5088,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val item = androidx.media3.transformer.EditedMediaItem.Builder(MediaItem.Builder().setUri(Uri.parse(c.uri)).setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build()).build()).setEffects(androidx.media3.transformer.Effects(emptyList(), listOf(e))).build()
                 val comp = Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item))).setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
-                com.cineforge.app.engine.Bake.render(ctx, comp, out, com.cineforge.app.engine.Bake.bitrate(minOf(ow, oh)), intra = false) {}
+                val rate = com.cineforge.app.engine.Bake.bitrate(minOf(ow, oh))
+                try { com.cineforge.app.engine.Bake.render(ctx, comp, out, rate, intra = false) {} }
+                catch (x: ExportException) {
+                    // No HEVC encoder for this size: H.264 then.
+                    if (upscaleStop || x.errorCode != ExportException.ERROR_CODE_ENCODER_INIT_FAILED && x.errorCode != ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) throw x
+                    CrashLog.error("upscale-hevc", x); com.cineforge.app.engine.Bake.render(ctx, comp, out, rate, intra = false, h264 = true) {}
+                }
                 val cur = project ?: return@launch; val len = c.endMs - c.startMs; val shift = c.startMs * 1000L
                 commit(cur.mapClip(c.id) { cl -> cl.copy(uri = Uri.fromFile(out).toString(), name = cl.name + " (AI 4K)", startMs = 0L, endMs = len, sourceDurationMs = len, width = ow, height = oh, colorTransfer = 0, stab = null, maskTracks = emptyList(),
                     keyframes = cl.keyframes.map { tr -> tr.copy(keys = tr.keys.map { kf -> kf.copy(tUs = (kf.tUs - shift).coerceAtLeast(0L)) }) }) })

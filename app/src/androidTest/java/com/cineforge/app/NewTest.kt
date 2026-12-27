@@ -135,6 +135,7 @@ class NewTest {
         TestKit.log("== HDR mix, the carrier ==")
         open(TestKit.asset("take1.mp4"), TestKit.asset("scene.png"), TestKit.asset("person.mp4"))
         TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.mapIndexed { i, c -> when (i) { 0 -> c.copy(startMs = 400, endMs = 2000, speed = 0.8f, smoothSlowMo = false); 1 -> c.copy(endMs = 700); else -> c } })) }
+        SystemClock.sleep(6000)
         val a = export("carrier_no") ?: return done()
         com.cineforge.app.engine.HdrMix.testCarrier = TestKit.asset("black_sdr.mp4").toString()
         val b = try { export("carrier_yes") } finally { com.cineforge.app.engine.HdrMix.testCarrier = null } ?: return done()

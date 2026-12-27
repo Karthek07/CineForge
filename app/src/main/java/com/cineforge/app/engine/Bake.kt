@@ -52,14 +52,14 @@ object Bake {
     fun bitrate(shortSide: Int) = if (shortSide > 1440) 160_000_000 else if (shortSide > 1080) 100_000_000 else if (shortSide >= 1000) 70_000_000 else 24_000_000
 
     /** Runs [comp] into [out] (main thread). [intra] makes every frame a key frame. Throws when it can't. */
-    suspend fun render(ctx: Context, comp: Composition, out: File, bitrate: Int, intra: Boolean, onProgress: (Int) -> Unit) = withContext(Dispatchers.Main) {
+    suspend fun render(ctx: Context, comp: Composition, out: File, bitrate: Int, intra: Boolean, h264: Boolean = false, onProgress: (Int) -> Unit) = withContext(Dispatchers.Main) {
         val tmp = File(out.path + ".part"); tmp.delete()
         val err = coroutineScope {
             suspendCancellableCoroutine<Exception?> { cont ->
                 val v = VideoEncoderSettings.Builder().setBitrate(bitrate)
                 if (intra) v.setiFrameIntervalSeconds(0f)
                 val t = Transformer.Builder(ctx)
-                    .setVideoMimeType(MimeTypes.VIDEO_H265).setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .setVideoMimeType(if (h264) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265).setAudioMimeType(MimeTypes.AUDIO_AAC)
                     .setAudioMixerFactory(SafeAudioMixer.Factory())
                     .setEncoderFactory(DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(v.build())
                         .setRequestedAudioEncoderSettings(androidx.media3.transformer.AudioEncoderSettings.Builder().setBitrate(320_000).build()).setEnableFallback(true).build())
