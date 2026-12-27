@@ -21,7 +21,7 @@ object Ort {
 
     private fun opts() = OrtSession.SessionOptions().apply {
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        setIntraOpNumThreads(4)
+        setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 6))
     }
 
     /** A session for assets/models/[name] (copied to app storage the first time). */

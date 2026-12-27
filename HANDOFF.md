@@ -629,3 +629,8 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - Superpowers: cinema quality is the default (Project.quality migrates old projects once), AI copy keeps the shape of upright
   videos (was squashed to 640 px height), trails / clones full size and float in HDR, portal picture up to 4096 px.
 - New test class: SelectTest.
+
+## v9.2.1 — fast mask exports
+- LiveMasks runs Segment Anything about 5×/s in exports (one picture encoding shared by all masks) and carries the raw shape
+  with DIS optical flow in between (384 px, checked: mean residual > 9 → full model at once); every frame still gets its own
+  edges (skyFinish / refine). The preview refreshes the full model every 0.6 s. CrashLog "live-mask" shows ms per frame.

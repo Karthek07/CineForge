@@ -66,6 +66,7 @@ class SelectTest {
                 check(TestKit.diff(a, c) > 1.0, "masks change the export @${us / 1000}ms")
             }
         } catch (e: Throwable) { check(false, "export: ${e.message}") }
+        TestKit.log("     " + (CrashLog.snapshot().lines().lastOrNull { it.contains("ms per frame") } ?: "no timing"))
         val err = TestKit.engineErrors()
         check(!err.contains("grade-") && !err.contains("live-mask"), "no engine errors ($err)")
         assertTrue(problems.joinToString("\n"), problems.isEmpty())

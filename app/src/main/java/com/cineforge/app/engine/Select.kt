@@ -147,7 +147,25 @@ object Select {
         cv()
         val w = bmp.width; val h = bmp.height
         if (!Sam.available(ctx)) return AiMasks.skyLikelihood(bmp)
-        val e = Sam.encode(ctx, bmp)
+        return skyFinish(bmp, skyShape(ctx, bmp, Sam.encode(ctx, bmp), seed))
+    }
+
+    /** Edges of a sky [shape] judged against the picture (branches, masts, birds). */
+    fun skyFinish(bmp: Bitmap, shape: AiMasks.Coverage): AiMasks.Coverage {
+        cv()
+        val w = bmp.width; val h = bmp.height
+        val s = if (shape.w == w && shape.h == h) shape.v else AiMasks.resize(shape, w, h).v
+        if (s.none { it > 0.5f }) return AiMasks.Coverage(w, h, s)
+        val img = rgb(bmp)
+        val m = skyMatte(img, s, w, h)
+        img.release()
+        return refine(bmp, AiMasks.Coverage(w, h, m), 4)
+    }
+
+    /** The sky's shape before its edges are worked out ([e] = the encoded picture). */
+    fun skyShape(ctx: Context, bmp: Bitmap, e: Sam.Embedding, seed: AiMasks.Coverage? = null): AiMasks.Coverage {
+        cv()
+        val w = bmp.width; val h = bmp.height
         // Work the choice out on a small grid; the masks themselves come at full size.
         val sw = min(256, w); val sh = max(8, sw * h / w)
         val hint = AiMasks.resize(skyHint(bmp), sw, sh).v
@@ -193,9 +211,8 @@ object Select {
             val isSky = cy < 0.6f && ((like > 0.45f && tex < 0.65f) || (tex < 0.35f && top > 0.3f))
             if (isSky) { for (i in acc.indices) if (m[i] > acc[i]) acc[i] = m[i]; for (i in accS.indices) if (s[i] > accS[i]) accS[i] = s[i] }
         }
-        val out = if (accS.none { it > 0.5f }) AiMasks.Coverage(w, h, acc) else refine(bmp, AiMasks.Coverage(w, h, skyMatte(rgbF, acc, w, h)), 4)
         rgbF.release()
-        return out
+        return AiMasks.Coverage(w, h, acc)
     }
 
     /** Near the edge of the sky, each pixel is judged by how close it is to the sky colour right there. */
