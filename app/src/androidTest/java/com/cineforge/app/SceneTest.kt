@@ -22,7 +22,12 @@ class SceneTest {
     private fun check(ok: Boolean, what: String) { TestKit.log("${if (ok) "OK  " else "FAIL"} $what"); if (!ok) problems += what }
     private lateinit var vm: EditorViewModel
 
+    private fun state(w: String) = TestKit.main { val p = vm.project!!
+        p.clips.forEach { TestKit.log("     $w main ${it.id} x${it.transform.scale} y${it.transform.y} keys ${it.keyframes.map { k -> k.id }}") }
+        p.overlays.forEach { TestKit.log("     $w over ${it.id} at ${it.offsetMs}+${it.clip.lengthMs} x${it.clip.transform.scale} y${it.clip.transform.y} people ${it.people} ${it.clip.uri.takeLast(30)} ${it.clip.width}x${it.clip.height}") } }
+
     private fun export(name: String): File? = try {
+        state(name)
         var comp: androidx.media3.transformer.Composition? = null
         TestKit.main { vm.testReleasePreview(); comp = vm.testComposition(360) }
         try { TestKit.export(comp ?: error("no composition"), name, sec = 1500, stuckSec = 300) } finally { TestKit.main { vm.testRestorePreview() } }
@@ -36,6 +41,7 @@ class SceneTest {
         val u = TestKit.asset("take1.mp4")
         TestKit.main { vm = EditorViewModel(TestKit.ctx.applicationContext as Application); vm.createProject(listOf(u), Project.ASPECT_16_9) }
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 1 })
+        export("bare")?.let { TestKit.show(TestKit.frame(Uri.fromFile(it), 2_000_000L, 640, 360), "scene_bare") }
         // A title behind the person.
         TestKit.main { vm.testSetPosition(0L); vm.addTitle(Titles.Style.FEATURE, "HARBOUR", "", 4000L, behindPeople = true) }
         check(TestKit.waitFor(60) { vm.project?.overlays?.size == 1 }, "title added")
@@ -61,13 +67,14 @@ class SceneTest {
             p.color = Color.rgb(120, 40, 40); c.drawRoundRect(230f, 330f, 330f, 520f, 30f, 30f, p); c.drawRect(240f, 500f, 275f, 660f, p); c.drawRect(290f, 500f, 325f, 660f, p)
             p.color = Color.rgb(200, 150, 120); c.drawCircle(280f, 285f, 45f, p)
             man.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-        TestKit.main { vm.select(Selection.Clip(vm.project!!.overlays[0].id)); vm.deleteSelected(); vm.testSetPosition(0L); vm.addOverlays(listOf(Uri.fromFile(man))) }
+        TestKit.main { vm.project!!.overlays.firstOrNull()?.let { vm.select(Selection.Clip(it.id)); vm.deleteSelected() }; vm.testSetPosition(0L); vm.addOverlays(listOf(Uri.fromFile(man))) }
         check(TestKit.waitFor(30) { vm.project?.overlays?.size == 1 }, "cut-out added")
         TestKit.main { vm.updateOverlay(vm.project!!.overlays[0].id) { it.copy(clip = it.clip.copy(transform = it.clip.transform.copy(scale = 1f))) } }
         val plain = export("plain")?.let { TestKit.frame(Uri.fromFile(it), 1_500_000L, 640, 360) }?.also { TestKit.show(it, "scene_plain") }
         TestKit.main { vm.updateOverlay(vm.project!!.overlays[0].id) { it.copy(wrap = 0.8f, cast = 0.8f, castLen = -0.35f, castDir = 0.6f) } }
         val real = export("real")?.let { TestKit.frame(Uri.fromFile(it), 1_500_000L, 640, 360) }?.also { TestKit.show(it, "scene_real") }
         if (plain != null && real != null) check(TestKit.diff(plain, real) > 0.15, "shadow and light wrap show (${TestKit.diff(plain, real)})")
+        CrashLog.snapshot().lines().takeLast(25).forEach { TestKit.log("     ev ${it.take(220)}") }
         val err = TestKit.engineErrors()
         check(!err.contains("overlay-people") && !err.contains("Exception"), "no engine errors ($err)")
         assertTrue(problems.joinToString("\n"), problems.isEmpty())

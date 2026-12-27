@@ -35,9 +35,11 @@ object MediaProbe {
     fun probe(context: Context, uri: Uri): MediaInfo? {
         val name = displayName(context, uri).substringBeforeLast('.')
         val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: ""
-        if (mime.startsWith("image/")) {
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        // Files without a type (restored backups, the app's own pictures) are recognised by their content.
+        if (mime.startsWith("image/") || (mime.isEmpty() && uri.scheme == "file"))
             runCatching { context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } }
+        if (mime.startsWith("image/") || opts.outWidth > 0) {
             return MediaInfo(IMAGE_MAX_MS, opts.outWidth, opts.outHeight, 0, 30f, name, isImage = true, hasAudio = false, hasVideo = true)
         }
         val r = com.cineforge.app.engine.SafeRetriever()
