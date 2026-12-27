@@ -20,7 +20,7 @@ enum class Glyph {
     UNDO, REDO, COMPARE, CHECK, BACK, SETTINGS, RATIO, MORE, SEARCH, TRANSITION,
     CURVES, MASK, PRESET, COPY, PASTE, TRANSFORM, KEYFRAME, STABILIZE,
     CROP, ROTATE, FLIP_H, FLIP_V, LEVEL, KEY_H, KEY_V, EXPAND, EYE, EYE_OFF,
-    MAGNET, FIT, STEP_BACK, STEP_FWD, TO_CUT, LOCK, UNLOCK, MARKER, COMPOUND, REVERSE, LAYERS, PICK, MUTE,
+    MAGNET, FIT, STEP_BACK, STEP_FWD, TO_CUT, LOCK, UNLOCK, MARKER, COMPOUND, REVERSE, LAYERS, PICK, MUTE, CAPTION, TEXT, PERSON, CUBE, WAVE,
 }
 
 @Composable
@@ -180,6 +180,11 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier, color: Color = White, strokeWidt
             Glyph.LAYERS -> { path { m(12f, 3.5f); l(21f, 8.5f); l(12f, 13.5f); l(3f, 8.5f); close() }; path { m(3f, 13f); l(12f, 18f); l(21f, 13f) } }
             Glyph.PICK -> { path { m(4f, 4f); l(20f, 4f); l(20f, 20f); l(4f, 20f); close() }; path { m(8f, 12f); l(11f, 15.2f); l(16.5f, 8.8f) } }
             Glyph.MUTE -> { path { m(4f, 9f); l(8f, 9f); l(12.5f, 5f); l(12.5f, 19f); l(8f, 15f); l(4f, 15f); close() }; line(16f, 9.5f, 21f, 14.5f); line(21f, 9.5f, 16f, 14.5f) }
+            Glyph.CAPTION -> { path { m(3f, 5f); l(21f, 5f); l(21f, 19f); l(3f, 19f); close() }; line(6.5f, 12f, 11f, 12f); line(13.5f, 12f, 17.5f, 12f); line(6.5f, 15.5f, 14f, 15.5f) }
+            Glyph.TEXT -> { line(4f, 6f, 20f, 6f); line(4f, 10.5f, 20f, 10.5f); line(4f, 15f, 12f, 15f); line(14.5f, 13f, 20f, 18.5f); line(20f, 13f, 14.5f, 18.5f) }
+            Glyph.PERSON -> { circle(12f, 7.5f, 3.6f); path { m(4.5f, 20.5f); cubicTo(5f * u, 11.5f * u, 19f * u, 11.5f * u, 19.5f * u, 20.5f * u) } }
+            Glyph.CUBE -> { path { m(12f, 3f); l(20f, 7.5f); l(20f, 16.5f); l(12f, 21f); l(4f, 16.5f); l(4f, 7.5f); close() }; path { m(4f, 7.5f); l(12f, 12f); l(20f, 7.5f) }; line(12f, 12f, 12f, 21f) }
+            Glyph.WAVE -> { line(4f, 10f, 4f, 14f); line(8f, 6.5f, 8f, 17.5f); line(12f, 3.5f, 12f, 20.5f); line(16f, 7.5f, 16f, 16.5f); line(20f, 10f, 20f, 14f) }
             Glyph.KEY_H -> path { m(4f, 6f); l(20f, 3f); l(20f, 21f); l(4f, 18f); close() }
             Glyph.KEY_V -> path { m(6f, 4f); l(18f, 4f); l(21f, 20f); l(3f, 20f); close() }
             Glyph.KEYFRAME -> path { m(12f, 4f); l(20f, 12f); l(12f, 20f); l(4f, 12f); close() }

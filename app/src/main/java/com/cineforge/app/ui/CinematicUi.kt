@@ -753,35 +753,3 @@ fun PowersPanel(vm: EditorViewModel) {
         }
     }
 }
-
-
-/** Auto captions: on-device speech recognition → timed subtitles on the overlay track. */
-@Composable
-fun CaptionsPanel(vm: EditorViewModel) {
-    var lang by remember { mutableStateOf<String?>(null) }
-    var style by remember { mutableStateOf("") }
-    val busy = vm.captionBusy
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
-        if (busy != null) Note(busy + " (keep the app open)")
-        Note("Listens to everything said in your clips (on the phone, offline) and writes timed captions.")
-        if (!vm.captionsReady) {
-            PillRow { Pill(busy ?: "Get the speech model (~80 MB, once)", false) { vm.downloadCaptionModel() } }
-            Note("OpenAI Whisper, free. Downloaded once over Wi-Fi; after that it works without internet.", 4)
-        }
-        Head("Language")
-        PillRow {
-            listOf(null to "Detect", "en" to "English", "ta" to "Tamil", "hi" to "Hindi", "fr" to "French", "es" to "Spanish", "de" to "German").forEach { (k, n) -> Pill(n, lang == k) { lang = k } }
-        }
-        Head("Style")
-        PillRow {
-            Pill("Clean", style == "") { style = "" }
-            Pill("Cinema", style == "cinema") { style = "cinema" }
-            Pill("Bold box", style == "bold") { style = "bold" }
-        }
-        PillRow {
-            Pill(if (busy != null && vm.captionsReady) busy else "Make captions", false) { vm.makeCaptions(lang, style) }
-            if (vm.captionCount > 0) Pill("Remove captions (${vm.captionCount})", false) { vm.removeCaptions() }
-        }
-        Note("Each caption is its own piece on the overlay track: move, trim or delete any of them.", 4)
-    }
-}

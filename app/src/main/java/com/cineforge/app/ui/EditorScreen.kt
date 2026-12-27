@@ -223,7 +223,7 @@ fun EditorScreen(vm: EditorViewModel) {
             // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
             val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, DOCK_H) else 0f
             Box(
-                Modifier.fillMaxWidth().height(if (tool == null) (DOCK_H - toolsCollapse).dp else if (tool == Tool.WHEELS) 396.dp else 288.dp)
+                Modifier.fillMaxWidth().height(if (tool == null) (DOCK_H - toolsCollapse).dp else if (tool == Tool.WHEELS || tool == Tool.SCRIPT || tool == Tool.VOICE) 396.dp else 288.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(if (tool == null) Bg else PanelBg),
             ) {
                 val t = tool
@@ -779,7 +779,6 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Fire & sparks", Glyph.EFFECTS) { onTool(Tool.VFX) },
                         ToolItem("Explosions & guns", Glyph.EFFECTS) { onTool(Tool.EXPLOSION) },
                         ToolItem("Superpowers", Glyph.EFFECTS, enabled = v) { onTool(Tool.POWERS) },
-                        ToolItem("Auto captions", Glyph.CINEMA) { onTool(Tool.CAPTIONS) },
                         ToolItem("Lens flares", Glyph.LENS) { onTool(Tool.FLARES) },
                         ToolItem("Hyperlapse", Glyph.SPEED, enabled = v) { onTool(Tool.HYPERLAPSE) },
                         ToolItem("3D titles", Glyph.CINEMA) { onTool(Tool.TRACKED_TITLE) },
@@ -858,6 +857,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         Sec("Story", Glyph.CINEMA, listOf(
                             ToolItem("Make it a movie", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.MOVIE) },
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
+                            ToolItem("Captions", Glyph.CAPTION, enabled = hasClips) { vm.clearSelection(); onTool(Tool.CAPTIONS) },
+                            ToolItem("Edit by text", Glyph.TEXT, enabled = hasClips) { vm.clearSelection(); onTool(Tool.SCRIPT) },
                             ToolItem("Titles", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TITLES) },
                             ToolItem("Trailer", Glyph.PLAY, enabled = hasClips) { onTool(Tool.TRAILER) },
                         )),
@@ -918,7 +919,6 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Fire & sparks", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.VFX) },
                             ToolItem("Explosions & guns", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.EXPLOSION) },
                             ToolItem("Superpowers", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.POWERS) },
-                            ToolItem("Auto captions", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.CAPTIONS) },
                             ToolItem("Lens flares", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.FLARES) },
                             ToolItem("Hyperlapse", Glyph.SPEED, enabled = hasClips) { onTool(Tool.HYPERLAPSE) },
                             ToolItem("3D titles", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TRACKED_TITLE) },
@@ -1153,6 +1153,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.EXPLOSION -> PanelShell(title, null, onDone) { ExplosionPanel(vm) }
         Tool.POWERS -> PanelShell(title, null, onDone) { PowersPanel(vm) }
         Tool.CAPTIONS -> PanelShell(title, null, onDone) { CaptionsPanel(vm) }
+        Tool.SCRIPT -> PanelShell(title, null, onDone) { ScriptPanel(vm) }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

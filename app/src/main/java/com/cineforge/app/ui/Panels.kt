@@ -100,7 +100,7 @@ enum class Tool(val label: String) {
     DIOPTER("Split diopter"), CINEMAGRAPH("Cinemagraph"), TWINS("Clone / twins"), STORM("Lightning storm"), HAZE("Blade Runner haze"), GOLDEN("Golden hour"), LENS_RAIN("Rain on the lens"),
     SHAKE("Camera shake"), FILMGATE("Film gate & burns"), LETTERBOX("Bars slide"), POV("POV looks"), TILT("Tilt-shift miniature"), DESQUEEZE("Anamorphic desqueeze"),
     VFX("Fire, sparks & smoke"), FLARES("Lens flares"), HYPERLAPSE("Hyperlapse"), TRACKED_TITLE("3D titles"), DIALOGUE("Dialogue cleanup"), ROOM("Room & space"), MUSICFIT("Music fit"), MASTER("Cinema mastering"),
-    SELFTEST("Effects self-test"), EXPLOSION("Explosions & gunfire"), POWERS("Superpowers"), CAPTIONS("Auto captions"),
+    SELFTEST("Effects self-test"), EXPLOSION("Explosions & gunfire"), POWERS("Superpowers"), CAPTIONS("Captions"), SCRIPT("Edit by text"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
 }
@@ -241,7 +241,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.FILMGATE -> vm.update(p.copy(filmGate = 0, filmDamage = 0f))
         Tool.POV -> vm.update(p.copy(pov = 0, povAmt = 1f))
         Tool.TILT -> vm.update(p.copy(tilt = 0f, tiltY = 0.55f, tiltWidth = 0.12f))
-        Tool.LETTERBOX, Tool.DESQUEEZE, Tool.HYPERLAPSE, Tool.TRACKED_TITLE, Tool.DIALOGUE, Tool.ROOM, Tool.MUSICFIT, Tool.MASTER, Tool.SELFTEST, Tool.EXPLOSION, Tool.POWERS, Tool.CAPTIONS -> {}
+        Tool.LETTERBOX, Tool.DESQUEEZE, Tool.HYPERLAPSE, Tool.TRACKED_TITLE, Tool.DIALOGUE, Tool.ROOM, Tool.MUSICFIT, Tool.MASTER, Tool.SELFTEST, Tool.EXPLOSION, Tool.POWERS, Tool.CAPTIONS, Tool.SCRIPT -> {}
         Tool.VFX -> vm.update(p.copy(vfxType = 0, vfx2Type = 0))
         Tool.FLARES -> vm.update(p.copy(anamorphic = 0f, flareType = 0, flareFollow = false))
         Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
@@ -862,42 +862,6 @@ fun AudioPositionPanel(vm: EditorViewModel, a: AudioClip) {
             Pill("Start of movie", false) { off = 0f; vm.setAudioOffset(a.id, 0L) }
             Pill("At playhead", false) { off = vm.positionMs.toFloat(); vm.setAudioOffset(a.id, vm.positionMs) }
         }
-    }
-}
-
-@Composable
-fun VoicePanel(vm: EditorViewModel, onNeedPermission: () -> Unit, hasPermission: Boolean) {
-    Column(
-        Modifier.fillMaxSize().padding(top = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            if (vm.isRecording) "Recording… ${fmtTime(vm.recordMs)}" else "Records from the playhead while the video plays",
-            fontSize = 13.sp, color = if (vm.isRecording) White else Muted,
-        )
-        Spacer(Modifier.height(14.dp))
-        Box(
-            Modifier.size(76.dp).clip(CircleShape).background(if (vm.isRecording) White else ChipBg)
-                .border(3.dp, White, CircleShape)
-                .clickable {
-                    when {
-                        vm.isRecording -> vm.stopRecording()
-                        !hasPermission -> onNeedPermission()
-                        else -> vm.startRecording()
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (vm.isRecording) {
-                Box(Modifier.size(26.dp).clip(RoundedCornerShape(5.dp)).background(Bg))
-            } else {
-                Box(Modifier.size(30.dp).clip(CircleShape).background(White))
-            }
-        }
-        Text(
-            if (vm.isRecording) "Tap to stop" else "Tap to record",
-            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 10.dp),
-        )
     }
 }
 

@@ -80,7 +80,7 @@ object TestKit {
             // The muxer's progress comes in bursts; analysed frames count as progress too.
             if (p != lastP || masks != lastMasks) { lastP = p; lastMasks = masks; lastChange = now }
             log("     export $name: ${(now - start) / 1000}s, $p%, masks $masks")
-            if (now - lastChange in 60_000L..75_000L) dumpThreads()
+            if (now - lastChange in 60_000L..75_000L) { dumpThreads(); dumpLog() }
             if (now - lastChange > stuckSec * 1000L) { main { t?.cancel() }; error("export $name STUCK at $p% for ${stuckSec}s") }
             if (now - start > sec * 1000L) { main { t?.cancel() }; error("export $name too slow (${sec}s, at $p%)") }
         }
@@ -100,6 +100,12 @@ object TestKit {
             log("     [${t.name} ${t.state}] ${top.take(700)}")
         }
         CrashLog.snapshot().lines().takeLast(40).forEach { log("     event: ${it.take(200)}") }
+    }
+
+    /** The system's log of this app: decoders, encoders, the player. */
+    private fun dumpLog() = runCatching {
+        val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "time", "-t", "1500"))
+        p.inputStream.bufferedReader().readLines().filterNot { it.contains(TAG) || it.contains("EGL_emulation") || it.contains("nativeloader") }.takeLast(260).forEach { Log.i(TAG, "SYS " + it.take(230)); Thread.sleep(3) }
     }
 
     fun frame(uri: Uri, us: Long, w: Int = 320, h: Int = 180): Bitmap {

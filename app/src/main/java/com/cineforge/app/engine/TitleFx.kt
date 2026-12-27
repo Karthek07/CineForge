@@ -27,7 +27,12 @@ val TITLE_FX_NOTES = listOf(
 )
 val TITLE_FX_TIME = longArrayOf(900, 1600, 1500, 1900, 1800, 1900, 1800, 900, 2200)
 
-internal class TitleFx(private val hp: Boolean) {
+/** Looks of word-by-word captions; index = [OverlayClip.wordFx]. */
+val WORD_FX_NAMES = listOf("Highlight", "Pop", "Box", "Glow", "One word")
+val WORD_FX_NOTES = listOf("The whole line is there; each word takes the colour as it is said.", "Words jump in as they are said.", "A coloured box runs from word to word.",
+    "Each word lights up from inside.", "One big word at a time, in the middle.")
+
+internal class TitleFx(private val hp: Boolean, private val hdrWhite: Float = 0f) {
     companion object {
 
         const val LETTER_VERTEX = """
@@ -48,9 +53,18 @@ uniform sampler2D uTex;
 uniform vec4 uSrc;
 uniform float uAlpha;
 uniform vec2 uBlur;
+uniform vec4 uTint;      // colour of the letters and how much of it
+uniform vec4 uBox;       // half size (px), corner (px), 1 = draw a filled box instead of the picture
 varying vec2 vTexCoords;
 vec4 at(vec2 p) { return (p.x < uSrc.x || p.x > uSrc.z || p.y < uSrc.y || p.y > uSrc.w) ? vec4(0.0) : texture2D(uTex, p); }
 void main() {
+  if (uBox.w > 0.5) {
+    vec2 q = abs((vTexCoords - uSrc.xy) / (uSrc.zw - uSrc.xy) - 0.5) * 2.0 * uBox.xy - uBox.xy + uBox.z;
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uBox.z;
+    float a = clamp(0.5 - d, 0.0, 1.0) * uAlpha;
+    gl_FragColor = vec4(uTint.rgb * a, a);
+    return;
+  }
   vec4 c = at(vTexCoords);
   if (uBlur.x > 1e-5) {
     float ws = 1.0;
@@ -61,6 +75,7 @@ void main() {
     }
     c /= ws;
   }
+  c.rgb *= mix(vec3(1.0), uTint.rgb, uTint.a);
   gl_FragColor = c * uAlpha;
 }
 """
@@ -202,8 +217,63 @@ void main() {
         fun sy(y: Float) = 0.5f + (y - 0.5f) * k + dy
         letter.f("uDst", sx(r[0]), sy(r[1]), sx(r[2]), sy(r[3]))
         letter.f("uAlpha", alpha); letter.f("uBlur", blur, blur * w / h)
+        letter.f("uTint", tint[0], tint[1], tint[2], tint[3])
+        letter.f("uBox", box[0], box[1], box[2], box[3])
         quad(letter)
     }
+
+    private var tint = floatArrayOf(1f, 1f, 1f, 0f)
+    private var box = floatArrayOf(0f, 0f, 0f, 0f)
+
+    /** Word-by-word caption [ms] into its time. */
+    fun words(o: OverlayClip, tex: Int, w: Int, h: Int, ms: Float): Int {
+        val l = o.letters; val n = min(l.size / 4, o.words.size)
+        if (n == 0) return tex
+        fun lin(v: Int) = (v and 255) / 255f
+        val c = floatArrayOf(lin(o.accent shr 16), lin(o.accent shr 8), lin(o.accent))
+        // The picture's own white is the working white; colours only take light away from it.
+        if (hdrWhite > 0f) for (i in 0..2) c[i] = c[i].pow(2.2f)
+        val now = (0 until n).lastOrNull { o.words[it] <= ms + 30 } ?: -1
+        out.ensure(w, h, hp); out.focus(); clear()
+        GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        try {
+            fun src(i: Int) = floatArrayOf(l[i * 4], 1f - l[i * 4 + 3], l[i * 4 + 1], 1f - l[i * 4 + 2])
+            fun since(i: Int) = ((ms - o.words[i]) / 160f).coerceIn(0f, 1f)
+            // Scaling a word around its own middle: the shared scale works around the frame's, so shift it back.
+            fun word(i: Int, k: Float, a: Float, blur: Float = 0f, dy: Float = 0f) { val s = src(i); val mx = (s[0] + s[2]) / 2; val my = (s[1] + s[3]) / 2
+                piece(tex, s, k, (mx - 0.5f) * (1f - k), (my - 0.5f) * (1f - k) + dy, a, blur, w, h) }
+            fun spring(u: Float) = 1f + 0.16f * sin(u * PI.toFloat()) * (1f - u * 0.4f)
+            if (o.wordFx == 2 && now >= 0) {
+                // The box slides from the last word to this one.
+                val u = outCubic(since(now)); val a = src(max(0, now - 1)); val b = src(now)
+                val same = now > 0 && kotlin.math.abs(a[1] - b[1]) < 0.001f
+                val r = if (same) FloatArray(4) { a[it] + (b[it] - a[it]) * u } else b
+                val px = (r[2] - r[0]) * w / 2; val py = (r[3] - r[1]) * h / 2
+                tint = floatArrayOf(c[0] * white(), c[1] * white(), c[2] * white(), 1f); box = floatArrayOf(px, py, py * 0.32f, 1f)
+                piece(tex, r, 1f, 0f, 0f, if (same || now == 0) 1f else u, 0f, w, h)
+                box = floatArrayOf(0f, 0f, 0f, 0f)
+            }
+            for (i in 0 until n) {
+                val u = if (i <= now) since(i) else 0f; val on = i == now
+                val fade = if (now > i) 1f - since(i + 1) else 0f     // colour leaving the word before
+                fun colour(k: Float) { tint = floatArrayOf(c[0], c[1], c[2], k) }
+                when (o.wordFx) {
+                    0 -> { colour(if (on) u else fade); word(i, if (on) 1f + 0.05f * sin(u * PI.toFloat()) else 1f, if (i <= now) 1f else 0.62f) }
+                    1, 4 -> if (i <= now && (o.wordFx == 1 || on)) { colour(if (on) 1f else fade); word(i, (0.6f + 0.4f * outCubic(u)) * spring(u), outCubic(u * 1.6f)) }
+                    2 -> { tint = floatArrayOf(0f, 0f, 0f, if (on) outCubic(u) else fade); word(i, 1f, 1f) }
+                    else -> {
+                        val g = if (on) outCubic(u) else fade
+                        if (g > 0.01f) { colour(1f); for (r in floatArrayOf(0.012f, 0.005f)) word(i, 1.02f, g * 0.85f, r) }
+                        colour(g * 0.55f); word(i, 1f, if (i <= now) 1f else 0.5f)
+                    }
+                }
+            }
+        } finally { GLES20.glDisable(GLES20.GL_BLEND); tint = floatArrayOf(1f, 1f, 1f, 0f); box = floatArrayOf(0f, 0f, 0f, 0f) }
+        return out.tex
+    }
+
+    /** What white is in the working picture (HDR keeps it below 1). */
+    private fun white() = if (hdrWhite > 0f) hdrWhite else 1f
 
     private fun letters(o: OverlayClip, tex: Int, w: Int, h: Int, ms: Float, len: Float, time: Float): Int {
         val l = o.letters; val n = l.size / 4

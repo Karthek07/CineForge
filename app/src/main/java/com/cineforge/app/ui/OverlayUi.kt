@@ -74,7 +74,14 @@ fun OverlayPanel(vm: EditorViewModel, o: OverlayClip) {
         ValueSlider("Opacity", "${(t.opacity * 100).roundToInt()}%", t.opacity, 0f..1f, trailing = { KeyControls(vm, "tx.op") }) {
             vm.updateTransform(vm.transformOf(o.clip).copy(opacity = it))
         }
-        if (o.letters.isNotEmpty()) {
+        if (o.words.isNotEmpty()) {
+            Label("Look of all captions")
+            LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(com.cineforge.app.engine.WORD_FX_NAMES.dropLast(1)) { i, n -> Pill(n, o.wordFx == i) { vm.restyleCaptions(i, o.accent) } }
+            }
+            Spacer(Modifier.height(8.dp))
+            AccentRow(o.accent) { vm.restyleCaptions(o.wordFx, it) }
+        } else if (o.letters.isNotEmpty()) {
             Label("Title animation")
             LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 itemsIndexed(com.cineforge.app.engine.TITLE_FX_NAMES) { i, n -> Pill(n, o.titleFx == i) {

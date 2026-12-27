@@ -637,7 +637,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun open(p0: Project, inside: Boolean = false) {
         if (!inside && outer.isNotEmpty()) { saveBlocking(); outer = emptyList() }
         gapFile = withContext(Dispatchers.IO) { Uri.fromFile(com.cineforge.app.engine.Titles.black(ctx, frameAspect(p0))).toString() }
-        draft = null; trimView = null; picked = emptySet(); picking = false
+        draft = null; trimView = null; picked = emptySet(); picking = false; scriptOf = null
         // Cinema quality is the standard now; projects made before get it once (Fast can still be picked).
         val p = if (p0.quality < 1) p0.copy(cinemaFx = true, quality = 1) else p0
         CrashLog.log("open", "${p.clips.size} clips (" + p.clips.take(6).joinToString { "${it.width}x${it.height} ${it.fps.toInt()}fps ${if (it.isImage) "photo" else "${it.lengthMs / 1000}s"}${if (it.powers != null) " powers" else ""}" } + "), cinemaFx ${p.cinemaFx}")
@@ -4005,7 +4005,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * Listens to the clips' sound (and voice layers) and adds timed captions on the overlay track.
      * [language] null = detect; [style] "", "cinema" or "bold". Earlier auto captions are replaced.
      */
-    fun makeCaptions(language: String?, style: String) {
+    /** Places where someone may be speaking: source file, stretch of it, where it plays and how fast. */
+    private class Talk(val clipId: String?, val uri: String, val from: Long, val to: Long, val at: Long, val speed: Float)
+    private fun talks(p: Project): List<Talk> {
+        val linked = p.audio.mapNotNull { it.link }.toSet()
+        return p.clips.mapIndexedNotNull { i, c -> if (!c.isImage && c.hasAudio && (c.volume > 0.01f || c.id in linked)) Talk(c.id, c.uri, c.startMs, c.endMs, p.clipStartMs(i), c.speed) else null } +
+            p.audio.filter { it.kind == AudioClip.KIND_VOICE && it.link == null }.map { a -> Talk(null, a.uri, a.startMs, a.endMs, a.offsetMs, 1f) }
+    }
+
+    /** Listens to everything said (each file once) and gives the words of every place. */
+    private suspend fun listen(p: Project, language: String?): List<Pair<Talk, List<com.cineforge.app.model.Word>>> {
+        val list = talks(p)
+        // Pieces of one file are heard together, from the first to the last used moment.
+        val files = list.groupBy { it.uri }.mapValues { (_, l) -> l.minOf { it.from } to l.maxOf { it.to } }
+        val heard = HashMap<String, List<com.cineforge.app.model.Word>>()
+        files.entries.forEachIndexed { i, (uri, r) ->
+            heard[uri] = withContext(Dispatchers.Default) { com.cineforge.app.engine.Speech.words(ctx, uri, r.first, r.second, language) { f -> captionBusy = "Listening… ${((i + f) * 100 / files.size).toInt()}%" } }
+        }
+        return list.map { t -> t to heard[t.uri].orEmpty().filter { (it.a + it.b) / 2 in t.from until t.to } }
+    }
+
+    /** [wordFx] < 0 = plain captions in [style]; else word by word in that look. */
+    fun makeCaptions(language: String?, style: String, wordFx: Int = -1, accent: Int = 0xFFD54A) {
         val p = project ?: return
         if (captionBusy != null) return
         if (!com.cineforge.app.engine.Captions.ready(ctx)) { message = "Get the speech model first (once, ~80 MB)."; return }
@@ -4013,40 +4034,113 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         captionBusy = "Listening…"
         viewModelScope.launch {
             try {
-                class Src(val uri: String, val fromMs: Long, val toMs: Long, val at: Long, val speed: Float)
-                val srcs = ArrayList<Src>()
-                p.clips.forEachIndexed { i, c -> if (!c.isImage && c.hasAudio && c.volume > 0.01f) srcs += Src(c.uri, c.startMs, c.endMs, p.clipStartMs(i), c.speed) }
-                p.audio.filter { it.kind == AudioClip.KIND_VOICE }.forEach { a -> srcs += Src(a.uri, a.startMs, a.endMs, a.offsetMs, 1f) }
-                if (srcs.isEmpty()) { message = "Nothing with sound to caption."; return@launch }
-                val timed = ArrayList<com.cineforge.app.engine.Captions.Segment>()
-                srcs.forEachIndexed { i, s ->
-                    val segs = withContext(Dispatchers.Default) {
-                        com.cineforge.app.engine.Captions.transcribe(ctx, s.uri, s.fromMs, s.toMs, language, { f -> captionBusy = "Listening… ${((i + f) * 100 / srcs.size).toInt()}%" })
+                val said = listen(p, language)
+                if (said.isEmpty()) { message = "Nothing with sound to caption."; return@launch }
+                class Cap(val a: Long, val b: Long, val words: List<Pair<Long, String>>)
+                val caps = said.flatMap { (t, ws) ->
+                    com.cineforge.app.model.Script.lines(ws, if (wordFx == 1 || wordFx == 2) 24 else 42, when (wordFx) { 4 -> 1; 1, 2 -> 4; else -> 12 }).map { l ->
+                        fun at(ms: Long) = t.at + ((ms - t.from) / t.speed).toLong().coerceAtLeast(0L)
+                        Cap(at(l.first().a), at(l.last().b), l.map { at(it.a) to it.t })
                     }
-                    for (g in com.cineforge.app.engine.Captions.lines(segs)) {
-                        val a = s.at + ((g.startMs - s.fromMs) / s.speed).toLong(); val b = s.at + ((g.endMs - s.fromMs) / s.speed).toLong()
-                        if (b > a + 150) timed += com.cineforge.app.engine.Captions.Segment(a, b, g.text)
-                    }
-                }
-                if (timed.isEmpty()) { message = "No speech found."; return@launch }
-                captionBusy = "Writing ${timed.size} captions…"
-                val fa = frameAspect(p)
-                val ovs = withContext(Dispatchers.Default) {
-                    timed.sortedBy { it.startMs }.map { g ->
-                        val f = com.cineforge.app.engine.Titles.render(ctx, com.cineforge.app.engine.Titles.Style.CAPTION, g.text, style, fa, 1920)
-                        val len = (g.endMs - g.startMs).coerceAtLeast(400L)
-                        OverlayClip(clip = VideoClip(uri = Uri.fromFile(f).toString(), name = "Caption", sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
-                            startMs = 0L, endMs = len, width = 1920, height = (1920 / fa).toInt(), isImage = true, hasAudio = false, transform = ClipTransform(autoFill = false)),
-                            offsetMs = g.startMs, layer = 1, anim = com.cineforge.app.model.OverlayAnim(inType = 1, inMs = 120L, outType = 1, outMs = 120L))
-                    }
-                }
+                }.sortedBy { it.a }
+                if (caps.isEmpty()) { message = "No speech found."; return@launch }
+                captionBusy = "Writing ${caps.size} captions…"
+                val ovs = captionLayers(caps.map { Triple(it.a, it.b, it.words) }, p, style, wordFx, accent)
                 val now = project ?: return@launch
                 commit(now.copy(overlays = now.overlays.filter { it.clip.name != "Caption" } + ovs))
-                message = "${ovs.size} captions added. Remove or edit any on the overlay track; tap Make captions again to redo them."
+                note("${ovs.size} captions added. Move or delete any of them on the timeline.")
             } catch (e: Throwable) { CrashLog.error("captions", e); message = "Captions didn't work: ${e.message ?: e.javaClass.simpleName}" }
             finally { captionBusy = null }
         }
     }
+
+    /** Caption overlays for (start, end, words with their times) on the timeline. */
+    private suspend fun captionLayers(caps: List<Triple<Long, Long, List<Pair<Long, String>>>>, p: Project, style: String, wordFx: Int, accent: Int): List<OverlayClip> {
+        val fa = frameAspect(p)
+        val layer = TimelineOps.overlayTracks(p.copy(overlays = p.overlays.filter { it.clip.name != "Caption" })).coerceAtLeast(1)
+        return withContext(Dispatchers.Default) {
+            caps.mapIndexed { i, (a, b, ws) ->
+                val next = caps.getOrNull(i + 1)?.first ?: Long.MAX_VALUE
+                val end = minOf(next, maxOf(b + (if (wordFx == 4) 0L else 220L), a + 350L))
+                val text = ws.map { it.second }
+                val (f, cells) = if (wordFx >= 0) com.cineforge.app.engine.Titles.captionWords(ctx, if (wordFx == 4) text.map { it.trim('.', ',', ';', ':') } else text, wordFx == 4, fa)
+                    else com.cineforge.app.engine.Titles.render(ctx, com.cineforge.app.engine.Titles.Style.CAPTION, text.joinToString(" "), style, fa, 1920) to emptyList()
+                val w = if (wordFx >= 0) 2160 else 1920
+                OverlayClip(clip = VideoClip(uri = Uri.fromFile(f).toString(), name = "Caption", sourceDurationMs = MediaProbe.IMAGE_MAX_MS, endMs = (end - a).coerceAtLeast(120L), width = w, height = (w / fa).toInt(),
+                    isImage = true, hasAudio = false, transform = ClipTransform(autoFill = false)), offsetMs = a, layer = layer,
+                    anim = com.cineforge.app.model.OverlayAnim(inType = if (wordFx == 1 || wordFx == 4) 0 else 1, inMs = 90L, outType = if (wordFx == 4) 0 else 1, outMs = 110L),
+                    letters = cells, words = if (wordFx >= 0) ws.map { (it.first - a).coerceAtLeast(0L) } else emptyList(), wordFx = wordFx.coerceAtLeast(0), accent = accent)
+            }
+        }
+    }
+
+    /** Look and colour of every word-by-word caption. */
+    fun restyleCaptions(fx: Int, accent: Int) {
+        val p = project ?: return
+        val next = p.copy(overlays = p.overlays.map { if (it.words.isNotEmpty()) it.copy(wordFx = if (it.wordFx == 4) 4 else fx, accent = accent) else it })
+        commit(next, rebuild = false); syncHolder(next); redraw()
+    }
+
+    // ---- editing by the text
+
+    /** What is said, per clip of the film as it is now; null until it was listened to. */
+    class Said(val clipId: String, val clip: VideoClip, val at: Long, val words: List<com.cineforge.app.model.Word>)
+    var scriptOf by mutableStateOf<Map<String, List<com.cineforge.app.model.Word>>?>(null)
+        private set
+
+    fun said(): List<Said> {
+        val p = project ?: return emptyList(); val s = scriptOf ?: return emptyList()
+        return p.clips.mapIndexedNotNull { i, c -> s[c.uri]?.filter { (it.a + it.b) / 2 in c.startMs until c.endMs }?.takeIf { it.isNotEmpty() && !c.isImage }?.let { Said(c.id, c, p.clipStartMs(i), it) } }
+    }
+
+    fun listenForText(language: String?) {
+        val p = project ?: return
+        if (captionBusy != null) return
+        if (!com.cineforge.app.engine.Captions.ready(ctx)) { message = "Get the speech model first (once, ~80 MB)."; return }
+        if (player.isPlaying) player.pause()
+        captionBusy = "Listening…"
+        viewModelScope.launch {
+            try {
+                val r = listen(p, language)
+                scriptOf = r.filter { it.first.clipId != null }.groupBy { it.first.uri }.mapValues { (_, l) -> l.flatMap { it.second }.distinct().sortedBy { it.a } }
+                if (said().isEmpty()) message = "No speech found in the clips."
+            } catch (e: Throwable) { CrashLog.error("script", e); message = "Couldn't listen to it: ${e.message ?: e.javaClass.simpleName}" }
+            finally { captionBusy = null }
+        }
+    }
+
+    /** Tests: words without the speech model. */
+    fun testScript(uri: String, words: List<com.cineforge.app.model.Word>) { scriptOf = mapOf(uri to words) }
+
+    /** Cuts words [picked] (clip id → word positions in [said]) out of the film. */
+    fun cutWords(sel: Map<String, Set<Int>>) {
+        var p = project ?: return
+        val old = p; val list = said()
+        for (s in list.reversed()) { val d = sel[s.clipId] ?: continue; if (d.isNotEmpty()) p = TimelineOps.cutOut(p, s.clipId, com.cineforge.app.model.Script.rangesOf(s.words, d), gapUri) }
+        finishCut(old, p, sel.values.sumOf { it.size }.let { "$it word${if (it == 1) "" else "s"} cut out." })
+    }
+
+    private fun finishCut(old: Project, p: Project, what: String) {
+        if (p == old) { message = if (TimelineOps.locked(old, "v")) "The main track is locked." else "Nothing was cut. Clips with a speed ramp can't be cut by text."; return }
+        val less = (old.totalMs() - p.totalMs()) / 1000f
+        applyEdit(p, positionMs.coerceAtMost((p.totalMs() - 1).coerceAtLeast(0L)))
+        note("$what The film is %.1f s shorter.".format(less))
+    }
+
+    /** Takes long pauses out of every clip that was listened to. */
+    fun cutPauses() {
+        var p = project ?: return; val old = p; var n = 0
+        for (s in said().reversed()) { val r = com.cineforge.app.model.Script.pauses(s.words, s.clip.startMs, s.clip.endMs); n += r.size; if (r.isNotEmpty()) p = TimelineOps.cutOut(p, s.clipId, r, gapUri) }
+        if (n == 0) { note("No pauses longer than 0.6 s."); return }
+        finishCut(old, p, "$n pause${if (n == 1) "" else "s"} cut out.")
+    }
+
+    fun cutFillers() {
+        val sel = said().associate { s -> s.clipId to s.words.indices.filter { com.cineforge.app.model.Script.isFiller(s.words[it]) }.toSet() }.filterValues { it.isNotEmpty() }
+        if (sel.isEmpty()) note("No “um” or “uh” found.") else cutWords(sel)
+    }
+
+    fun setScript(t: String) { val p = project ?: return; if (t != p.script) commit(p.copy(script = t), rebuild = false, undoable = false) }
 
     fun removeCaptions() {
         val p = project ?: return
@@ -5802,7 +5896,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val comp = CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = deep) ?: return
         val fallback = if (deep) ({ CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = false) }) else null
         val bitrate = estimatedBitrate()
-        val job = { runExport(p, comp, bitrate, h264, fallback) }
+        val again = { CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = deep) }
+        val job = { runExport(p, comp, bitrate, h264, fallback, again) }
         if (exporting) {
             pendingExports.addLast(job)
             exportQueue = exportQueue + p.name
@@ -5837,7 +5932,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         j()
     }
 
-    private fun runExport(p: Project, comp: Composition, bitrate: Int, h264: Boolean, fallback: (() -> Composition?)? = null) {
+    private fun runExport(p: Project, comp: Composition, bitrate: Int, h264: Boolean, fallback: (() -> Composition?)? = null, again: (() -> Composition?)? = null, tries: Int = 0) {
         val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.mp4")
         val encoderFactory = DefaultEncoderFactory.Builder(ctx)
             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
@@ -5878,7 +5973,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val fb = fallback?.invoke()
                     if (fb != null) {
                         CrashLog.log("export", "16-bit export failed, retrying 8-bit: ${exportException.errorCodeName}")
-                        runExport(p, fb, bitrate, h264, null)
+                        runExport(p, fb, bitrate, h264, null, fallback, tries)
                         return
                     }
                     ExportService.stop(ctx, false)
@@ -5897,7 +5992,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ph = ProgressHolder()
             var lastNotified = -1
+            // Nothing drawn and nothing written for 45 s: some decoder went silent. Starting over gets it going again.
+            var sign = -1L; var alive = System.currentTimeMillis()
             while (exporting && transformer === t) {
+                val s = com.cineforge.app.engine.Pulse.count.get() * 1000L + com.cineforge.app.engine.LiveMasks.exported * 7L + exportProgress + out.length()
+                if (s != sign) { sign = s; alive = System.currentTimeMillis() }
+                else if (System.currentTimeMillis() - alive > 45_000L && tries < 3 && again != null) {
+                    CrashLog.log("export", "no progress for 45 s at $exportProgress%, starting again (${tries + 1})")
+                    val next = again()
+                    if (next != null) { runCatching { t.cancel() }; transformer = null; out.delete(); runExport(p, next, bitrate, h264, fallback, again, tries + 1); return@launch }
+                }
                 if (t.getProgress(ph) == Transformer.PROGRESS_STATE_AVAILABLE) {
                     exportProgress = ph.progress
                     if (ph.progress != lastNotified) {

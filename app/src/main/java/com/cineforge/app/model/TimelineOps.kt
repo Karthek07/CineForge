@@ -528,4 +528,43 @@ object TimelineOps {
         val (r, s) = detached(q, if (mode == 1) b else a, split = true) ?: return null
         return synced(edit(r, s.id) { if (mode == 1) it.copy(startMs = b.startMs - x, fadeInMs = min(x * 2 / 3, 500L)) else it.copy(endMs = a.endMs + x, fadeOutMs = min(x * 2 / 3, 800L)) })
     }
+
+    // ------------------------------------------------------------------ cutting by the text
+
+    /** Main clip [id] split at source time [cut]; its detached sound too. Null when that leaves a piece too short. */
+    fun splitMain(p: Project, id: String, cut: Long): Pair<Project, String>? {
+        val c = p.clips.firstOrNull { it.id == id } ?: return null
+        if (cut - c.startMs < 30 || c.endMs - cut < 30) return null
+        val b = c.copy(id = newId(), startMs = cut)
+        val audio = p.audio.flatMap { s ->
+            if (s.link != id || cut <= s.startMs + 1 || cut >= s.endMs - 1) listOf(s)
+            else listOf(s.copy(endMs = cut, fadeOutMs = 0L), s.copy(id = newId(), startMs = cut, fadeInMs = 0L, link = b.id))
+        }
+        return p.copy(clips = p.clips.flatMap { if (it.id == id) listOf(c.copy(endMs = cut), b) else listOf(it) }, audio = audio) to b.id
+    }
+
+    /** Takes the source stretches [cuts] (ms) out of main clip [id]; the film closes up over them, layers move along. */
+    fun cutOut(p: Project, id: String, cuts: List<LongRange>, gapUri: String): Project {
+        var q = p
+        val c0 = p.clips.firstOrNull { it.id == id } ?: return p
+        if (c0.isImage || c0.hasRamp || locked(p, "v")) return p
+        val step = 1000.0 / (c0.fps.takeIf { it in 5f..241f } ?: 30f)
+        fun frame(t: Long) = (floor(t / step + 0.5) * step + 1e-6).toLong()
+        // Joined where they touch, last one first, so the first part keeps the clip's name and place.
+        val list = ArrayList<LongRange>()
+        for (r in cuts.map { max(c0.startMs, frame(it.first))..min(c0.endMs, frame(it.last)) }.filter { it.last - it.first >= 60 }.sortedBy { it.first })
+            if (list.isNotEmpty() && r.first <= list.last().last + 40) list[list.lastIndex] = list.last().first..max(list.last().last, r.last) else list += r
+        for (r in list.reversed()) {
+            val c = q.clips.firstOrNull { it.id == id } ?: return q
+            val tail = splitMain(q, id, r.last)?.also { q = it.first }?.second
+            val mid = splitMain(q, id, r.first)?.also { q = it.first }?.second
+            // The whole start of the clip goes: what is left takes its name, so its transition stays.
+            val gone = mid ?: id
+            if (tail == null && mid == null) { if (r.first <= c.startMs + 30 && r.last >= c.endMs - 30) q = delete(q, setOf(id), gapUri); continue }
+            val keepName = mid == null
+            q = delete(q, setOf(gone), gapUri)
+            if (keepName && tail != null) q = q.copy(clips = q.clips.map { if (it.id == tail) it.copy(id = id) else it }, audio = q.audio.map { if (it.link == tail) it.copy(link = id) else it })
+        }
+        return synced(q)
+    }
 }

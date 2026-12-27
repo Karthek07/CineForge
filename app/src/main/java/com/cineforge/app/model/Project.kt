@@ -238,6 +238,10 @@ data class OverlayClip(
     val titleFx: Int = 0,
     val titleMs: Long = 1500L,
     val letters: List<Float> = emptyList(),
+    /** Word-by-word caption: when each word starts (ms into the overlay), [letters] then holds one cell per word; look and accent colour. */
+    val words: List<Long> = emptyList(),
+    val wordFx: Int = 0,
+    val accent: Int = 0xFFD54A,
 ) {
     val id: String get() = clip.id
     val endMs: Long get() = offsetMs + clip.lengthMs
@@ -392,6 +396,8 @@ data class Project(
     val trackSolo: List<String> = emptyList(),
     /** The sequences inside compound clips. */
     val nested: List<Project> = emptyList(),
+    /** Text read out while recording a voice-over. */
+    val script: String = "",
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 

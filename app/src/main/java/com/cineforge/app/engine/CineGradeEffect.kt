@@ -737,6 +737,7 @@ internal class CineGradeShaderProgram(
             samp("uRefTex", if (useRef) refTex else curveTex, 10)
             f("uFalse", if (prev && holder.falseColor) 1f else 0f)
 
+            Pulse.count.incrementAndGet()
             drawWith(variant(featureMask()))
             GlUtil.checkGlError()
             if (prev) runCatching { feedScopes() }

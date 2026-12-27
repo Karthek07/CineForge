@@ -656,7 +656,9 @@ private class OverlayCompositeProgram(
         }
 
         // ---- the title's own animation
-        if (o.titleFx > 0) srcTex = runCatching { (titleFx ?: TitleFx(hp).also { titleFx = it }).draw(o, srcTex, sw, sh, (t - a.timing.clipStartUs) / 1000f, a.timing.clipLengthUs / 1000f) }
+        if (o.words.isNotEmpty()) srcTex = runCatching { (titleFx ?: TitleFx(hp, if (useHdr) holder.hdrWhite else 0f).also { titleFx = it }).words(o, srcTex, sw, sh, (t - a.timing.clipStartUs) / 1000f) }
+            .onFailure { com.cineforge.app.CrashLog.error("word-fx", it) }.getOrDefault(srcTex)
+        else if (o.titleFx > 0) srcTex = runCatching { (titleFx ?: TitleFx(hp, if (useHdr) holder.hdrWhite else 0f).also { titleFx = it }).draw(o, srcTex, sw, sh, (t - a.timing.clipStartUs) / 1000f, a.timing.clipLengthUs / 1000f) }
             .onFailure { com.cineforge.app.CrashLog.error("title-fx", it) }.getOrDefault(srcTex)
 
         // ---- 2. one resample into the frame

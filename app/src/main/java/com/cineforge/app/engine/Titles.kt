@@ -69,6 +69,43 @@ object Titles {
         }
     }
 
+    /** A caption whose words can move by themselves: the picture and one cell (x0, x1, y0, y1) per word. */
+    fun captionWords(ctx: Context, words: List<String>, big: Boolean, aspect: Float): Pair<File, List<Float>> {
+        val w = 2160; val h = (w / aspect).roundToInt().coerceIn(100, 8192)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(bmp)
+        val tall = aspect < 1f
+        val hs = min(h.toFloat(), w / 1.7778f)
+        val size = if (big) hs * (if (tall) 0.115f else 0.1f) else hs * (if (tall) 0.078f else 0.058f)
+        val p = paint(tf(Typeface.SANS_SERIF, if (big) 900 else 800), size, 0f, h = h)
+        p.setShadowLayer(size * 0.16f, 0f, size * 0.04f, Color.argb(230, 0, 0, 0))
+        // One or two lines, balanced; smaller when even two don't fit.
+        val maxW = w * (if (tall) 0.86f else 0.78f)
+        fun gap() = p.textSize * 0.3f
+        fun width(l: List<String>) = l.sumOf { p.measureText(it).toDouble() }.toFloat() + gap() * (l.size - 1)
+        var rows = listOf(words)
+        if (width(words) > maxW && words.size > 1) {
+            val cut = (1 until words.size).minByOrNull { k -> max(width(words.take(k)), width(words.drop(k))) }!!
+            rows = listOf(words.take(cut), words.drop(cut))
+        }
+        while (rows.any { width(it) > maxW } && p.textSize > 10f) p.textSize *= 0.95f
+        val cy = h / 2f
+        val bottom = if (big) cy + p.textSize * 0.36f else cy + min(h / 2f, w / 2.39f / 2f) * 0.78f - hs * 0.02f
+        val lh = p.textSize * 1.28f
+        val out = ArrayList<Float>()
+        rows.forEachIndexed { r, row ->
+            val y = bottom - (rows.size - 1 - r) * lh
+            var x = w / 2f - width(row) / 2
+            for (t in row) {
+                c.drawText(t, x, y, p)
+                val tw = p.measureText(t); val m = gap() / 2
+                out += ((x - m) / w).coerceIn(0f, 1f); out += ((x + tw + m) / w).coerceIn(0f, 1f)
+                out += ((y - p.textSize * 0.95f) / h).coerceIn(0f, 1f); out += ((y + p.textSize * 0.32f) / h).coerceIn(0f, 1f)
+                x += tw + gap()
+            }
+        }
+        return save(ctx, bmp) to out
+    }
+
     /** [render], with the place of every letter. */
     fun renderWithLetters(ctx: Context, style: Style, l1: String, l2: String, aspect: Float): Pair<File, List<Float>> {
         val l = ArrayList<Float>(); letters.set(l)
