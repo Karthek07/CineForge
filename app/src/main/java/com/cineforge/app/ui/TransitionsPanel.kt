@@ -305,6 +305,11 @@ private fun DrawScope.drawTransitionIcon(type: TransitionType?) {
             frame(6f, 9f, 24f, 18f, g); frame(12f, 13f, 12f, 10f)
             line(7f, 10f, 11f, 13f); line(29f, 10f, 25f, 13f); line(7f, 26f, 11f, 23f); line(29f, 26f, 25f, 23f)
         }
+        TransitionType.PASSING -> {
+            drawRect(Color.White, o(5f, 9f), Size(12f * u, 18f * u))
+            frame(5f, 9f, 26f, 18f, g)
+            drawCircle(Color(0xFF8A8A8A), 3f * u, o(18f, 13f)); drawRoundRect(Color(0xFF8A8A8A), o(14f, 16f), Size(8f * u, 11f * u), androidx.compose.ui.geometry.CornerRadius(3f * u))
+        }
         TransitionType.SOFT_WIPE -> {
             drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF555555), Color(0xFF555555), Color.White), 5f * u, 31f * u), o(5f, 9f), Size(26f * u, 18f * u))
             frame(5f, 9f, 26f, 18f, g)

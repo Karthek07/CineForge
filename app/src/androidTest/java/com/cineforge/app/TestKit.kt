@@ -95,7 +95,8 @@ object TestKit {
         for ((t, st) in Thread.getAllStackTraces()) {
             if (st.isEmpty()) continue
             val top = st.take(14).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }
-            if (top.startsWith("MessageQueue.nativePollOnce") || top.startsWith("Object.wait") && !t.name.contains("ffect") || top.startsWith("Unsafe.park") || top.startsWith("VMStack")) continue
+            val ours = listOf("Transformer", "Effect", "ExoPlayer", "Loader", "Codec", "pool").any { t.name.contains(it, true) }
+            if (!ours) if (top.startsWith("MessageQueue.nativePollOnce") || top.startsWith("Object.wait") && !t.name.contains("ffect") || top.startsWith("Unsafe.park") || top.startsWith("VMStack")) continue
             log("     [${t.name} ${t.state}] ${top.take(700)}")
         }
         CrashLog.snapshot().lines().takeLast(40).forEach { log("     event: ${it.take(200)}") }

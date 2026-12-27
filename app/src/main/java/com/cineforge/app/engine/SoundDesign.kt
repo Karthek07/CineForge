@@ -188,10 +188,11 @@ object SoundDesign {
                 val f = (pos - i).toFloat().coerceIn(0f, 1f)
                 g *= e[i] + (e[j] - e[i]) * f
             }
-            return g
+            // Exactly 1 makes the processor ask how long it stays 1; just under it never does (and sounds the same).
+            return if (g == 1f) 0.9999999f else g
         }
 
-        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = C.TIME_UNSET  // never "plain": anything else makes the processor spin forever
+        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = samplePosition + 1
     }
 
     // ---------------------------------------------------------------- beat detection

@@ -155,9 +155,17 @@ private class CrossTransitionProgram(
                 if (otherTex < 0) otherTex = inputTexId // no frame: hold this shot rather than flash black
             }
 
+            var pass: FloatArray? = null
+            if (s != null && s.shader == TransitionType.PASSING.shader) {
+                val from = if (s.side < 0) inputTexId else if (otherTex >= 0) otherTex else inputTexId
+                pass = runCatching { passing(from, t, p, s.variant) }.onFailure { com.cineforge.app.CrashLog.error("passing", it) }.getOrNull()
+            }
+
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0])
             GLES20.glViewport(0, 0, w, h)
             blend.use()
+            blend.setSamplerTexIdUniform("uPpl", if (pass != null && pplTex != 0) pplTex else inputTexId, 2)
+            blend.f("uPass", pass?.get(0) ?: p, pass?.get(1) ?: 1f, if (pass != null && pplTex != 0) pass[2] else 0f)
             if (s == null) {
                 blend.setSamplerTexIdUniform("uFrom", inputTexId, 0)
                 blend.setSamplerTexIdUniform("uTo", inputTexId, 1)
@@ -257,8 +265,64 @@ private class CrossTransitionProgram(
         return graded.tex
     }
 
+    // ---- Passing Person: who crosses the first shot, and where they are
+    private var ppl: LiveMasks? = null
+    private var pplTex = 0
+    private var pplSeen = -1
+    private var way = 0f
+    private var seen: FloatArray? = null
+    private val small = Tex()
+    private val who = listOf(Mask(id = "passing", type = MaskType.PEOPLE.id))
+    private var thumbs: GlProgram? = null
+
+    private fun grab(tex: Int, longSide: Int): android.graphics.Bitmap {
+        val k = min(1f, longSide.toFloat() / max(w, h)); val gw = (w * k).roundToInt().coerceAtLeast(16); val gh = (h * k).roundToInt().coerceAtLeast(16)
+        val pr = thumbs ?: GlProgram(VERTEX, THUMB).also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE); thumbs = it }
+        small.ensure(gw, gh, false); small.focus()
+        pr.use(); pr.setSamplerTexIdUniform("uTex", tex, 0); pr.f("uHdr", if (useHdr) 1f else 0f); pr.f("uWhite", holder.hdrWhite); draw(pr)
+        val buf = java.nio.ByteBuffer.allocateDirect(gw * gh * 4).order(java.nio.ByteOrder.nativeOrder())
+        GLES20.glReadPixels(0, 0, gw, gh, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        val b = ByteArray(gw * gh * 4); buf.get(b); val px = IntArray(gw * gh)
+        for (y in 0 until gh) { val src = (gh - 1 - y) * gw; for (x in 0 until gw) { val o = (src + x) * 4
+            px[y * gw + x] = (0xFF shl 24) or ((b[o].toInt() and 255) shl 16) or ((b[o + 1].toInt() and 255) shl 8) or (b[o + 2].toInt() and 255) } }
+        return android.graphics.Bitmap.createBitmap(px, gw, gh, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+
+    /** Seam position (0..1), which way it moves (±1), how much of a person there is (0..1). */
+    private fun passing(from: Int, t: Long, p: Float, variant: Int): FloatArray {
+        val l = ppl ?: LiveMasks(context).also { ppl = it }
+        l.frame(who, t, emptyList(), { grab(from, it) }, holder.realtime) { holder.onLiveMask?.invoke() }?.getOrNull(0)?.let { m ->
+            if (pplSeen != l.version || pplTex == 0) {
+                pplSeen = l.version
+                val n = kotlin.math.sqrt(m.size.toDouble()).toInt(); val b = ByteArray(n * n * 4); var sx = 0.0; var sum = 0.0
+                for (i in m.indices) { val v = m[i].coerceIn(0f, 1f); val q = (v * 255f + 0.5f).toInt().toByte(); b[i * 4] = q; b[i * 4 + 1] = q; b[i * 4 + 2] = q; b[i * 4 + 3] = -1; if (v > 0.5f) { sum += 1.0; sx += (i % n + 0.5) / n } }
+                val buf = java.nio.ByteBuffer.allocateDirect(b.size); buf.put(b); buf.rewind()
+                if (pplTex == 0) { val id = IntArray(1); GLES20.glGenTextures(1, id, 0); pplTex = id[0] }
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pplTex)
+                for (k in intArrayOf(GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_TEXTURE_MAG_FILTER)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, k, GLES20.GL_LINEAR)
+                for (k in intArrayOf(GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_TEXTURE_WRAP_T)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, k, GLES20.GL_CLAMP_TO_EDGE)
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+                seen = floatArrayOf(if (sum > 0) (sx / sum).toFloat() else 0.5f, ((sum / m.size - 0.004) / 0.02).coerceIn(0.0, 1.0).toFloat())
+            }
+        }
+        val c = seen ?: floatArrayOf(0.5f, 0f)
+        if (variant == 1) way = 1f else if (variant == 2) way = -1f
+        // On its own: someone near the side they come from before the middle, near the side they leave by after it.
+        else if (way == 0f && c[1] > 0.5f) way = if ((c[0] - 0.5f) * (p - 0.5f) >= 0f) 1f else -1f
+        val d = if (way == 0f) 1f else way
+        fun ease(a: Float, b: Float, x: Float): Float { val u = ((x - a) / (b - a)).coerceIn(0f, 1f); return u * u * (3 - 2 * u) }
+        val start = if (d > 0) -0.15f else 1.15f; val end = if (d > 0) 1.15f else -0.15f
+        val run = start + (end - start) * ease(0f, 1f, p)
+        var x = run + (c[0] - run) * c[1]
+        // Whatever the person does, it begins with the whole first shot and ends with the whole next one.
+        x = start + (x - start) * ease(0f, 0.22f, p); x += (end - x) * ease(0.78f, 1f, p)
+        return floatArrayOf(x, d, 1f - ease(0.8f, 0.98f, p))
+    }
+
     override fun release() {
         super.release()
+        ppl?.close(); ppl = null; small.free(); runCatching { thumbs?.delete() }; thumbs = null
+        runCatching { if (pplTex != 0) GlUtil.deleteTexture(pplTex) }; pplTex = 0
         try {
             for (pr in listOf(prepOes, prep2d, place, blend)) pr.delete()
         } catch (e: GlUtil.GlException) {
@@ -294,6 +358,20 @@ void main() {
 }
 """
 
+        /** What the eye sees, for the AI. */
+        const val THUMB = """
+precision highp float;
+uniform sampler2D uTex;
+uniform float uHdr;
+uniform float uWhite;
+varying vec2 vTexCoords;
+void main() {
+  vec3 c = max(texture2D(uTex, vTexCoords).rgb, 0.0);
+  if (uHdr > 0.5) c = pow(clamp(c / uWhite, 0.0, 1.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+"""
+
         /** The nine Hollywood blends. E = eased progress 0 (all From) → 1 (all To), 0.5 at the cut. */
         const val BLEND = """
 precision highp float;
@@ -313,6 +391,8 @@ uniform float uHdr;
 uniform float uWhite;
 uniform float uN;
 uniform vec2 uDir;
+uniform sampler2D uPpl;     // the person crossing the first shot (top-down rows)
+uniform vec3 uPass;         // where the seam is, which way it moves, how much the person still covers
 varying vec2 vTexCoords;
 
 const float PI = 3.14159265;
@@ -544,6 +624,17 @@ void main() {
     float m = smoothstep(pos + fe, pos - fe, sd);
     c = mix(tapX(0.0, uv), tapX(1.0, uv), m);
     c += vec3(1.0, 0.96, 0.9) * exp(-abs(sd - pos) / fe * 3.0) * 0.05 * uAmt;
+  } else if (type == 30) {                                        // Passing Person
+    // The seam hides behind the person; above their head it is a wide, soft edge, like something out of focus going by.
+    float body = 0.0;
+    for (int i = -3; i <= 3; i++) body = max(body, texture2D(uPpl, vec2(clamp(uPass.x + float(i) * 0.02, 0.0, 1.0), 1.0 - uv.y)).r);
+    float fe = mix(0.05 + 0.09 * uAmt, 0.02, smoothstep(0.3, 0.8, body) * uPass.z);
+    float side = (uPass.x - uv.x) * uPass.y;
+    float m = smoothstep(-fe, fe, side);
+    float me = smoothstep(0.35, 0.65, texture2D(uPpl, vec2(uv.x, 1.0 - uv.y)).r) * uPass.z;
+    vec3 a = tapX(0.0, uv);
+    vec3 b = tapX(1.0, uv) * (1.0 - 0.35 * uAmt * exp(-abs(side) / 0.05) * uPass.z);
+    c = mix(mix(a, b, m), a, me);
   } else {
     c = mix(tapX(0.0, uv), tapX(1.0, uv), E);
   }

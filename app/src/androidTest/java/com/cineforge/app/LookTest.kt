@@ -53,10 +53,11 @@ class LookTest {
         TestKit.main { val o = vm.project!!.overlays[0]; check(o.letters.size == 11 * 4, "every letter found (${o.letters.size / 4})")
             vm.updateOverlay(o.id) { it.copy(anim = it.anim.copy(inType = 0, outType = 0), clip = it.clip.copy(keyframes = emptyList())) } }
         val done = export("l_title0")
+        done?.let { TestKit.show(at(it, 1300), "title_done", 420) }
         for (i in listOf(2, 5, 7, 8)) {
             TestKit.main { vm.updateOverlay(vm.project!!.overlays[0].id) { it.copy(titleFx = i, titleMs = 900) } }
             val f = export("l_title$i") ?: continue
-            if (done != null) { val a = TestKit.diff(at(done, 330), at(f, 330)); val b = TestKit.diff(at(done, 1300), at(f, 1300)); check(a > 0.25 && b < a, "${TITLE_FX_NAMES[i]}: in ${"%.2f".format(a)}, done ${"%.2f".format(b)}"); TestKit.show(at(f, 330), "title_$i", 420) }
+            if (done != null) { val a = TestKit.diff(at(done, 330), at(f, 330)); val b = TestKit.diff(at(done, 1300), at(f, 1300)); check(a > 0.25 && b < a, "${TITLE_FX_NAMES[i]}: in ${"%.2f".format(a)}, done ${"%.2f".format(b)}"); TestKit.show(at(f, 330), "title_$i", 420); if (i == 8) TestKit.show(at(f, 1300), "title_end", 420) }
         }
         // Volume line: silent at the start, full in the middle, louder at the end.
         TestKit.main { vm.createProject(listOf(one, two), Project.ASPECT_16_9) }
@@ -68,6 +69,11 @@ class LookTest {
         TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(audio = emptyList(), clips = p.clips.mapIndexed { i, c -> if (i == 0) c else c.copy(volume = 1f, startMs = 1500) })) ; vm.setCutSound(vm.project!!.clips[1].id, 1, 1000, preview = false)
             check(TimelineOps.cutSound(vm.project!!, vm.project!!.clips[1].id) == (1 to 1000L), "J cut set") }
         export("l_jcut")?.let { f -> val a = db(f, 2.0f, 2.8f); val b = db(f, 3.4f, 3.9f); check(b > a + 12, "heard early (${a.toInt()} → ${b.toInt()} dB)") }
+        // Passing Person: the next shot shows on one side of her while she is still there.
+        TestKit.main { vm.createProject(listOf(u, one), Project.ASPECT_16_9) }
+        TestKit.waitFor(60) { vm.project?.clips?.size == 2 && vm.project!!.clips[1].uri == one.toString() }
+        TestKit.main { val b = vm.project!!.clips[1]; vm.applyEdit(vm.project!!.copy(transitions = listOf(com.cineforge.app.model.Transition(b.id, "passing", 1200L, direction = 1)))) }
+        export("l_pass")?.let { f -> TestKit.show(at(f, 1420), "pass"); if (bare != null) check(TestKit.diff(at(bare, 1420), at(f, 1420)) > 8, "passing person shows the next shot") }
         TestKit.main { vm.closeProject() }
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }

@@ -3266,7 +3266,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (kotlin.math.hypot(cb, cr) < 0.012f) { message = "That spot has almost no colour. Tap a cheek or the forehead."; return@launch }
             lastGradeUndoAt = 0L
             update(params.copy(skinKey = listOf(cb, cr)))
-            message = "Skin tone picked. The sliders now work on this skin."
+            note("Skin tone picked. The sliders now work on this skin.")
         }
     }
 
@@ -3338,7 +3338,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val i = p.clipIndexAt(positionMs)
         if (i < 0) return
         val c = p.clips[i]
-        if (c.gap) { message = "That's empty space. Move the playhead onto a clip to split it."; return }
+        if (c.gap) { note("That's empty space. Move the playhead onto a clip to split it."); return }
         if (TimelineOps.locked(p, "v")) { message = "The main track is locked."; return }
         val localTimeline = TimelineOps.frameMs(p, TimelineOps.frameAt(p, positionMs)) - p.clipStartMs(i)
         if (localTimeline < TimelineOps.MIN_MS || localTimeline > c.lengthMs - TimelineOps.MIN_MS) {
@@ -6642,14 +6642,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         rebuild(at ?: positionMs)
     }
 
-    fun note(text: String) { message = text }
+    /** A short line over the preview that goes away by itself. */
+    var tip by mutableStateOf<String?>(null)
+        private set
+    private var tipJob: Job? = null
+    fun note(text: String) { tip = text; tipJob?.cancel(); tipJob = viewModelScope.launch { delay(2200L + text.length * 45L); tip = null } }
 
     /** Set by the timeline: the scale at which the whole film is on screen around the playhead. */
     var tlFit: (() -> Float)? = null
     /** Whole film on screen; again: back to normal size. */
     fun fitTimeline() { val f = tlFit?.invoke() ?: return; tlZoom = if (abs(tlZoom / f - 1f) < 0.02f) 1f else f }
 
-    private fun lockedNote() { message = "This track is locked. Tap its lock on the left to change it." }
+    private fun lockedNote() { note("This track is locked. Tap its lock on the left to change it.") }
 
     private fun deleteIds(ids: Set<String>): Boolean {
         val p = project ?: return false
@@ -6667,7 +6671,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val ids = picked.ifEmpty { setOfNotNull((selection as? Selection.Clip)?.id ?: (selection as? Selection.Audio)?.id) }
         clipboard = TimelineOps.copyOf(p, ids) ?: return
-        message = "Copied ${ids.size} piece${if (ids.size == 1) "" else "s"}. Move the playhead and tap Paste."
+        note("Copied ${ids.size} piece${if (ids.size == 1) "" else "s"}. Move the playhead and tap Paste.")
         if (picking) stopPicking()
     }
 
@@ -6686,7 +6690,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val g = first.grade ?: inheritedGrade(first)
         applyEdit(p.copy(clips = p.clips.map { if (it.id in picked) it.copy(grade = g) else it },
             overlays = p.overlays.map { if (it.id in picked) it.copy(clip = it.clip.copy(grade = g)) else it }))
-        message = "The look of the first one is now on all of them."
+        note("The look of the first one is now on all of them.")
     }
 
     // ---- tracks
@@ -6695,12 +6699,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleTrackLock(key: String) { val p = project ?: return; commit(p.copy(trackLock = if (key in p.trackLock) p.trackLock - key else p.trackLock + key), rebuild = false) }
     fun toggleTrackSolo(key: String) { val p = project ?: return
         applyEdit(p.copy(trackSolo = if (key in p.trackSolo) p.trackSolo - key else p.trackSolo + key))
-        message = if (key in p.trackSolo) "Solo off." else if (key.startsWith("o")) "Solo: only this overlay track is shown." else "Solo: only this track is heard." }
+        note(if (key in p.trackSolo) "Solo off." else if (key.startsWith("o")) "Solo: only this overlay track is shown." else "Solo: only this track is heard.") }
 
     fun setMagnetic(on: Boolean) {
         val p = project ?: return
         applyEdit(if (on) TimelineOps.closeGaps(p).copy(magnetic = true) else p.copy(magnetic = false))
-        message = if (on) "Magnet on: the main track closes up by itself." else "Magnet off: clips stay where you put them, with empty space between."
+        note(if (on) "Magnet on: the main track closes up by itself." else "Magnet off: clips stay where you put them, with empty space between.")
     }
 
     /** Sets a marker at the playhead, or takes the one there away. */
@@ -6772,15 +6776,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = VideoClip(uri = gapUri, name = "Adjustment", sourceDurationMs = MediaProbe.IMAGE_MAX_MS, endMs = len, isImage = true, hasAudio = false, volume = 0f, grade = GradeParams())
         commit(p.copy(overlays = p.overlays + OverlayClip(clip = c, offsetMs = at, layer = TimelineOps.freeLayer(p, at, len), adjust = true)))
         selection = Selection.Clip(c.id)
-        message = "Adjustment layer added over this shot. Anything you change under Colour or Look now affects everything below it. Drag its edges to cover more."
+        note("Adjustment layer added over this shot. Anything you change under Colour or Look now affects everything below it. Drag its edges to cover more.")
     }
 
     /** The clip's own sound on a track of its own. It stays in sync until you move it. */
     fun detachSound() {
         val p = project ?: return
         val c = (selection as? Selection.Clip)?.let { s -> p.clips.firstOrNull { it.id == s.id } } ?: return
-        if (c.isImage || !c.hasAudio) { message = "This clip has no sound."; return }
-        if (c.volume <= 0.001f) { message = "This clip's sound is already off or detached."; return }
+        if (c.isImage || !c.hasAudio) { note("This clip has no sound."); return }
+        if (c.volume <= 0.001f) { note("This clip's sound is already off or detached."); return }
         if (abs(c.speed - 1f) > 0.001f || c.hasRamp) { message = "Detach the sound before changing the speed: sound on its own track plays at normal speed."; return }
         p.audio.firstOrNull { it.link == c.id }?.let { selection = Selection.Audio(it.id); return }
         val (next, a) = TimelineOps.detached(p, c, split = false) ?: return
@@ -6793,8 +6797,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun addVolumePoint() {
         val p = project ?: return; val a = selectedAudio ?: return
         val t = positionMs - a.offsetMs + a.startMs
-        if (t < a.startMs || t > a.endMs) { message = "Put the playhead over this sound first."; return }
-        if (a.env.any { abs(it.t - t) < 30 }) { message = "There's a point here already. Drag it up or down on the timeline."; return }
+        if (t < a.startMs || t > a.endMs) { note("Put the playhead over this sound first."); return }
+        if (a.env.any { abs(it.t - t) < 30 }) { note("There's a point here already. Drag it up or down on the timeline."); return }
         applyEdit(p.copy(audio = p.audio.map { if (it.id == a.id) it.copy(env = (it.env + com.cineforge.app.model.VolPoint(t, a.dbAt(t))).sortedBy { q -> q.t }) else it }))
     }
     fun clearVolumeLine() { val p = project ?: return; val a = selectedAudio ?: return; applyEdit(p.copy(audio = p.audio.map { if (it.id == a.id) it.copy(env = emptyList()) else it })) }
@@ -6834,7 +6838,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         pause(); bakeBusy = "$what…"
         bakeJob = viewModelScope.launch {
             try { releasePreview(); block() }
-            catch (e: kotlinx.coroutines.CancellationException) { message = "Stopped."; throw e }
+            catch (e: kotlinx.coroutines.CancellationException) { note("Stopped."); throw e }
             catch (e: Throwable) { CrashLog.error("bake", e); message = "$what didn't work: ${e.message ?: e.javaClass.simpleName}" }
             finally { bakeBusy = null; restorePreview() }
         }
@@ -6873,7 +6877,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun makeCompound() {
         val p = project ?: return
         val ids = picked.ifEmpty { setOfNotNull((selection as? Selection.Clip)?.id) }
-        val (inner, at, taken) = TimelineOps.compound(p, ids, "Compound ${p.nested.size + 1}") ?: run { message = "Tick at least one clip of the main track."; return }
+        val (inner, at, taken) = TimelineOps.compound(p, ids, "Compound ${p.nested.size + 1}") ?: run { note("Tick at least one clip of the main track."); return }
         bake("Making the compound clip") {
             val c = compoundClip(inner, bakeCompound(inner, "Making the compound clip"))
             val cur = project ?: return@bake
@@ -6881,7 +6885,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             commit(TimelineOps.insertCompound(cur, inner, at, taken, c))
             selection = Selection.Clip(c.id)
             loadThumbs(c); loadClipWave(c)
-            message = "Compound clip made. “Open” edits what's inside; “Break apart” puts the pieces back."
+            note("Compound clip made. “Open” edits what's inside; “Break apart” puts the pieces back.")
         }
     }
 
@@ -6969,7 +6973,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Plays the selected clip backwards (picture; its sound goes off). */
     fun reverseSelected() {
         val c = selectedClip ?: return
-        if (c.isImage) { message = "A photo looks the same backwards."; return }
+        if (c.isImage) { note("A photo looks the same backwards."); return }
         bake("Reversing the clip") {
             val out = File(com.cineforge.app.engine.Bake.dir(ctx), "r_${newId()}.mp4")
             com.cineforge.app.engine.Bake.reverse(ctx, c, out) { bakeBusy = "Reversing the clip… $it%" }
@@ -6983,7 +6987,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 grade = cl.grade?.let { g -> g.copy(masks = g.masks.map { it.copy(track = null) }) },
                 keyframes = cl.keyframes.map { backwards(it, cl.endMs * 1000L) }) })
             project?.findClip(c.id)?.let { loadThumbs(it) }
-            message = "The clip now plays backwards, without sound." + if (lost) " Stabilizing, tracking and powers need to be set again on it." else ""
+            note("The clip now plays backwards, without sound." + if (lost) " Stabilizing, tracking and powers need to be set again on it." else "")
         }
     }
 

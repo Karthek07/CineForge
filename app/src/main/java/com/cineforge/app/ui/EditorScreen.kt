@@ -252,6 +252,8 @@ fun EditorScreen(vm: EditorViewModel) {
             }
         }
 
+        vm.tip?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = White, modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp, start = 28.dp, end = 28.dp)
+            .clip(RoundedCornerShape(16.dp)).background(Color(0xF0111111)).border(1.dp, LineColor, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 10.dp)) }
         BakeCover(vm)
         vm.busy?.let { text ->
             Row(

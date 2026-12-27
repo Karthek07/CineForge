@@ -37,6 +37,8 @@ enum class TransitionType(
     SEAMLESS_WHIP("swhip", "Seamless Whip", CAT_FILM, 27, DIRS, 600, cross = true),
     SEAMLESS_PUSH("spush", "Seamless Push", CAT_FILM, 28, listOf("In", "Out"), 800, cross = true),
     SOFT_WIPE("softwipe", "Soft Wipe", CAT_FILM, 29, DIRS, 1000, cross = true),
+    /** Someone crossing the first shot wipes it away: the next shot appears behind them as they pass. */
+    PASSING("passing", "Passing Person", CAT_FILM, 30, listOf("Auto", "To the right", "To the left"), 1200, cross = true),
 
     // ---- legacy single-shot looks (hidden)
     WHIP("whip", "Whip Pan", CAT_CAMERA, 1, DIRS, 450, hidden = true),

@@ -113,10 +113,11 @@ class TimelineTest {
         fun send(a: Int, x: Float, y: Float) { val e = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), a, x, y, 0); e.source = InputDevice.SOURCE_TOUCHSCREEN; ins.uiAutomation.injectInputEvent(e, true); e.recycle() }
         send(MotionEvent.ACTION_DOWN, points[0].first, points[0].second); if (holdMs > 0) SystemClock.sleep(holdMs)
         for (i in 1 until points.size) for (k in 1..12) { val (ax, ay) = points[i - 1]; val (bx, by) = points[i]; send(MotionEvent.ACTION_MOVE, ax + (bx - ax) * k / 12, ay + (by - ay) * k / 12); SystemClock.sleep(stepMs) }
-        SystemClock.sleep(120); shot?.let { TestKit.show(ins.uiAutomation.takeScreenshot(), it, 420); shot = null }
+        SystemClock.sleep(120); shot?.let { TestKit.show(screen(), it, 420); shot = null }
         send(MotionEvent.ACTION_UP, points.last().first, points.last().second); SystemClock.sleep(700)
     }
     private var shot: String? = null
+    private fun screen(): Bitmap { for (i in 0 until 8) { ins.uiAutomation.takeScreenshot()?.let { return it }; SystemClock.sleep(700) }; error("no screenshot") }
 
     @Test
     fun b_fingers() {
@@ -128,15 +129,16 @@ class TimelineTest {
         TestKit.main { vm.setTimelineHeight(260f)
             vm.applyEdit(vm.project!!.copy(audio = listOf(AudioClip(uri = m.toString(), name = "Score", sourceDurationMs = 4000, endMs = 4000), AudioClip(uri = m.toString(), name = "Hit", kind = "sfx", sourceDurationMs = 4000, endMs = 900, offsetMs = 2500)), markers = listOf(1500L)))
             vm.testSetPosition(500); vm.addAdjustLayer(); vm.clearSelection(); vm.seek(2000) }
+        SystemClock.sleep(3000); TestKit.main { vm.testClearMessage() }
         SystemClock.sleep(6000)
-        TestKit.show(ins.uiAutomation.takeScreenshot(), "tl_screen", 420)
+        TestKit.show(screen(), "tl_screen", 420)
         val dm = act.resources.displayMetrics; val dp = dm.density
         // Where the main track is on the screen: found through the view model's selection.
         val half = dm.widthPixels / 2f
         var y = 0f
         for (k in 20 until 90) { val yy = dm.heightPixels * k / 100f; TestKit.main { vm.clearSelection() }; touch(listOf(half + 24 * dp to yy)); var hit = false; TestKit.main { hit = (vm.selection as? Selection.Clip)?.id == vm.project!!.clips[0].id }; if (hit) { y = yy; break } }
         check(y > 0, "tap selects the main clip (y ${y.toInt()} of ${dm.heightPixels})")
-        TestKit.show(ins.uiAutomation.takeScreenshot(), "tl_selected", 420)
+        TestKit.show(screen(), "tl_selected", 420)
         fun x(ms: Long): Float { var q = 0f; TestKit.main { q = half + (ms - vm.positionMs) * 64f * dp * vm.tlZoom / 1000f }; return q }
         fun len(i: Int): Long { var v = 0L; TestKit.main { v = vm.project!!.clips.getOrNull(i)?.lengthMs ?: 0 }; return v }
         val total0 = len(0) + len(1)
@@ -163,7 +165,7 @@ class TimelineTest {
         touch(listOf(half + 60 * dp to y + 70 * dp, half - 4 * dp to y + 70 * dp))
         TestKit.main { check(vm.positionMs in 2700..3700, "scroll scrubs (${vm.positionMs})"); val p = vm.project!!; val f = TimelineOps.frameAt(p, vm.positionMs); vm.stepFrame(1); check(TimelineOps.frameAt(p, vm.positionMs) == f + 1, "one frame on"); vm.stepFrame(-1); check(TimelineOps.frameAt(p, vm.positionMs) == f, "one frame back"); vm.fitTimeline(); vm.startPicking(); vm.pickAll() }
         SystemClock.sleep(900)
-        TestKit.show(ins.uiAutomation.takeScreenshot(), "tl_pick", 420)
+        TestKit.show(screen(), "tl_pick", 420)
         TestKit.main { vm.stopPicking(); vm.closeProject(); act.finish() }
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }

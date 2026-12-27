@@ -17,7 +17,12 @@ object TimelineOps {
     enum class Side { LEFT, RIGHT }
 
     /** Frame rate the edit is counted in: that of the first real video clip. */
-    fun fps(p: Project): Float = p.clips.firstOrNull { !it.isImage && !it.gap }?.fps?.takeIf { it in 5f..241f } ?: 30f
+    fun fps(p: Project): Float = standard(p.clips.firstOrNull { !it.isImage && !it.gap }?.fps?.takeIf { it in 5f..241f } ?: 30f)
+
+    /** Phones report averages like 29.84 or 60.03: the rate that was meant. */
+    private fun standard(f: Float): Float =
+        floatArrayOf(23.976f, 29.97f, 59.94f).firstOrNull { abs(it - f) < 0.012f }
+            ?: floatArrayOf(24f, 25f, 30f, 48f, 50f, 60f, 90f, 120f, 240f).firstOrNull { abs(it - f) / it < 0.02f } ?: f
 
     /** Frame number at [ms]. */
     fun frameAt(p: Project, ms: Long): Long = ((ms + 0.99) * fps(p) / 1000.0).toLong()
