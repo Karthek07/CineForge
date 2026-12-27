@@ -4109,6 +4109,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Tests: opens this tool's panel. */
+    var testTool by mutableStateOf<String?>(null)
+
+    /** Tests: captions from given words. */
+    fun testCaptions(ws: List<com.cineforge.app.model.Word>, wordFx: Int, accent: Int) { viewModelScope.launch {
+        val p = project ?: return@launch
+        val o = captionLayers(com.cineforge.app.model.Script.lines(ws, 42, 12).map { l -> Triple(l.first().a, l.last().b, l.map { it.a to it.t }) }, p, "", wordFx, accent)
+        commit(p.copy(overlays = p.overlays + o))
+    } }
+
     /** Tests: words without the speech model. */
     fun testScript(uri: String, words: List<com.cineforge.app.model.Word>) { scriptOf = mapOf(uri to words) }
 
