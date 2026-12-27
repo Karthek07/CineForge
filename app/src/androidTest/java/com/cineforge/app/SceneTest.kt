@@ -61,7 +61,7 @@ class SceneTest {
         check(TestKit.waitFor(30) { vm.project?.overlays?.singleOrNull()?.people == OverlayClip.PEOPLE_INSIDE }, "double exposure added")
         export("double")?.let { TestKit.frame(Uri.fromFile(it), 1_000_000L, 640, 360) }?.let { b -> TestKit.show(b, "scene_double")
             check(lum(b, 0.03f, 0.35f) > 200 && lum(b, 0.93f, 0.1f) > 200, "the surroundings are white (${lum(b, 0.05f, 0.9f)})")
-            check(lum(b, 0.45f, 0.75f) < 225, "the person is not (${lum(b, 0.45f, 0.75f)})") }
+            val low = listOf(0.38f, 0.44f, 0.5f, 0.56f).minOf { lum(b, it, 0.95f) }; check(low < 150, "the person is not ($low)") }
         // A cut-out person standing on the grass: light wrap and ground shadow.
         TestKit.main { vm.closeProject(); vm.createProject(listOf(TestKit.asset("take1.mp4")), Project.ASPECT_16_9) }
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 1 })

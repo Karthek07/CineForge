@@ -641,7 +641,7 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   filesDir/restored/<stamp>; entry names are checked against path escapes. No keys or settings inside.
 - Overlays / titles: working pictures are 16-bit in deep exports (projects with overlays fell back to 8-bit before).
 - Test classes: BackupTest. TestKit counts LiveMasks.exported as export progress and prints PIC lines (base64) to the log.
-- Known: PowersTest "action trailer" fails on the test media (clips too short), not a regression.
+- Known, older than v9.2: PowersTest "action trailer" and WorkflowTest "music fit" fail on the test media; "time" sometimes stalls on the emulator.
 
 ## v9.3.0 — overlays that stand in the shot
 - OverlayClip.people (0 in front, 1 behind people, 2 inside their silhouette), backdrop, wrap (light wrap), cast / castLen /
@@ -660,3 +660,8 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - The Android emulator's driver looks for "samplerExternalOES" in shader text, even inside a disabled #ifdef, and then samples
   the video instead of the picture: photo / title overlays were never really tested on the emulator (old title3d
   change=39). The two PREP shaders are written out per variant now. Real phones were not affected.
+
+## Where the big plan stands (27 Dec 2026)
+Done: 1 quality + selection (v9.2.x), 6 project backup (v9.2.2), part of 4 / 5: titles behind people, double exposure, ground
+shadow, light wrap (v9.3.x). Waiting for the owner's OK on the design preview: 2 pro timeline, 3 pro colour (four wheels, HDR
+zones, skin), 4 title animations, volume lines, J / L cuts. Still to build in 5: passing-object transition.
