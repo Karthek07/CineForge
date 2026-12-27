@@ -405,6 +405,7 @@ private class OverlayCompositeProgram(
     private val unpremul: GlProgram
     private val comp: GlProgram
     private val copy: GlProgram
+    private val adj: GlProgram
     private val thumb: GlProgram
     private val srcA = Tex()
     private val srcB = Tex()
@@ -424,11 +425,12 @@ private class OverlayCompositeProgram(
             unpremul = GlProgram(VERTEX, UNPREMUL)
             comp = GlProgram(VERTEX, COMP)
             copy = GlProgram(VERTEX, COPY)
+            adj = GlProgram(VERTEX, ADJUST)
             thumb = GlProgram(VERTEX, THUMB)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }
-        for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy, thumb)) {
+        for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy, adj, thumb)) {
             pr.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
         }
     }
@@ -467,6 +469,12 @@ private class OverlayCompositeProgram(
             var accI = 0
             var showMatte = false
             for (ov in active) {
+                if (ov.o.adjust) {
+                    val target = acc[accI]
+                    if (!adjustLayer(ov, bg, target, t, pplOn)) continue
+                    bg = target.tex; accI = 1 - accI
+                    continue
+                }
                 renderOverlay(ov, t) ?: continue
                 val target = acc[accI].also { it.ensure(outW, outH, hp) }
                 target.focus()
@@ -686,6 +694,31 @@ private class OverlayCompositeProgram(
         return true
     }
 
+    /** Adjustment layer: grades everything below it ([bg]) and mixes it in. False when it changes nothing. */
+    private fun adjustLayer(ov: OverlayRuntime, bg: Int, target: Tex, t: Long, pplOn: Boolean): Boolean {
+        val o = ov.o
+        val alpha = holder.overlayAlphaAt(ov, t)
+        if (!holder.clipParams.containsKey(o.id) || alpha < 0.002f) return false
+        graded.ensure(outW, outH, hp)
+        val g = grades.getOrPut(o.id) { CineGradeShaderProgram(useHdr, holder, o.id, drawBars = false, highPrecision = hp) }
+        g.configure(outW, outH)
+        graded.focus()
+        g.drawFrame(bg, t)
+        target.ensure(outW, outH, hp); target.focus()
+        adj.use()
+        adj.setSamplerTexIdUniform("uBg", bg, 0)
+        adj.setSamplerTexIdUniform("uOv", graded.tex, 1)
+        adj.setSamplerTexIdUniform("uPpl", if (pplOn) pplTex else bg, 2)
+        adj.setSamplerTexIdUniform("uScene", if (scene != 0) scene else bg, 3)
+        adj.f("uOpacity", alpha)
+        adj.f("uPplMode", if (pplOn) o.people.toFloat() else 0f)
+        adj.f("uPplTx", 1f / pplN)
+        adj.f("uHdr", if (useHdr) 1f else 0f)
+        adj.f("uHdrWhite", holder.hdrWhite)
+        draw(adj)
+        return true
+    }
+
     private fun composite(ov: OverlayRuntime, bg: Int, t: Long, matte: Boolean, pplOn: Boolean, feet: Float) {
         val o = ov.o
         val m = lastMapping ?: return
@@ -742,7 +775,7 @@ private class OverlayCompositeProgram(
         super.release()
         runCatching { masks.values.forEach { if (it != 0) GlUtil.deleteTexture(it) } }
         try {
-            for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy, thumb)) pr.delete()
+            for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy, adj, thumb)) pr.delete()
         } catch (e: GlUtil.GlException) {
             // ignore
         }
@@ -753,6 +786,21 @@ private class OverlayCompositeProgram(
     }
 
     companion object {
+        /** Adjustment layer: the graded picture over the one below, everywhere, or only behind / on people. */
+        val ADJUST: String get() = """
+precision highp float;
+uniform sampler2D uBg; uniform sampler2D uOv; uniform sampler2D uPpl; uniform sampler2D uScene;
+uniform float uOpacity; uniform float uPplMode; uniform float uPplTx; uniform float uHdr; uniform float uHdrWhite;
+varying vec2 vTexCoords;
+""" + COMP.substring(COMP.indexOf("vec3 guide("), COMP.indexOf("\n}\n", COMP.indexOf("float people(")) + 3) + """
+void main() {
+  float a = uOpacity;
+  if (uPplMode > 0.5) { float who = people(vTexCoords); a *= uPplMode > 1.5 ? who : 1.0 - who; }
+  vec4 b = texture2D(uBg, vTexCoords);
+  gl_FragColor = vec4(mix(b.rgb, texture2D(uOv, vTexCoords).rgb, a), b.a);
+}
+"""
+
         const val VERTEX = """
 attribute vec4 aFramePosition;
 varying vec2 vTexCoords;

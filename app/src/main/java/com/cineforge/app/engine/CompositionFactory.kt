@@ -59,7 +59,8 @@ object CompositionFactory {
         // Sound overlaps like the picture: the outgoing shot's sound runs on under the incoming one.
         CrossAudio.handleSequence(project, cross, total * 1000L) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }?.let { sequences.add(it) }
         val act = if (project.duckMusic) SoundDesign.activity(project, total) else null
-        project.audio.forEach { a -> audioSequence(a, total, if (a.kind == AudioClip.KIND_MUSIC) act else null, project.duckDb)?.let { sequences.add(it) } }
+        val sound = ArrayList<Piece>()
+        project.audio.forEach { a -> audioPiece(a, total, if (a.kind == AudioClip.KIND_MUSIC) act else null, project.duckDb)?.let { sound += it } }
         if (project.transitionSfx > 0) sfxSequence(project, total)?.let { sequences.add(it) }
         // Overlay videos keep their sound (an audio-only sequence placed at the overlay's start).
         project.overlays.filter { !it.clip.isImage && it.clip.hasAudio && it.clip.volume > 0.001f }.forEach { o ->
@@ -67,8 +68,9 @@ object CompositionFactory {
                 id = o.id, uri = o.clip.uri, sourceDurationMs = o.clip.sourceDurationMs,
                 startMs = o.clip.startMs, endMs = o.clip.endMs, offsetMs = o.offsetMs, volume = o.clip.volume,
             )
-            audioSequence(a, total)?.let { sequences.add(it) }
+            audioPiece(a, total)?.let { sound += it }
         }
+        sequences += audioTracks(sound, total)
         val b = Composition.Builder(sequences).setHdrMode(hdrMode)
         // Export frame rate (e.g. 24 for film): frames are dropped evenly to the target rate.
         val fps = if (targetFps > 0) targetFps else if (project.cine24 && !preview) 24 else 0
@@ -189,43 +191,39 @@ object CompositionFactory {
     /** Set once by the app (synthesised sounds live in its cache). */
     @Volatile var appContext: android.content.Context? = null
 
-    private fun audioSequence(a: AudioClip, totalMs: Long, act: BooleanArray? = null, duckDb: Float = -12f): EditedMediaItemSequence? {
+    /** A sound on the timeline: [at] and [len] in ms. */
+    private class Piece(val at: Long, val len: Long, val item: EditedMediaItem)
+
+    /** Sounds that don't overlap share one track, so any number of clips needs only as many decoders as sound at once. */
+    private fun audioTracks(pieces: List<Piece>, totalMs: Long): List<EditedMediaItemSequence> {
+        val tracks = ArrayList<ArrayList<Piece>>()
+        for (p in pieces.sortedBy { it.at }) {
+            (tracks.firstOrNull { it.last().at + it.last().len <= p.at } ?: ArrayList<Piece>().also { tracks += it }) += p
+        }
+        return tracks.map { tr ->
+            val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+            var at = 0L
+            for (p in tr) { if (p.at > at) seq.addGap((p.at - at) * 1000L); seq.addItem(p.item); at = p.at + p.len }
+            if (totalMs - at > 50L) seq.addGap((totalMs - at) * 1000L)
+            seq.build()
+        }
+    }
+
+    private fun audioPiece(a: AudioClip, totalMs: Long, act: BooleanArray? = null, duckDb: Float = -12f): Piece? {
         val offset = a.offsetMs.coerceIn(0L, totalMs)
         val available = totalMs - offset
         if (available < 100L) return null
         val len = min(a.lengthMs, available)
-        val end = a.startMs + len
         val vol = a.volume.coerceIn(0f, 1f)
-
-        val gain = DefaultGainProvider.Builder(vol)
-        val fadeIn = min(a.fadeInMs, len / 2)
-        val fadeOut = min(a.fadeOutMs, len / 2)
-        if (fadeIn > 50L) {
-            gain.addFadeAt(0L, fadeIn * 1000L, DefaultGainProvider.FadeProvider { i, d -> vol * i.toFloat() / d.toFloat() })
-        }
-        if (fadeOut > 50L) {
-            gain.addFadeAt(
-                (len - fadeOut) * 1000L, fadeOut * 1000L,
-                DefaultGainProvider.FadeProvider { i, d -> vol * (1f - i.toFloat() / d.toFloat()) },
-            )
-        }
-        val clip = MediaItem.ClippingConfiguration.Builder()
-            .setStartPositionMs(a.startMs)
-            .setEndPositionMs(end)
-            .build()
-        val provider: GainProcessor.GainProvider = if (act != null)
-            SoundDesign.DuckGain(vol, len * 1000L, if (fadeIn > 50L) fadeIn * 1000L else 0L, if (fadeOut > 50L) fadeOut * 1000L else 0L, act, offset, duckDb)
-        else gain.build()
+        // Never a hard start or stop: at least a few ms of fade, so cuts don't click.
+        val fadeIn = min(a.fadeInMs, len / 2).coerceAtLeast(6L)
+        val fadeOut = min(a.fadeOutMs, len / 2).coerceAtLeast(6L)
+        val clip = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(a.startMs).setEndPositionMs(a.startMs + len).build()
+        val gain = SoundDesign.DuckGain(vol, len * 1000L, fadeIn * 1000L, fadeOut * 1000L, act, offset, duckDb, a.env.map { (it.t - a.startMs) * 1000L to it.db })
         val item = EditedMediaItem.Builder(MediaItem.Builder().setUri(a.uri).setClippingConfiguration(clip).build())
             .setDurationUs(a.sourceDurationMs * 1000L)
-            .setEffects(Effects(listOf<AudioProcessor>(GainProcessor(provider)), emptyList()))
+            .setEffects(Effects(listOf<AudioProcessor>(GainProcessor(gain)), emptyList()))
             .build()
-
-        val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
-        if (offset > 0L) seq.addGap(offset * 1000L)
-        seq.addItem(item)
-        val tail = totalMs - offset - len
-        if (tail > 50L) seq.addGap(tail * 1000L)
-        return seq.build()
+        return Piece(offset, len, item)
     }
 }

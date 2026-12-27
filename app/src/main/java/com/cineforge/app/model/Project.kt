@@ -51,6 +51,10 @@ data class VideoClip(
     val matchAmount: Float = 1f,
     /** Superpower VFX on this clip (cloak, teleport, speed trails, portal, remove), null = none. */
     val powers: ClipPowers? = null,
+    /** Empty space on the main track (black), made when the magnet is off. */
+    val gap: Boolean = false,
+    /** Compound clip: id of the sequence inside it ([Project.nested]); [uri] is that sequence, rendered. */
+    val nest: String? = null,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
     /** True when a preset or custom speed ramp is on. */
@@ -70,6 +74,12 @@ data class VideoClip(
     val isHdr: Boolean get() = colorTransfer == 6 || colorTransfer == 7
 }
 
+/** A point of a volume line: [t] ms in the source file, [db] louder / quieter than the layer's volume. */
+@Serializable
+data class VolPoint(val t: Long, val db: Float) {
+    companion object { const val MIN_DB = -40f; const val MAX_DB = 12f }
+}
+
 /** One audio layer: music, voice-over, a sound effect or audio taken from a video. */
 @Serializable
 data class AudioClip(
@@ -86,6 +96,12 @@ data class AudioClip(
     val fadeOutMs: Long = 0L,
     /** The untouched original, when this layer is a processed copy (dialogue cleanup, room, music fit). */
     val original: String? = null,
+    /** Track it was put on (0 = first under the video); [Project.audioLanes] resolves overlaps. */
+    val lane: Int = 0,
+    /** Volume line: points at source times (ms), sorted. Empty = flat. */
+    val env: List<VolPoint> = emptyList(),
+    /** Sound detached from this main clip: it stays in sync with that clip's picture. */
+    val link: String? = null,
 ) {
     val lengthMs: Long get() = (endMs - startMs).coerceAtLeast(1L)
 
@@ -203,12 +219,13 @@ data class OverlayClip(
     val cast: Float = 0f,
     val castLen: Float = -0.35f,
     val castDir: Float = 0.5f,
+    /** Adjustment layer: no picture of its own; its grade is applied to everything below it. */
+    val adjust: Boolean = false,
 ) {
     val id: String get() = clip.id
     val endMs: Long get() = offsetMs + clip.lengthMs
 
     companion object {
-        const val LAYERS = 2
         const val PEOPLE_FRONT = 0
         const val PEOPLE_BEHIND = 1
         const val PEOPLE_INSIDE = 2
@@ -348,6 +365,16 @@ data class Project(
     val autoStrength: Float = 0.8f,
     val autoBars: Boolean = false,
     val autoFinish: Boolean = true,
+    /** Timeline markers (ms). */
+    val markers: List<Long> = emptyList(),
+    /** Main track closes up by itself. Off = clips can stand anywhere, with empty space between them. */
+    val magnetic: Boolean = true,
+    /** Track switches: "v" main video, "o0", "o1" … overlay tracks, "a0", "a1" … audio tracks. */
+    val trackOff: List<String> = emptyList(),
+    val trackLock: List<String> = emptyList(),
+    val trackSolo: List<String> = emptyList(),
+    /** The sequences inside compound clips. */
+    val nested: List<Project> = emptyList(),
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 

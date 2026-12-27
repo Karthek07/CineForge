@@ -142,7 +142,22 @@ object SoundDesign {
     class DuckGain(
         private val vol: Float, private val lenUs: Long, private val fadeInUs: Long, private val fadeOutUs: Long,
         private val act: BooleanArray?, private val offsetMs: Long, duckDb: Float,
+        /** Volume line: (µs from the start of the sound, dB), sorted. */
+        line: List<Pair<Long, Float>> = emptyList(),
     ) : GainProcessor.GainProvider {
+        private val lt = LongArray(line.size) { line[it].first }
+        private val ld = FloatArray(line.size) { line[it].second }
+
+        private fun lineGain(tUs: Long): Float {
+            val n = lt.size
+            if (n == 0) return 1f
+            var i = 0; while (i < n && lt[i] <= tUs) i++
+            val db = if (i == 0) ld[0] else if (i == n) ld[n - 1] else {
+                val k = (tUs - lt[i - 1]).toFloat() / (lt[i] - lt[i - 1]).coerceAtLeast(1L); ld[i - 1] + (ld[i] - ld[i - 1]) * k
+            }
+            return if (db <= com.cineforge.app.model.VolPoint.MIN_DB + 0.5f) 0f else Math.pow(10.0, db / 20.0).toFloat()
+        }
+
         private val low = Math.pow(10.0, duckDb / 20.0).toFloat()
         private val env: FloatArray? = act?.let { a ->
             // Smoothed duck envelope per 50 ms (attack 5 steps, release 12 steps).
@@ -160,7 +175,7 @@ object SoundDesign {
 
         override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
             val tUs = samplePosition * 1_000_000L / sampleRate.coerceAtLeast(1)
-            var g = vol
+            var g = vol * lineGain(tUs)
             if (fadeInUs > 0 && tUs < fadeInUs) g *= tUs.toFloat() / fadeInUs
             if (fadeOutUs > 0 && tUs > lenUs - fadeOutUs) g *= ((lenUs - tUs).toFloat() / fadeOutUs).coerceIn(0f, 1f)
             val e = env

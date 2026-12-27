@@ -1,0 +1,463 @@
+package com.cineforge.app.model
+
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToLong
+
+/**
+ * Every timeline edit as a pure function Project → Project, so a drag can be shown live, committed once
+ * and tested exactly. Times are timeline milliseconds; results are on whole frames of the project.
+ */
+object TimelineOps {
+    const val MIN_MS = 100L
+
+    enum class Side { LEFT, RIGHT }
+
+    /** Frame rate the edit is counted in: that of the first real video clip. */
+    fun fps(p: Project): Float = p.clips.firstOrNull { !it.isImage && !it.gap }?.fps?.takeIf { it in 5f..241f } ?: 30f
+
+    /** Frame number at [ms]. */
+    fun frameAt(p: Project, ms: Long): Long = ((ms + 0.99) * fps(p) / 1000.0).toLong()
+
+    /** Where to cut for frame [n]: rounded down, so a cut never leaves a sliver of the frame before it. */
+    fun frameMs(p: Project, n: Long): Long = floor(n * 1000.0 / fps(p) + 1e-6).toLong()
+
+    /** Where to stand to see frame [n]: rounded up, so the player is really on it. */
+    fun seekMs(p: Project, n: Long): Long = ceil(n * 1000.0 / fps(p) - 1e-6).toLong()
+
+    /** [ms] on the nearest frame. */
+    fun onFrame(p: Project, ms: Long): Long = frameMs(p, (ms * fps(p) / 1000.0).roundToLong())
+
+    /** 00:00:12:08 (minutes:seconds:frames under an hour). */
+    fun timecode(p: Project, ms: Long): String {
+        val f = fps(p).roundToLong().coerceAtLeast(1L)
+        val n = frameAt(p, ms); val s = (n / fps(p)).toLong(); val fr = (n - (s * fps(p)).toLong()).coerceIn(0L, f - 1)
+        return "%02d:%02d:%02d".format(s / 60, s % 60, fr)
+    }
+
+    // ------------------------------------------------------------------ tracks
+
+    /** Track of every audio layer: the one it was put on, or the next free one below when it would overlap. */
+    fun audioLanes(p: Project): Map<String, Int> {
+        val out = LinkedHashMap<String, Int>()
+        val placed = ArrayList<Pair<Int, AudioClip>>()
+        for (a in p.audio) {
+            var l = a.lane.coerceAtLeast(0)
+            while (placed.any { (k, b) -> k == l && b.offsetMs < a.offsetMs + a.lengthMs && b.offsetMs + b.lengthMs > a.offsetMs }) l++
+            placed += l to a; out[a.id] = l
+        }
+        return out
+    }
+
+    fun overlayTracks(p: Project): Int = (p.overlays.maxOfOrNull { it.layer } ?: -1) + 1
+
+    /** Lowest overlay track that is free between [at] and [at] + [len] (a new one on top when none is). */
+    fun freeLayer(p: Project, at: Long, len: Long): Int {
+        var l = 0
+        while (p.overlays.any { it.layer == l && it.offsetMs < at + len && it.endMs > at }) l++
+        return l
+    }
+
+    fun locked(p: Project, key: String) = key in p.trackLock
+
+    /** What is really seen and heard: hidden, muted and un-soloed tracks taken out. */
+    fun effective(p: Project): Project {
+        if (p.trackOff.isEmpty() && p.trackSolo.isEmpty()) return p
+        val lanes = audioLanes(p)
+        val soloSound = p.trackSolo.any { it == "v" || it.startsWith("a") }
+        val soloLayers = p.trackSolo.filter { it.startsWith("o") }
+        fun heard(k: String) = k !in p.trackOff && (!soloSound || k in p.trackSolo)
+        return p.copy(
+            clips = if (heard("v")) p.clips else p.clips.map { if (it.volume > 0f) it.copy(volume = 0f) else it },
+            audio = p.audio.filter { heard("a${lanes[it.id]}") },
+            overlays = p.overlays.filter { o -> "o${o.layer}" !in p.trackOff && (soloLayers.isEmpty() || "o${o.layer}" in soloLayers) }
+                .map { if (soloSound && it.clip.volume > 0f) it.copy(clip = it.clip.copy(volume = 0f)) else it },
+        )
+    }
+
+    /** Sound detached from a clip always starts where that clip's picture has it. */
+    fun synced(p: Project): Project {
+        if (p.audio.none { it.link != null }) return p
+        val starts = HashMap<String, Pair<Long, VideoClip>>(); var t = 0L
+        for (c in p.clips) { starts[c.id] = t to c; t += c.lengthMs }
+        var changed = false
+        val audio = p.audio.map { a ->
+            val s = a.link?.let { starts[it] } ?: return@map if (a.link != null) { changed = true; a.copy(link = null) } else a
+            var off = s.first + (a.startMs - s.second.startMs)
+            var st = a.startMs
+            if (off < 0) { st -= off; off = 0 }          // it can't start before the film does
+            if (off == a.offsetMs && st == a.startMs) a else { changed = true; a.copy(offsetMs = off, startMs = min(st, a.endMs - 1)) }
+        }
+        return if (changed) p.copy(audio = audio) else p
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /** Overlay [o] standing at [off]; a surface track (3D title) moves along. */
+    private fun put(o: OverlayClip, off: Long) =
+        if (off == o.offsetMs) o else o.copy(offsetMs = off, plane = o.plane?.let { pl -> pl.copy(times = pl.times.map { it + (off - o.offsetMs) * 1000L }) })
+
+    /** How much a piece of [len] can lose. */
+    private fun shrink(len: Long) = max(0L, len - MIN_MS)
+    private fun spd(c: VideoClip) = if (c.isImage) 1f else c.speed
+    /** Timeline length [ms] of clip [c] as source time. */
+    private fun src(c: VideoClip, ms: Long) = (ms * spd(c).toDouble()).roundToLong()
+    /** How far a clip can grow to the left / right (timeline ms). Photos and empty space have no end. */
+    private fun handleL(c: VideoClip) = if (c.isImage) Long.MAX_VALUE / 4 else (c.startMs / spd(c)).toLong()
+    private fun handleR(c: VideoClip) = if (c.isImage) Long.MAX_VALUE / 4 else max(0L, ((c.sourceDurationMs - c.endMs) / spd(c)).toLong())
+
+    /** Clip with its left edge moved by [d] (> 0 shorter), [d] already allowed. */
+    private fun left(c: VideoClip, d: Long): VideoClip =
+        if (c.isImage) c.copy(endMs = max(c.startMs + 1, c.endMs - d)) else c.copy(startMs = (c.startMs + src(c, d)).coerceIn(0L, c.endMs - 1))
+    /** Clip with its right edge moved by [d] (> 0 longer). */
+    private fun right(c: VideoClip, d: Long): VideoClip {
+        val e = c.endMs + src(c, d)
+        return c.copy(endMs = if (c.isImage) max(c.startMs + 1, e) else e.coerceIn(c.startMs + 1, c.sourceDurationMs))
+    }
+
+    fun gapClip(ms: Long, uri: String): VideoClip = VideoClip(uri = uri, name = "Empty", sourceDurationMs = 600_000L, endMs = ms, isImage = true, hasAudio = false, volume = 0f, gap = true,
+        width = 16, height = 16)
+
+    /** Neighbouring gaps joined, empty ones and one at the very end removed. */
+    fun tidy(clips: List<VideoClip>): List<VideoClip> {
+        val out = ArrayList<VideoClip>()
+        for (c in clips) {
+            if (c.gap && c.endMs - c.startMs < 2) continue
+            val l = out.lastOrNull()
+            if (c.gap && l != null && l.gap) out[out.lastIndex] = l.copy(endMs = l.endMs + (c.endMs - c.startMs)) else out += c
+        }
+        while (out.isNotEmpty() && out.last().gap) out.removeAt(out.lastIndex)
+        return out
+    }
+
+    /**
+     * The main track grew ([d] > 0) or lost [d] ms ending at [from]: everything above and below that starts
+     * later moves along; what stood inside the lost part goes to the cut. Locked tracks, detached sound and
+     * music that starts with the film stay.
+     */
+    fun ripple(p: Project, from: Long, d: Long): Project {
+        if (d == 0L) return p
+        val lanes = audioLanes(p)
+        fun move(at: Long) = if (at >= from) at + d else if (d < 0 && at > from + d) from + d else at
+        return p.copy(
+            overlays = p.overlays.map { if (locked(p, "o${it.layer}")) it else put(it, move(it.offsetMs)) },
+            audio = p.audio.map { if (it.link != null || (it.kind == AudioClip.KIND_MUSIC && it.offsetMs == 0L) || locked(p, "a${lanes[it.id]}")) it else it.copy(offsetMs = move(it.offsetMs)) },
+            markers = p.markers.map { move(it) }.distinct(),
+        )
+    }
+
+    // ------------------------------------------------------------------ main track
+
+    /** Drags an edge of main clip [id] by [d] ms (right = positive). Returns the project and how far it really went. */
+    fun trimMain(p: Project, id: String, side: Side, d: Long, gapUri: String): Pair<Project, Long> {
+        val i = p.clips.indexOfFirst { it.id == id }
+        if (i < 0 || locked(p, "v")) return p to 0L
+        val c = p.clips[i]; val at = p.clipStartMs(i); val len = c.lengthMs
+        val prev = p.clips.getOrNull(i - 1); val next = p.clips.getOrNull(i + 1)
+        val list = p.clips.toMutableList()
+        if (side == Side.LEFT) {
+            var lo = -handleL(c)
+            if (!p.magnetic) lo = max(lo, -(prev?.takeIf { it.gap }?.lengthMs ?: 0L))
+            else if (c.isImage) lo = max(lo, -600_000L)
+            val want = onFrame(p, at + d.coerceIn(lo, shrink(len))) - at
+            val k = want.coerceIn(lo, shrink(len))
+            val n = left(c, k); val real = len - n.lengthMs
+            list[i] = n
+            if (!p.magnetic) {
+                if (prev?.gap == true) list[i - 1] = prev.copy(endMs = prev.endMs + real) else if (real > 0) list.add(i, gapClip(real, gapUri))
+                return p.copy(clips = tidy(list)) to real
+            }
+            return ripple(p.copy(clips = list), at + max(real, 0L), -real).let { it.copy(clips = list) } to real
+        }
+        var hi = handleR(c)
+        if (!p.magnetic && next != null) hi = min(hi, if (next.gap) next.lengthMs else 0L) else if (c.isImage) hi = min(hi, 600_000L - len)
+        val want = onFrame(p, at + len + d.coerceIn(-shrink(len), hi)) - at - len
+        val k = want.coerceIn(-shrink(len), hi)
+        val n = right(c, k); val real = n.lengthMs - len
+        list[i] = n
+        if (!p.magnetic) {
+            if (next?.gap == true) list[i + 1] = next.copy(endMs = next.endMs - real) else if (real < 0 && next != null) list.add(i + 1, gapClip(-real, gapUri))
+            return p.copy(clips = tidy(list)) to real
+        }
+        return ripple(p, at + len, real).copy(clips = list) to real
+    }
+
+    /** Roll: only the cut before clip [id] moves; the film keeps its length. */
+    fun roll(p: Project, id: String, d: Long): Pair<Project, Long> {
+        val i = p.clips.indexOfFirst { it.id == id }
+        if (i < 1 || locked(p, "v")) return p to 0L
+        val a = p.clips[i - 1]; val b = p.clips[i]; val at = p.clipStartMs(i)
+        val lo = max(-shrink(a.lengthMs), -handleL(b)); val hi = min(handleR(a), shrink(b.lengthMs))
+        if (lo > hi) return p to 0L
+        val k = (onFrame(p, at + d.coerceIn(lo, hi)) - at).coerceIn(lo, hi)
+        val list = p.clips.toMutableList(); list[i - 1] = right(a, k); list[i] = left(b, k)
+        return p.copy(clips = list) to k
+    }
+
+    /** Slip: the clip stays where it is and shows an earlier (drag right) or later part of its footage. */
+    fun slip(p: Project, id: String, d: Long): Pair<Project, Long> {
+        val c = p.findClip(id) ?: return p to 0L
+        if (c.isImage || locked(p, p.overlay(id)?.let { "o${it.layer}" } ?: "v")) return p to 0L
+        val k = d.coerceIn(-handleR(c), handleL(c))
+        val s = (c.startMs - src(c, k)).coerceIn(0L, c.sourceDurationMs - (c.endMs - c.startMs))
+        return p.mapClip(id) { it.copy(startMs = s, endMs = s + (c.endMs - c.startMs)) } to k
+    }
+
+    /** Slide: the clip moves between its neighbours, which give and take the time. */
+    fun slide(p: Project, id: String, d: Long): Pair<Project, Long> {
+        val i = p.clips.indexOfFirst { it.id == id }
+        if (i < 1 || i >= p.clips.lastIndex || locked(p, "v")) return p to 0L
+        val a = p.clips[i - 1]; val b = p.clips[i + 1]; val at = p.clipStartMs(i)
+        val lo = max(-shrink(a.lengthMs), -handleL(b)); val hi = min(handleR(a), shrink(b.lengthMs))
+        if (lo > hi) return p to 0L
+        val k = (onFrame(p, at + d.coerceIn(lo, hi)) - at).coerceIn(lo, hi)
+        val list = p.clips.toMutableList(); list[i - 1] = right(a, k); list[i + 1] = left(b, k)
+        return p.copy(clips = list) to k
+    }
+
+    /** Where a clip dropped with its middle at [mid] would go in the order of the others. */
+    fun dropIndex(p: Project, id: String, mid: Long): Int {
+        var t = 0L; var k = 0
+        for (c in p.clips) { if (c.id == id) continue; if (mid <= t + c.lengthMs / 2) return k; t += c.lengthMs; k++ }
+        return k
+    }
+
+    /** Moves main clip [id] so that it starts at [at]: a new place in the order (magnet on) or exactly there (off). */
+    fun moveMain(p: Project, id: String, at: Long, gapUri: String): Project {
+        val i = p.clips.indexOfFirst { it.id == id }
+        if (i < 0 || locked(p, "v")) return p
+        val c = p.clips[i]; val len = c.lengthMs
+        if (p.magnetic) {
+            val k = dropIndex(p, id, at + len / 2)
+            val list = p.clips.filterNot { it.id == id }.toMutableList(); list.add(k.coerceIn(0, list.size), c)
+            return p.copy(clips = list)
+        }
+        val rest = tidy(p.clips.flatMap { if (it.id == id) listOf(gapClip(len, gapUri)) else listOf(it) }.let { l -> if (l.lastOrNull()?.gap == true) l.dropLast(1) else l })
+        val target = onFrame(p, max(0L, at))
+        val end = rest.sumOf { it.lengthMs }
+        if (target >= end) return p.copy(clips = tidy(rest + gapClip(target - end, gapUri) + c))
+        var t = 0L
+        rest.forEachIndexed { j, g ->
+            if (target < t + g.lengthMs) {
+                val list = rest.toMutableList()
+                if (g.gap && g.lengthMs >= len) {
+                    // Room for it here: split the empty space around it.
+                    val before = (target - t).coerceIn(0L, g.lengthMs - len)
+                    list.removeAt(j); list.addAll(j, listOf(gapClip(before, gapUri), c, gapClip(g.lengthMs - len - before, gapUri)))
+                } else {
+                    // No room: it goes in at the nearest cut and pushes the rest along.
+                    val k = if (target + len / 2 < t + g.lengthMs / 2) j else j + 1
+                    list.add(k, c)
+                }
+                return p.copy(clips = tidy(list))
+            }
+            t += g.lengthMs
+        }
+        return p.copy(clips = tidy(rest + c))
+    }
+
+    /** Magnet switched on: the empty space closes. */
+    fun closeGaps(p: Project): Project {
+        var q = p
+        while (true) {
+            val i = q.clips.indexOfFirst { it.gap }
+            if (i < 0) return q
+            val at = q.clipStartMs(i); val len = q.clips[i].lengthMs
+            q = ripple(q, at + len, -len).copy(clips = q.clips.filterIndexed { k, _ -> k != i })
+        }
+    }
+
+    /** Removes [ids] from every track. The main track closes up (magnet on) or keeps the space (off). */
+    fun delete(p: Project, ids: Set<String>, gapUri: String): Project {
+        val lanes = audioLanes(p)
+        var q = p.copy(
+            overlays = p.overlays.filterNot { it.id in ids && !locked(p, "o${it.layer}") },
+            audio = p.audio.filterNot { it.id in ids && !locked(p, "a${lanes[it.id]}") },
+        )
+        if (locked(p, "v")) return q
+        for (id in p.clips.map { it.id }.filter { it in ids }) {
+            val i = q.clips.indexOfFirst { it.id == id }
+            val at = q.clipStartMs(i); val len = q.clips[i].lengthMs
+            // Its own detached sound goes with it.
+            q = q.copy(audio = q.audio.filterNot { it.link == id })
+            q = if (q.magnetic || q.clips[i].gap) ripple(q, at + len, -len).copy(clips = q.clips.filterIndexed { k, _ -> k != i })
+            else q.copy(clips = q.clips.map { if (it.id == id) gapClip(len, gapUri) else it })
+        }
+        return q.copy(clips = tidy(q.clips))
+    }
+
+    // ------------------------------------------------------------------ overlays and sound
+
+    fun trimOverlay(p: Project, id: String, side: Side, d: Long): Pair<Project, Long> {
+        val o = p.overlay(id) ?: return p to 0L
+        if (locked(p, "o${o.layer}")) return p to 0L
+        val c = o.clip; val len = c.lengthMs
+        if (side == Side.LEFT) {
+            val lo = max(-handleL(c), -o.offsetMs)
+            val k = (onFrame(p, o.offsetMs + d.coerceIn(lo, shrink(len))) - o.offsetMs).coerceIn(lo, shrink(len))
+            val n = left(c, k); val real = len - n.lengthMs
+            return p.mapOverlay(id) { it.copy(clip = n, offsetMs = o.offsetMs + real) } to real
+        }
+        val hi = handleR(c)
+        val k = (onFrame(p, o.endMs + d.coerceIn(-shrink(len), hi)) - o.endMs).coerceIn(-shrink(len), hi)
+        val n = right(c, k)
+        return p.mapOverlay(id) { it.copy(clip = n) } to n.lengthMs - len
+    }
+
+    fun trimAudio(p: Project, id: String, side: Side, d: Long): Pair<Project, Long> {
+        val a = p.audio.firstOrNull { it.id == id } ?: return p to 0L
+        if (locked(p, "a${audioLanes(p)[id]}")) return p to 0L
+        val len = a.lengthMs
+        fun put(n: AudioClip) = p.copy(audio = p.audio.map { if (it.id == id) n else it })
+        if (side == Side.LEFT) {
+            val lo = max(-a.startMs, -a.offsetMs)
+            val k = (onFrame(p, a.offsetMs + d.coerceIn(lo, shrink(len))) - a.offsetMs).coerceIn(lo, shrink(len))
+            return put(a.copy(startMs = a.startMs + k, offsetMs = a.offsetMs + k)) to k
+        }
+        val hi = max(0L, a.sourceDurationMs - a.endMs); val e = a.offsetMs + len
+        val k = (onFrame(p, e + d.coerceIn(-shrink(len), hi)) - e).coerceIn(-shrink(len), hi)
+        return put(a.copy(endMs = a.endMs + k)) to k
+    }
+
+    /** Moves an overlay to [at] on track [layer]; when that spot is taken it goes to the next free track above. */
+    fun moveOverlay(p: Project, id: String, at: Long, layer: Int): Project {
+        val o = p.overlay(id) ?: return p
+        if (locked(p, "o${o.layer}")) return p
+        val t = onFrame(p, at.coerceIn(0L, max(0L, p.totalMs() - MIN_MS)))
+        var l = layer.coerceAtLeast(0)
+        while (locked(p, "o$l") || p.overlays.any { it.id != id && it.layer == l && it.offsetMs < t + o.clip.lengthMs && it.endMs > t }) l++
+        return p.mapOverlay(id) { put(it, t).copy(layer = l) }
+    }
+
+    /** Moves a sound to [at] on track [lane]. Moving detached sound by hand frees it from its clip. */
+    fun moveAudio(p: Project, id: String, at: Long, lane: Int): Project {
+        val a = p.audio.firstOrNull { it.id == id } ?: return p
+        val lanes = audioLanes(p)
+        if (locked(p, "a${lanes[id]}")) return p
+        val t = onFrame(p, at.coerceIn(0L, max(0L, p.totalMs() - MIN_MS)))
+        // Everyone else keeps the track they are on now.
+        return p.copy(audio = p.audio.map { if (it.id == id) it.copy(offsetMs = t, lane = lane.coerceAtLeast(0), link = if (t == a.offsetMs) it.link else null) else it.copy(lane = lanes[it.id] ?: it.lane) }
+            .let { l -> l.filter { it.id != id } + l.first { it.id == id } })
+    }
+
+    // ------------------------------------------------------------------ snapping
+
+    /** Everything an edge can snap to, without the pieces in [skip]. */
+    fun snapPoints(p: Project, skip: Set<String>, playhead: Long, beats: List<Long>): List<Long> {
+        val out = sortedSetOf(0L, playhead)
+        var t = 0L
+        for (c in p.clips) { if (c.id !in skip) out += t; t += c.lengthMs; if (c.id !in skip) out += t }
+        p.overlays.forEach { if (it.id !in skip) { out += it.offsetMs; out += it.endMs } }
+        p.audio.forEach { if (it.id !in skip) { out += it.offsetMs; out += it.offsetMs + it.lengthMs } }
+        out += p.markers; out += beats
+        return out.toList()
+    }
+
+    /** The snap point nearest to any of [edges] within [reach] ms: (move by, snapped at), or null. */
+    fun snap(edges: List<Long>, points: List<Long>, reach: Long): Pair<Long, Long>? {
+        var best: Pair<Long, Long>? = null
+        for (e in edges) for (q in points) { val d = q - e; if (abs(d) <= reach && (best == null || abs(d) < abs(best.first))) best = d to q }
+        return best
+    }
+
+    // ------------------------------------------------------------------ copy and paste
+
+    /** What was copied: main clips in order, and layers with their distance from the first piece. */
+    class Clip(val main: List<VideoClip>, val overlays: List<OverlayClip>, val audio: List<AudioClip>, val from: Long, val nested: List<Project> = emptyList())
+
+    fun copyOf(p: Project, ids: Set<String>): Clip? {
+        val main = p.clips.filter { it.id in ids && !it.gap }; val ov = p.overlays.filter { it.id in ids }; val au = p.audio.filter { it.id in ids }
+        val starts = p.clips.mapIndexedNotNull { i, c -> if (c.id in ids) p.clipStartMs(i) else null } + ov.map { it.offsetMs } + au.map { it.offsetMs }
+        return if (starts.isEmpty()) null else Clip(main, ov, au, starts.min(), p.nested.filter { n -> main.any { it.nest == n.id } || ov.any { it.clip.nest == n.id } })
+    }
+
+    /** Pastes at [at]: main clips go in at the cut nearest to it, layers exactly there. Returns the new pieces' ids too. */
+    fun paste(p: Project, c: Clip, at: Long): Pair<Project, Set<String>> {
+        val ids = LinkedHashSet<String>()
+        var k = 0; var t = 0L; var cut = 0L; var bestD = at
+        p.clips.forEachIndexed { i, v -> t += v.lengthMs; if (abs(t - at) < bestD) { bestD = abs(t - at); k = i + 1; cut = t } }
+        val main = c.main.map { it.copy(id = newId()).also { n -> ids += n.id } }
+        val len = main.sumOf { it.lengthMs }
+        var q = if (main.isEmpty()) p else (if (p.magnetic) ripple(p, cut, len) else p).let { r -> r.copy(clips = r.clips.toMutableList().apply { addAll(k, main) }) }
+        val base = if (main.isNotEmpty()) cut else at
+        for (o in c.overlays) {
+            val off = max(0L, base + o.offsetMs - c.from)
+            val n = put(o, off).copy(clip = o.clip.copy(id = newId()), layer = freeLayer(q, off, o.clip.lengthMs)); ids += n.id
+            q = q.copy(overlays = q.overlays + n)
+        }
+        for (a in c.audio) { val n = a.copy(id = newId(), offsetMs = max(0L, base + a.offsetMs - c.from), link = null); ids += n.id; q = q.copy(audio = q.audio + n) }
+        return q.copy(nested = q.nested + c.nested.filter { n -> q.nested.none { it.id == n.id } }) to ids
+    }
+
+    // ------------------------------------------------------------------ compound clips
+
+    /**
+     * Takes main clips [ids] (made contiguous) with everything standing over them out of [p] as a sequence of its own.
+     * Returns (the sequence, index where it was, ids of all pieces taken) or null when there is nothing to take.
+     */
+    fun compound(p: Project, ids: Set<String>, name: String): Triple<Project, Int, Set<String>>? {
+        val idx = p.clips.indices.filter { p.clips[it].id in ids }
+        if (idx.isEmpty()) return null
+        val a = idx.min(); val b = idx.max()
+        val from = p.clipStartMs(a); val to = p.clipStartMs(b) + p.clips[b].lengthMs
+        val main = p.clips.subList(a, b + 1).toList(); val mainIds = main.map { it.id }.toSet()
+        // Layers that lie completely over it, or were selected.
+        val ov = p.overlays.filter { it.id in ids || (it.offsetMs >= from && it.endMs <= to) }
+        val au = p.audio.filter { it.id in ids || it.link in mainIds || (it.kind != AudioClip.KIND_MUSIC && it.offsetMs >= from && it.offsetMs + it.lengthMs <= to) }
+        val inner = p.copy(
+            id = newId(), name = name, clips = main,
+            overlays = ov.map { put(it, max(0L, it.offsetMs - from)) }, audio = au.map { it.copy(offsetMs = max(0L, it.offsetMs - from)) },
+            transitions = p.transitions.filter { t -> t.clipId in mainIds && t.clipId != main.first().id },
+            intro = if (a == 0) p.intro else null, outro = if (b == p.clips.lastIndex) p.outro else null,
+            markers = p.markers.filter { it in from..to }.map { it - from }, master = null, nested = p.nested.filter { n -> main.any { it.nest == n.id } || ov.any { it.clip.nest == n.id } },
+            trackSolo = emptyList(), trackLock = emptyList(), multicam = emptyList(), cine24 = false, shutterDeg = 0,
+        )
+        return Triple(inner, a, mainIds + ov.map { it.id } + au.map { it.id })
+    }
+
+    /** [p] with the pieces [taken] replaced by the compound clip [c] at index [at]; [inner] is kept inside the project. */
+    fun insertCompound(p: Project, inner: Project, at: Int, taken: Set<String>, c: VideoClip): Project {
+        val last = p.clips.last().id
+        val clips = p.clips.filterNot { it.id in taken }.toMutableList().apply { add(at.coerceIn(0, size), c) }
+        val q = p.copy(
+            clips = clips, overlays = p.overlays.filterNot { it.id in taken }, audio = p.audio.filterNot { it.id in taken },
+            // The transition into the first piece now leads into the compound clip.
+            transitions = p.transitions.mapNotNull { t -> if (t.clipId == inner.clips.first().id) t.copy(clipId = c.id) else if (t.clipId in taken) null else t },
+            intro = if (at == 0) null else p.intro, outro = if (last in taken) null else p.outro,
+            nested = p.nested + inner,
+        )
+        return q.copy(nested = usedNested(q))
+    }
+
+    private fun usedNested(p: Project) = p.nested.filter { n -> p.clips.any { it.nest == n.id } || p.overlays.any { it.clip.nest == n.id } }.distinctBy { it.id }
+
+    /** Puts the pieces of compound clip [id] back on the timeline. */
+    fun uncompound(p: Project, id: String): Project? {
+        val i = p.clips.indexOfFirst { it.id == id }; val c = p.clips.getOrNull(i) ?: return null
+        val inner = p.nested.firstOrNull { it.id == c.nest } ?: return null
+        val at = p.clipStartMs(i)
+        // A copy of the compound clip may already have been opened up: then these pieces need names of their own.
+        val taken = (p.clips.map { it.id } + p.overlays.map { it.id } + p.audio.map { it.id }).toSet()
+        val names = (inner.clips.map { it.id } + inner.overlays.map { it.id } + inner.audio.map { it.id }).associateWith { if (it in taken) newId() else it }
+        fun n(s: String?) = s?.let { names[it] ?: it }
+        val same = inner.grade == p.grade
+        val main = inner.clips.map { v -> v.copy(id = names.getValue(v.id), grade = v.grade ?: if (same) null else inner.grade) }
+        val grow = main.sumOf { it.lengthMs } - c.lengthMs
+        val base = ripple(p, at + c.lengthMs, grow)
+        val up = overlayTracks(inner).let { k -> if (p.overlays.any { it.offsetMs < at + c.lengthMs && it.endMs > at }) k else 0 }
+        val lanes = audioLanes(inner)
+        return base.copy(
+            clips = tidy(p.clips.take(i) + main + p.clips.drop(i + 1)),
+            // Its layers go under those that already stand over it.
+            overlays = base.overlays.map { if (up > 0) it.copy(layer = it.layer + up) else it } +
+                inner.overlays.map { o -> put(o, o.offsetMs + at).copy(clip = o.clip.copy(id = names.getValue(o.id)), follow = o.follow?.copy(clipId = n(o.follow.clipId)!!), gradeLike = n(o.gradeLike)) },
+            audio = base.audio + inner.audio.map { a -> a.copy(id = names.getValue(a.id), offsetMs = a.offsetMs + at, link = n(a.link), lane = lanes[a.id] ?: a.lane) },
+            transitions = base.transitions.map { if (it.clipId == id) it.copy(clipId = main.first().id) else it } + inner.transitions.map { it.copy(clipId = n(it.clipId)!!) },
+            intro = if (i == 0) p.intro ?: inner.intro else p.intro, outro = if (i == p.clips.lastIndex) p.outro ?: inner.outro else p.outro,
+            nested = base.nested + inner.nested,
+        ).let { it.copy(nested = usedNested(it)) }
+    }
+}

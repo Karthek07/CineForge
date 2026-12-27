@@ -174,6 +174,8 @@ fun EditorScreen(vm: EditorViewModel) {
             showExport -> showExport = false
             tool == Tool.TRANSITION -> vm.clearSelection()
             tool != null -> { if (vm.isRecording) vm.stopRecording(); tool = null }
+            vm.bakeBusy != null -> vm.cancelBake()
+            vm.picking -> vm.stopPicking()
             vm.selection != Selection.None -> vm.clearSelection()
             else -> vm.closeProject()
         }
@@ -216,6 +218,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 onAddAudio = { showAudioMenu = true },
                 modifier = Modifier.fillMaxWidth().height(if (tool == null) maxOf(vm.timelineDp, 60f).dp else minOf(maxOf(vm.timelineDp, 60f), 128f).dp),
             )
+            if (tool == null && vm.timelineDp >= 60f) TrimStrip(vm)
             // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
             val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, DOCK_H) else 0f
             Box(
@@ -249,6 +252,7 @@ fun EditorScreen(vm: EditorViewModel) {
             }
         }
 
+        BakeCover(vm)
         vm.busy?.let { text ->
             Row(
                 Modifier.align(Alignment.TopCenter).padding(top = 70.dp).clip(RoundedCornerShape(20.dp))
@@ -353,9 +357,9 @@ private fun TopBar(vm: EditorViewModel, onRename: () -> Unit, onExport: () -> Un
         Box(
             Modifier.size(40.dp).clip(CircleShape).clickable { vm.closeProject() },
             contentAlignment = Alignment.Center,
-        ) { GlyphIcon(Glyph.CLOSE, Modifier.size(20.dp), strokeWidth = 2.2f) }
+        ) { GlyphIcon(if (vm.insideOf != null) Glyph.BACK else Glyph.CLOSE, Modifier.size(20.dp), strokeWidth = 2.2f) }
         Text(
-            p?.name ?: "", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = White,
+            (vm.insideOf?.let { "$it › " } ?: "") + (p?.name ?: ""), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = White,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false).clickable(onClick = onRename).padding(horizontal = 4.dp, vertical = 8.dp),
         )
@@ -487,7 +491,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                 if (vm.pickingObject || painting) PhotoTouchLayer(vm, frameAspect, painting)
                 else if (vm.masks.isNotEmpty()) MaskOverlay(vm, Modifier.fillMaxSize())
             }
-            if ((tool == Tool.TRANSFORM || ((tool == null || tool == Tool.OVERLAY || tool == Tool.SHAPE || tool == Tool.SCENE) && vm.selectedOverlay != null)) && vm.selectedClip != null) {
+            if ((tool == Tool.TRANSFORM || ((tool == null || tool == Tool.OVERLAY || tool == Tool.SHAPE || tool == Tool.SCENE) && vm.selectedOverlay != null)) && vm.selectedClip != null && vm.selectedOverlay?.adjust != true) {
                 TransformOverlay(vm, Modifier.fillMaxSize())
             }
             if (tool == Tool.KEY && vm.eyedropper && vm.selectedOverlay != null) {
@@ -497,6 +501,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                 CropOverlay(vm, Modifier.fillMaxSize())
             }
         }
+        TrimPictures(vm, Modifier)
         vm.proxyStatus?.let { st ->
             Text(
                 st, fontSize = 11.sp, color = White, maxLines = 1,
@@ -584,22 +589,7 @@ private fun PlaybackRow(vm: EditorViewModel, onDrag: (Float) -> Unit = {}, onDra
     ) {
         // grabber
         Box(Modifier.align(Alignment.TopCenter).padding(top = 3.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF3A3A3A)))
-        Row(Modifier.align(Alignment.CenterStart).padding(top = 4.dp)) {
-            Text(fmtTime(vm.positionMs), fontSize = 12.sp, color = White)
-            Text(" / ${fmtTime(vm.durationMs)}", fontSize = 12.sp, color = Muted)
-        }
-        Box(
-            Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).clickable { vm.togglePlay() },
-            contentAlignment = Alignment.Center,
-        ) { GlyphIcon(if (vm.isPlaying) Glyph.PAUSE else Glyph.PLAY, Modifier.size(22.dp)) }
-        Row(Modifier.align(Alignment.CenterEnd)) {
-            Box(Modifier.size(38.dp).clip(CircleShape).clickable(enabled = vm.canUndo) { vm.undo() }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.UNDO, Modifier.size(20.dp), color = if (vm.canUndo) White else Dim)
-            }
-            Box(Modifier.size(38.dp).clip(CircleShape).clickable(enabled = vm.canRedo) { vm.redo() }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.REDO, Modifier.size(20.dp), color = if (vm.canRedo) White else Dim)
-            }
-        }
+        TransportBar(vm, Modifier.align(Alignment.Center).padding(top = 5.dp))
     }
 }
 
@@ -611,6 +601,48 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
     val audio = vm.selectedAudio
     val overlay = vm.selectedOverlay
     when {
+        vm.picking -> {
+            val n = vm.picked.size
+            FloatingDock("pick", listOf(Sec("Ticked pieces", Glyph.PICK, listOf(
+                ToolItem("Copy", Glyph.COPY, enabled = n > 0) { vm.copyPieces() },
+                ToolItem("Compound", Glyph.COMPOUND, enabled = vm.project?.clips?.any { it.id in vm.picked } == true) { vm.makeCompound() },
+                ToolItem("Same look", Glyph.WHEELS, enabled = n > 1) { vm.matchPicked() },
+                ToolItem("Delete", Glyph.DELETE, enabled = n > 0) { vm.deletePicked() },
+                ToolItem("Done", Glyph.CHECK) { vm.stopPicking() },
+            ))))
+        }
+        overlay?.adjust == true -> ToolbarWithHeader(
+            title = "Adjustment layer",
+            meta = fmtShort(overlay.clip.lengthMs) + " · changes everything below it",
+            onDone = { vm.clearSelection() },
+            tabs = listOf(
+                Sec("Look", Glyph.FILTERS, listOf(
+                    ToolItem(listOf("On: everything", "On: background", "On: people")[overlay.people.coerceIn(0, 2)], Glyph.MASK) { vm.updateOverlay(overlay.id) { it.copy(people = (it.people + 1) % 3) } },
+                    ToolItem("Strength & fade", Glyph.FADE) { onTool(Tool.OVERLAY) },
+                    ToolItem("Film looks", Glyph.CINEMA) { onTool(Tool.FILM) },
+                    ToolItem("Filters", Glyph.FILTERS) { onTool(Tool.FILTERS) },
+                    ToolItem("Effects", Glyph.EFFECTS) { onTool(Tool.EFFECTS) },
+                    ToolItem("Lens", Glyph.LENS) { onTool(Tool.LENS) },
+                    ToolItem("Presets", Glyph.PRESET) { onTool(Tool.PRESETS) },
+                )),
+                Sec("Colour", Glyph.WHEELS, listOf(
+                    ToolItem("Adjust", Glyph.ADJUST) { onTool(Tool.ADJUST) },
+                    ToolItem("Wheels", Glyph.WHEELS) { onTool(Tool.WHEELS) },
+                    ToolItem("Pro grade", Glyph.WHEELS) { onTool(Tool.PRIMARIES) },
+                    ToolItem("Curves", Glyph.CURVES) { onTool(Tool.CURVES) },
+                    ToolItem("HSL", Glyph.HSL) { onTool(Tool.HSL) },
+                    ToolItem("Masks", Glyph.MASK) { onTool(Tool.MASKS) },
+                    ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
+                )),
+                Sec("Edit", Glyph.SPLIT, listOf(
+                    ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                    ToolItem("Copy", Glyph.COPY) { vm.copyPieces() },
+                    ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                    ToolItem("Select more", Glyph.PICK) { vm.startPicking() },
+                    ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
+                )),
+            ),
+        )
         overlay != null -> {
             val c = overlay.clip
             val n = (vm.project?.overlays?.indexOfFirst { it.id == overlay.id } ?: 0) + 1
@@ -633,7 +665,10 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
                         ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
                         ToolItem("Volume", Glyph.VOLUME, enabled = !c.isImage) { onTool(Tool.CLIP_VOLUME) },
+                        ToolItem("Reverse", Glyph.REVERSE, enabled = !c.isImage) { vm.reverseSelected() },
+                        ToolItem("Copy", Glyph.COPY) { vm.copyPieces() },
                         ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                        ToolItem("Select more", Glyph.PICK) { vm.startPicking() },
                         ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
                     )),
                     Sec("Colour", Glyph.WHEELS, listOf(
@@ -659,12 +694,20 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     if (clip.grade != null) " · own grade" else "",
                 onDone = { vm.clearSelection() },
                 tabs = listOf(
-                    Sec("Edit", Glyph.SPLIT, listOf(
+                    Sec("Edit", Glyph.SPLIT, (if (clip.nest != null) listOf(
+                        ToolItem("Open", Glyph.COMPOUND) { vm.openCompound() },
+                        ToolItem("Break apart", Glyph.EXTRACT) { vm.breakApart() },
+                    ) else emptyList()) + listOf(
                         ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
                         ToolItem(if (vm.visionBusy != null) "Working…" else "Scene split", Glyph.AI, enabled = v && vm.visionBusy == null) { vm.splitScenes() },
                         ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
                         ToolItem("Speed", Glyph.SPEED, enabled = v) { onTool(Tool.CLIP_SPEED) },
                         ToolItem("Volume", Glyph.VOLUME, enabled = v) { onTool(Tool.CLIP_VOLUME) },
+                        ToolItem("Detach sound", Glyph.EXTRACT, enabled = v && clip.hasAudio) { vm.detachSound() },
+                        ToolItem("Reverse", Glyph.REVERSE, enabled = v) { vm.reverseSelected() },
+                        ToolItem("Compound", Glyph.COMPOUND) { vm.makeCompound() },
+                        ToolItem("Select more", Glyph.PICK) { vm.startPicking() },
+                        ToolItem("Copy", Glyph.COPY) { vm.copyPieces() },
                         ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
                         ToolItem("Move ◀", Glyph.LEFT, enabled = idx > 0) { vm.moveSelectedClip(-1) },
                         ToolItem("Move ▶", Glyph.RIGHT, enabled = idx < count - 1) { vm.moveSelectedClip(1) },
@@ -750,7 +793,9 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     ToolItem("Trim", Glyph.TRIM) { onTool(Tool.AUDIO_TRIM) },
                     ToolItem("Position", Glyph.POSITION) { onTool(Tool.AUDIO_POSITION) },
                     ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
+                    ToolItem("Copy", Glyph.COPY) { vm.copyPieces() },
                     ToolItem("Duplicate", Glyph.DUPLICATE) { vm.duplicateSelected() },
+                    ToolItem("Select more", Glyph.PICK) { vm.startPicking() },
                     ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
                 )),
                 Sec("Sound", Glyph.VOLUME, listOf(
@@ -781,6 +826,10 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Self-test", Glyph.CHECK) { onTool(Tool.SELFTEST) },
                             ToolItem("Make it a movie", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.MOVIE) },
                             ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
+                            ToolItem("Marker", Glyph.MARKER, enabled = hasClips) { vm.toggleMarker() },
+                            ToolItem("Adjust layer", Glyph.LAYERS, enabled = hasClips) { vm.addAdjustLayer() },
+                            ToolItem("Select", Glyph.PICK, enabled = hasClips) { vm.startPicking() },
+                            ToolItem("Paste", Glyph.PASTE, enabled = hasClips && vm.canPaste) { vm.pastePieces() },
                             ToolItem("Trim", Glyph.TRIM, enabled = hasClips) { clipTool(Tool.CLIP_TRIM) },
                             ToolItem("Speed", Glyph.SPEED, enabled = hasClips) { clipTool(Tool.CLIP_SPEED) },
                             ToolItem("Transitions", Glyph.TRANSITION, enabled = hasClips) { vm.selectNearestCut() },

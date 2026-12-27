@@ -661,7 +661,23 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   the video instead of the picture: photo / title overlays were never really tested on the emulator (old title3d
   change=39). The two PREP shaders are written out per variant now. Real phones were not affected.
 
+## v9.4.0 — pro timeline
+- `model/TimelineOps.kt`: every timeline edit as a pure function Project → Project (ripple / roll / slip / slide, move, magnet and
+  empty space, tracks, snapping, copy / paste, compound). Checked with a random-edit test that runs on plain Kotlin (no Android).
+  Cuts are on whole frames: `frameMs` (rounded down, for cutting), `seekMs` (rounded up, for standing on a frame).
+- `ui/Timeline.kt`: one Canvas draws only what's on screen (any length, any zoom); own touch handling; `vm.draft` is what is shown
+  while a finger drags, `vm.applyEdit` commits. Track headers: eye / speaker, lock, hold = solo (Project.trackOff / trackLock / trackSolo,
+  keys "v", "o0", "a0"). `ui/TimelineBars.kt`: transport, trim modes, two-picture trim view, render cover.
+- Overlay layers are unlimited (`TimelineOps.freeLayer`); audio pieces that don't overlap share one sequence.
+- Magnet off (`Project.magnetic`): empty space on the main track is a black still, `VideoClip.gap`.
+- Adjustment layer: `OverlayClip.adjust`; OverlayCompositeProgram grades what's below it (everything / background / people).
+- Compound clips: `VideoClip.nest` + `Project.nested`; rendered once by `engine/Bake.kt` into filesDir/compound (name = hash of what's
+  inside, so changed insides are rendered again by `refreshCompounds`). Opening one keeps the film in `vm.outer`; saving goes through `rooted()`.
+- Reverse (`Bake.reverse`): all-key-frame encode, then the samples are stored backwards. Detached sound: `AudioClip.link` keeps it in sync.
+- An all-HDR project with empty space on the main track is shown and exported in SDR (the black still is SDR).
+- Test class: TimelineTest (renders, and real touches with screenshots).
+
 ## Where the big plan stands (27 Dec 2026)
 Done: 1 quality + selection (v9.2.x), 6 project backup (v9.2.2), part of 4 / 5: titles behind people, double exposure, ground
-shadow, light wrap (v9.3.x). Waiting for the owner's OK on the design preview: 2 pro timeline, 3 pro colour (four wheels, HDR
+shadow, light wrap (v9.3.x). 2 pro timeline (v9.4.0). The design preview is approved. Next: 3 pro colour (four wheels, HDR
 zones, skin), 4 title animations, volume lines, J / L cuts. Still to build in 5: passing-object transition.

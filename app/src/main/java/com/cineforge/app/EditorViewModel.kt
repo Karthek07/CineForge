@@ -92,6 +92,7 @@ import com.cineforge.app.model.AudioClip
 import com.cineforge.app.model.MediaProbe
 import com.cineforge.app.model.OverlayClip
 import com.cineforge.app.model.Project
+import com.cineforge.app.model.TimelineOps
 import com.cineforge.app.model.ProjectStore
 import com.cineforge.app.model.Transition
 import com.cineforge.app.model.VideoClip
@@ -156,6 +157,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val holder = ParamsHolder()
     init {
+        viewModelScope.launch(Dispatchers.IO) { delay(20_000); com.cineforge.app.engine.Bake.sweep(ctx) }
         holder.appContext = app.applicationContext
         CompositionFactory.appContext = app.applicationContext
         // A live AI mask (videos) finished in the background: show it on the paused frame.
@@ -609,18 +611,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrDefault(false)
 
     /** The project as it can actually be played: clips, overlays and sounds whose files are gone are left out. */
-    private fun playable(p: Project): Project = if (missingUris.isEmpty()) p else p.copy(
+    private fun playable(p: Project): Project = TimelineOps.effective(if (missingUris.isEmpty()) p else p.copy(
         clips = p.clips.filterNot { it.uri in missingUris },
         overlays = p.overlays.filterNot { it.clip.uri in missingUris },
         audio = p.audio.filterNot { it.uri in missingUris },
-    )
+    ))
 
     /** Checks every file of the project; missing ones are skipped (not deleted) and named to the user. */
     private suspend fun checkMissing(p: Project) {
         val uris = (p.clips.map { it.uri to it.name } + p.overlays.map { it.clip.uri to it.clip.name } + p.audio.map { it.uri to it.name }).distinctBy { it.first }
         val gone = withContext(Dispatchers.IO) { uris.filterNot { uriExists(it.first) } }
         missingUris = gone.map { it.first }.toSet()
-        if (gone.isNotEmpty()) {
+        val lost = gone; val made = (p.clips + p.overlays.map { it.clip }).filter { it.nest != null }.map { it.uri }.toSet()
+        if (lost.any { it.first !in made }) {   // compound clips are simply rendered again
+            val gone = lost.filter { it.first !in made }
             CrashLog.log("media", "missing: ${gone.joinToString { it.second.ifEmpty { it.first } }}")
             val names = gone.take(4).joinToString(", ") { it.second.ifEmpty { "a clip" } } + if (gone.size > 4) " and ${gone.size - 4} more" else ""
             message = "${gone.size} file${if (gone.size > 1) "s are" else " is"} no longer on your phone (deleted or moved): $names. " +
@@ -628,7 +632,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun open(p0: Project) {
+    private suspend fun open(p0: Project, inside: Boolean = false) {
+        if (!inside && outer.isNotEmpty()) { saveBlocking(); outer = emptyList() }
+        gapFile = withContext(Dispatchers.IO) { Uri.fromFile(com.cineforge.app.engine.Titles.black(ctx, frameAspect(p0))).toString() }
+        draft = null; trimView = null; picked = emptySet(); picking = false
         // Cinema quality is the standard now; projects made before get it once (Fast can still be picked).
         val p = if (p0.quality < 1) p0.copy(cinemaFx = true, quality = 1) else p0
         CrashLog.log("open", "${p.clips.size} clips (" + p.clips.take(6).joinToString { "${it.width}x${it.height} ${it.fps.toInt()}fps ${if (it.isImage) "photo" else "${it.lengthMs / 1000}s"}${if (it.powers != null) " powers" else ""}" } + "), cinemaFx ${p.cinemaFx}")
@@ -641,7 +648,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         syncHolder(p)
         holder.lut = null
         holder.lutVersion = holder.lutVersion + 1
-        prefs.edit().putString("open_project", p.id).apply()
+        if (!inside) prefs.edit().putString("open_project", p.id).apply()
         val lutUri = p.lutUri
         if (lutUri != null) {
             val lut = withContext(Dispatchers.IO) {
@@ -657,10 +664,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         p.clips.forEach { loadThumbs(it) }
         p.overlays.forEach { loadThumbs(it.clip) }
         p.audio.forEach { loadWave(it) }
+        refreshCompounds()
         queueProxies((p.clips + p.overlays.map { it.clip }).filter { com.cineforge.app.engine.Proxies.recommended(it) })
     }
 
     fun closeProject() {
+        if (outer.isNotEmpty()) { leaveCompound(); return }
+        frameReader.close()
         saveBlocking()  // on disk before Home reads the list
         player.pause()
         player.stop()
@@ -778,7 +788,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             redoStack.clear()
             updateUndoFlags()
         }
-        project = newProject.copy(updatedAt = System.currentTimeMillis(), transitions = newProject.prunedTransitions())
+        project = TimelineOps.synced(newProject).copy(updatedAt = System.currentTimeMillis(), transitions = newProject.prunedTransitions())
+        draft = null
+        if (picked.isNotEmpty()) picked = picked.filter { id -> newProject.findClip(id) != null || newProject.audio.any { it.id == id } }.toSet()
         val sel = selection
         if (sel is Selection.Clip && newProject.findClip(sel.id) == null) selection = Selection.None
         if (sel is Selection.Audio && newProject.audio.none { it.id == sel.id }) selection = Selection.None
@@ -826,7 +838,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveNow() {
-        val p = project ?: return
+        val p = project?.let { rooted(it) } ?: return
         val seq = ++saveSeq
         viewModelScope.launch(saveDispatcher) { writeProject(p, seq) }
     }
@@ -836,7 +848,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * app is in the background it can be swiped away and killed at any moment, so a background save may be lost.
      */
     fun saveBlocking() {
-        val p = project ?: return
+        val p = project?.let { rooted(it) } ?: return
         writeProject(p, ++saveSeq)
     }
 
@@ -964,7 +976,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- grading
 
-    private fun syncHolder(p: Project) {
+    private fun syncHolder(p0: Project) {
+        val p = TimelineOps.effective(p0)
         holder.params = p.grade
         holder.cinemaFx = p.cinemaFx
         holder.clipParams = p.clips.mapNotNull { c -> c.grade?.let { c.id to it } }.toMap() +
@@ -2939,10 +2952,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadThumbs(c: VideoClip) {
-        if (thumbs.containsKey(c.uri)) return
+        loadClipWave(c)
+        if (thumbs.containsKey(c.uri) || c.uri == gapFile) return
         viewModelScope.launch {
             val frames = withContext(Dispatchers.IO) {
-                MediaProbe.frames(ctx, Uri.parse(c.uri), c.isImage, c.sourceDurationMs, if (c.isImage) 1 else 12, 200)
+                MediaProbe.frames(ctx, Uri.parse(c.uri), c.isImage, c.sourceDurationMs, if (c.isImage) 1 else (c.sourceDurationMs / 1500L).toInt().coerceIn(12, 40), 200)
             }
             if (frames.isNotEmpty()) thumbs[c.uri] = frames.map { it.asImageBitmap() }
         }
@@ -3091,9 +3105,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             for (c0 in clips) {
                 val len = c0.lengthMs.coerceAtMost((total - at).coerceAtLeast(200L))
                 val c = c0.copy(endMs = c0.startMs + len)
-                val layer = (0 until OverlayClip.LAYERS).firstOrNull { l ->
-                    p.overlays.none { it.layer == l && it.offsetMs < at + len && it.endMs > at }
-                } ?: (OverlayClip.LAYERS - 1)
+                val layer = TimelineOps.freeLayer(p, at, len)
                 p = p.copy(overlays = p.overlays + OverlayClip(clip = c, offsetMs = at, layer = layer))
                 last = c.id
                 loadThumbs(c)
@@ -3120,7 +3132,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 endMs = if (info.isImage) len else minOf(len, info.durationMs), width = info.width, height = info.height,
                 colorTransfer = info.colorTransfer, fps = info.fps, isImage = info.isImage, hasAudio = false)
             c = c.copy(transform = c.transform.copy(scale = fillScale(c)))
-            val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> p.overlays.none { it.layer == l && it.offsetMs < at + c.lengthMs && it.endMs > at } } ?: (OverlayClip.LAYERS - 1)
+            val layer = TimelineOps.freeLayer(p, at, c.lengthMs)
             commit(p.copy(overlays = p.overlays + OverlayClip(clip = c, offsetMs = at, layer = layer, blend = 1,
                 people = OverlayClip.PEOPLE_INSIDE, backdrop = if (white) 0.95f else -0.95f)))
             loadThumbs(c)
@@ -3147,14 +3159,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val o = p.overlay(id) ?: return
         val maxStart = (p.totalMs() - 100L).coerceAtLeast(0L)
         val off = offsetMs.coerceIn(0L, maxStart)
-        commit(p.mapOverlay(id) { it.copy(offsetMs = off, layer = layer.coerceIn(0, OverlayClip.LAYERS - 1)) }, rebuild = true, undoable = true)
+        commit(TimelineOps.moveOverlay(p, id, off, layer), rebuild = true, undoable = true)
         if (o.offsetMs != off) message = null
     }
 
     private fun splitOverlay(o: OverlayClip): Boolean {
         val p = project ?: return false
-        val local = positionMs - o.offsetMs
-        if (local < 150 || local > o.clip.lengthMs - 150) {
+        val local = TimelineOps.frameMs(p, TimelineOps.frameAt(p, positionMs)) - o.offsetMs
+        if (local < TimelineOps.MIN_MS || local > o.clip.lengthMs - TimelineOps.MIN_MS) {
             message = "Move the playhead inside the overlay (not at its edge) to split."
             return true
         }
@@ -3290,8 +3302,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (s is Selection.Clip) p.overlay(s.id)?.let { if (splitOverlay(it)) return }
         if (s is Selection.Audio) {
             val a = p.audio.firstOrNull { it.id == s.id } ?: return
-            val local = positionMs - a.offsetMs
-            if (local < 150 || local > a.lengthMs - 150) {
+            val local = TimelineOps.frameMs(p, TimelineOps.frameAt(p, positionMs)) - a.offsetMs
+            if (local < TimelineOps.MIN_MS || local > a.lengthMs - TimelineOps.MIN_MS) {
                 message = "Move the playhead inside the audio to split it."
                 return
             }
@@ -3303,8 +3315,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val i = p.clipIndexAt(positionMs)
         if (i < 0) return
         val c = p.clips[i]
-        val localTimeline = positionMs - p.clipStartMs(i)
-        if (localTimeline < 150 || localTimeline > c.lengthMs - 150) {
+        if (c.gap) { message = "That's empty space. Move the playhead onto a clip to split it."; return }
+        if (TimelineOps.locked(p, "v")) { message = "The main track is locked."; return }
+        val localTimeline = TimelineOps.frameMs(p, TimelineOps.frameAt(p, positionMs)) - p.clipStartMs(i)
+        if (localTimeline < TimelineOps.MIN_MS || localTimeline > c.lengthMs - TimelineOps.MIN_MS) {
             message = "Move the playhead inside a clip (not at its edge) to split."
             return
         }
@@ -3321,8 +3335,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSelected() {
         val p = project ?: return
         when (val s = selection) {
-            is Selection.Clip -> commit(p.copy(clips = p.clips.filterNot { it.id == s.id }, overlays = p.overlays.filterNot { it.id == s.id }))
-            is Selection.Audio -> commit(p.copy(audio = p.audio.filterNot { it.id == s.id }))
+            is Selection.Clip -> if (!deleteIds(setOf(s.id))) return
+            is Selection.Audio -> if (!deleteIds(setOf(s.id))) return
             is Selection.Cut -> {
                 setTransition(s.clipId, null)
                 return
@@ -3337,8 +3351,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         when (val s = selection) {
             is Selection.Clip -> {
                 p.overlay(s.id)?.let { o ->
-                    val other = (o.layer + 1) % OverlayClip.LAYERS
-                    val copy = o.copy(clip = o.clip.copy(id = newId()), layer = other, follow = null)
+                    val copy = o.copy(clip = o.clip.copy(id = newId()), layer = TimelineOps.freeLayer(p, o.offsetMs, o.clip.lengthMs), follow = null)
                     commit(p.copy(overlays = p.overlays + copy))
                     selection = Selection.Clip(copy.id)
                     return
@@ -3353,7 +3366,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
             is Selection.Audio -> {
                 val a = p.audio.firstOrNull { it.id == s.id } ?: return
-                val copy = a.copy(id = newId(), offsetMs = a.offsetMs + a.lengthMs)
+                val copy = a.copy(id = newId(), offsetMs = a.offsetMs + a.lengthMs, link = null)
                 commit(p.copy(audio = p.audio + copy))
                 selection = Selection.Audio(copy.id)
             }
@@ -3521,7 +3534,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             startMs = 0L, endMs = len, width = o.outWidth, height = o.outHeight, isImage = true, hasAudio = false,
             transform = tr, keyframes = tracks,
         )
-        val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> p.overlays.none { it.layer == l && it.offsetMs < at + len && it.endMs > at } } ?: (OverlayClip.LAYERS - 1)
+        val layer = TimelineOps.freeLayer(p, at, len)
         val fade = if (crawlH > 0f) 0L else 900L
         p = p.copy(overlays = p.overlays + OverlayClip(clip = clip, offsetMs = at, layer = layer, people = people,
             anim = com.cineforge.app.model.OverlayAnim(inType = if (fade > 0) 1 else 0, inMs = fade, outType = if (fade > 0) 1 else 0, outMs = fade)))
@@ -4381,7 +4394,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val (f, w, h) = res
                 val cur = project ?: return@launch
-                val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> cur.overlays.none { it.layer == l && it.offsetMs < clipStart + c.lengthMs && it.endMs > clipStart } } ?: 0
+                val layer = TimelineOps.freeLayer(cur, clipStart, c.lengthMs)
                 val patchClip = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(f).toString(), name = "Removal patch",
                     sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS, startMs = 0L, endMs = c.lengthMs, width = w, height = h,
                     isImage = true, hasAudio = false, transform = c.transform)
@@ -6147,7 +6160,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     } finally { runCatching { r.release() } }
                 }
                 val cur = project ?: return@launch
-                val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> cur.overlays.none { it.layer == l && it.offsetMs < clipStart + c.lengthMs && it.endMs > clipStart } } ?: 0
+                val layer = TimelineOps.freeLayer(cur, clipStart, c.lengthMs)
                 val still = VideoClip(uri = Uri.fromFile(f).toString(), name = "Cinemagraph", sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
                     startMs = 0L, endMs = c.lengthMs, width = w, height = h, isImage = true, hasAudio = false, transform = c.transform)
                 commit(cur.copy(overlays = cur.overlays + OverlayClip(clip = still, offsetMs = clipStart, layer = layer, gradeLike = c.id)))
@@ -6198,7 +6211,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val cur = project ?: return@launch
                 val len = minOf(a.lengthMs, b.lengthMs)
-                val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> cur.overlays.none { it.layer == l && it.offsetMs < clipStart + len && it.endMs > clipStart } } ?: 0
+                val layer = TimelineOps.freeLayer(cur, clipStart, len)
                 val take2 = b.copy(endMs = b.startMs + (len * b.speed).toLong(), volume = 0f)
                 val ov = OverlayClip(clip = take2, offsetMs = clipStart, layer = layer, gradeLike = a.id, mask = f.absolutePath)
                 commit(cur.copy(clips = cur.clips.filterNot { it.id == b.id }, overlays = cur.overlays + ov))
@@ -6563,6 +6576,353 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         keyPulse("vfxAmt", listOf(-40L to 0f, 0L to 1f, 45L to 0.6f, 90L to 0f), { it.copy(vfxType = 4, vfxX = x, vfxY = y, vfxSize = size) }, "Shot added.")
         keyPulse("shake", listOf(-20L to 0f, 15L to 0.45f, 160L to 0f), { it.copy(shakeType = 2) }, "Shot added at the playhead.")
         viewModelScope.launch { sfxNow(com.cineforge.app.engine.TrailerSounds.Kind.GUNSHOT, at, 0.85f) }
+    }
+
+    // ================================================================ pro timeline
+
+    /** Black picture that fills empty space on the main track. */
+    private var gapFile = ""
+    /** What the timeline shows while a finger drags an edge; the film itself changes when it lifts. */
+    var draft by mutableStateOf<Project?>(null)
+    /** Timeline scale (1 = 64 dp per second). */
+    var tlZoom by androidx.compose.runtime.mutableFloatStateOf(1f)
+    /** What dragging a clip's edge (or the clip) does: 0 ripple, 1 roll, 2 slip, 3 slide. */
+    var trimMode by androidx.compose.runtime.mutableIntStateOf(0)
+    /** Pieces ticked for an edit together. */
+    var picked by mutableStateOf<Set<String>>(emptySet())
+    var picking by mutableStateOf(false)
+    val gapUri: String get() = gapFile
+
+    fun pick(id: String) { picked = if (id in picked) picked - id else picked + id }
+    fun startPicking() { picked = setOfNotNull((selection as? Selection.Clip)?.id ?: (selection as? Selection.Audio)?.id); selection = Selection.None; picking = true }
+    fun stopPicking() { picking = false; picked = emptySet() }
+    fun pickAll() { project?.let { p -> picked = (p.clips.filterNot { it.gap }.map { it.id } + p.overlays.map { it.id } + p.audio.map { it.id }).toSet() } }
+    /** Everything from the playhead on. */
+    fun pickFromHere() { project?.let { p -> val t = positionMs
+        picked = (p.clips.filterIndexed { i, c -> !c.gap && p.clipStartMs(i) + c.lengthMs > t } .map { it.id } + p.overlays.filter { it.offsetMs >= t }.map { it.id } + p.audio.filter { it.offsetMs >= t }.map { it.id }).toSet() } }
+
+    /** One timeline edit: saved, undoable, and the preview stands at [at]. */
+    fun applyEdit(next: Project, at: Long? = null) {
+        val old = project ?: return
+        draft = null
+        if (next == old) return
+        commit(next, rebuild = false)
+        rebuild(at ?: positionMs)
+    }
+
+    fun note(text: String) { message = text }
+
+    /** Set by the timeline: the scale at which the whole film is on screen around the playhead. */
+    var tlFit: (() -> Float)? = null
+    /** Whole film on screen; again: back to normal size. */
+    fun fitTimeline() { val f = tlFit?.invoke() ?: return; tlZoom = if (abs(tlZoom / f - 1f) < 0.02f) 1f else f }
+
+    private fun lockedNote() { message = "This track is locked. Tap its lock on the left to change it." }
+
+    private fun deleteIds(ids: Set<String>): Boolean {
+        val p = project ?: return false
+        val next = TimelineOps.delete(p, ids, gapUri)
+        if (next == p) { lockedNote(); return false }
+        commit(next); return true
+    }
+
+    fun deletePicked() { if (picked.isNotEmpty() && deleteIds(picked)) stopPicking() }
+
+    private var clipboard by mutableStateOf<TimelineOps.Clip?>(null)
+    val canPaste: Boolean get() = clipboard != null
+
+    fun copyPieces() {
+        val p = project ?: return
+        val ids = picked.ifEmpty { setOfNotNull((selection as? Selection.Clip)?.id ?: (selection as? Selection.Audio)?.id) }
+        clipboard = TimelineOps.copyOf(p, ids) ?: return
+        message = "Copied ${ids.size} piece${if (ids.size == 1) "" else "s"}. Move the playhead and tap Paste."
+        if (picking) stopPicking()
+    }
+
+    fun pastePieces() {
+        val p = project ?: return
+        val (next, ids) = TimelineOps.paste(p, clipboard ?: return, positionMs)
+        commit(next)
+        picked = ids; picking = ids.size > 1
+        selection = if (ids.size == 1) ids.first().let { id -> if (next.findClip(id) != null) Selection.Clip(id) else Selection.Audio(id) } else Selection.None
+    }
+
+    /** The first ticked clip's look on all the others. */
+    fun matchPicked() {
+        val p = project ?: return
+        val first = p.clips.firstOrNull { it.id in picked } ?: p.overlays.firstOrNull { it.id in picked }?.clip ?: return
+        val g = first.grade ?: inheritedGrade(first)
+        applyEdit(p.copy(clips = p.clips.map { if (it.id in picked) it.copy(grade = g) else it },
+            overlays = p.overlays.map { if (it.id in picked) it.copy(clip = it.clip.copy(grade = g)) else it }))
+        message = "The look of the first one is now on all of them."
+    }
+
+    // ---- tracks
+
+    fun toggleTrackOff(key: String) { val p = project ?: return; applyEdit(p.copy(trackOff = if (key in p.trackOff) p.trackOff - key else p.trackOff + key)) }
+    fun toggleTrackLock(key: String) { val p = project ?: return; commit(p.copy(trackLock = if (key in p.trackLock) p.trackLock - key else p.trackLock + key), rebuild = false) }
+    fun toggleTrackSolo(key: String) { val p = project ?: return
+        applyEdit(p.copy(trackSolo = if (key in p.trackSolo) p.trackSolo - key else p.trackSolo + key))
+        message = if (key in p.trackSolo) "Solo off." else if (key.startsWith("o")) "Solo: only this overlay track is shown." else "Solo: only this track is heard." }
+
+    fun setMagnetic(on: Boolean) {
+        val p = project ?: return
+        applyEdit(if (on) TimelineOps.closeGaps(p).copy(magnetic = true) else p.copy(magnetic = false))
+        message = if (on) "Magnet on: the main track closes up by itself." else "Magnet off: clips stay where you put them, with empty space between."
+    }
+
+    /** Sets a marker at the playhead, or takes the one there away. */
+    fun toggleMarker() {
+        val p = project ?: return
+        val near = p.markers.firstOrNull { abs(it - positionMs) < 1000f / TimelineOps.fps(p) }
+        commit(p.copy(markers = if (near != null) p.markers - near else (p.markers + TimelineOps.onFrame(p, positionMs)).sorted()), rebuild = false)
+    }
+
+    // ---- transport
+
+    fun stepFrame(d: Int) {
+        val p = project ?: return
+        pause()
+        seek(TimelineOps.seekMs(p, (TimelineOps.frameAt(p, positionMs) + d).coerceAtLeast(0L)))
+    }
+
+    /** To the cut before the playhead (or the start). */
+    fun toPreviousCut() {
+        val p = project ?: return
+        pause()
+        seek(p.clips.indices.map { p.clipStartMs(it) }.lastOrNull { it < positionMs - 40 } ?: 0L)
+    }
+
+    // ---- exact pictures while trimming
+
+    class TrimView(val a: ImageBitmap?, val b: ImageBitmap?, val aName: String, val bName: String, val aTime: String, val bTime: String)
+    /** A clip and a source time in it (ms). */
+    class Shot(val clip: VideoClip, val ms: Long)
+
+    var trimView by mutableStateOf<TrimView?>(null)
+        private set
+    private val frameReader by lazy { com.cineforge.app.engine.Bake.FrameReader(ctx) }
+    private var trimWant: (() -> TrimView)? = null
+    private var trimJob: Job? = null
+
+    /** Shows the frames [a] and [b] side by side in the preview; only the newest request is decoded. */
+    fun showTrim(a: Shot?, b: Shot?, aName: String, bName: String) {
+        fun pic(s: Shot?): ImageBitmap? = s?.takeIf { !it.clip.gap }?.let { q ->
+            val copy = com.cineforge.app.engine.Proxies.ready(ctx, q.clip)
+            frameReader.at(copy?.let { Uri.fromFile(it).toString() } ?: q.clip.uri, q.clip.isImage, q.ms, 720)?.asImageBitmap()
+        }
+        fun time(s: Shot?) = s?.takeIf { !it.clip.isImage }?.let { q -> "%02d:%02d.%03d".format(q.ms / 60000, q.ms / 1000 % 60, q.ms % 1000) } ?: ""
+        trimWant = { TrimView(pic(a), pic(b), aName, bName, time(a), time(b)) }
+        if (trimJob?.isActive == true) return
+        trimJob = viewModelScope.launch {
+            while (true) {
+                val w = trimWant ?: break
+                trimWant = null
+                val v = withContext(Dispatchers.IO) { w() }
+                if (draft == null && trimWant == null) break
+                trimView = v
+            }
+        }
+    }
+
+    fun endTrim() { trimWant = null; trimView = null }
+
+    // ---- adjustment layers, detached sound
+
+    /** An adjustment layer over the shot at the playhead: its grade changes everything below it. */
+    fun addAdjustLayer() {
+        val p = project ?: return
+        val i = p.clipIndexAt(positionMs); if (i < 0) { message = "Add a clip first."; return }
+        val at = p.clipStartMs(i); val len = p.clips[i].lengthMs
+        val c = VideoClip(uri = gapUri, name = "Adjustment", sourceDurationMs = MediaProbe.IMAGE_MAX_MS, endMs = len, isImage = true, hasAudio = false, volume = 0f, grade = GradeParams())
+        commit(p.copy(overlays = p.overlays + OverlayClip(clip = c, offsetMs = at, layer = TimelineOps.freeLayer(p, at, len), adjust = true)))
+        selection = Selection.Clip(c.id)
+        message = "Adjustment layer added over this shot. Anything you change under Colour or Look now affects everything below it. Drag its edges to cover more."
+    }
+
+    /** The clip's own sound on a track of its own. It stays in sync until you move it. */
+    fun detachSound() {
+        val p = project ?: return
+        val c = (selection as? Selection.Clip)?.let { s -> p.clips.firstOrNull { it.id == s.id } } ?: return
+        if (c.isImage || !c.hasAudio) { message = "This clip has no sound."; return }
+        if (c.volume <= 0.001f) { message = "This clip's sound is already off or detached."; return }
+        if (abs(c.speed - 1f) > 0.001f || c.hasRamp) { message = "Detach the sound before changing the speed: sound on its own track plays at normal speed."; return }
+        val a = AudioClip(uri = c.uri, name = "Sound of ${c.name.ifEmpty { "clip" }}", kind = AudioClip.KIND_VIDEO, sourceDurationMs = c.sourceDurationMs,
+            startMs = c.startMs, endMs = c.endMs, offsetMs = p.startMsOf(c.id) ?: 0L, volume = c.volume, link = c.id)
+        commit(p.mapClip(c.id) { it.copy(volume = 0f) }.let { it.copy(audio = it.audio + a) })
+        loadWave(a)
+        selection = Selection.Audio(a.id)
+    }
+
+    /** Waveform under a main clip. */
+    private fun loadClipWave(c: VideoClip) { if (!c.isImage && c.hasAudio && c.sourceDurationMs < 30 * 60_000L) loadWave(AudioClip(uri = c.uri, sourceDurationMs = c.sourceDurationMs)) }
+
+    // ---- compound clips and reverse (rendered in the background)
+
+    /** "Making the compound clip… 40%" while something is rendered; the editor waits. */
+    var bakeBusy by mutableStateOf<String?>(null)
+        private set
+    private var bakeJob: Job? = null
+    fun cancelBake() { bakeJob?.cancel() }
+    /** Tests: short side of rendered pieces (0 = as good as the originals). */
+    var testBakeShort = 0
+
+    private fun bake(what: String, block: suspend () -> Unit) {
+        if (bakeJob?.isActive == true || exporting) { message = "Wait until the current render is finished."; return }
+        pause(); bakeBusy = "$what…"
+        bakeJob = viewModelScope.launch {
+            try { releasePreview(); block() }
+            catch (e: kotlinx.coroutines.CancellationException) { message = "Stopped."; throw e }
+            catch (e: Throwable) { CrashLog.error("bake", e); message = "$what didn't work: ${e.message ?: e.javaClass.simpleName}" }
+            finally { bakeBusy = null; restorePreview() }
+        }
+    }
+
+    /** Renders what's inside a compound clip (once per version of it) and returns the file. */
+    private suspend fun bakeCompound(inner: Project, what: String): File {
+        val out = com.cineforge.app.engine.Bake.compoundFile(ctx, inner)
+        if (out.exists() && out.length() > 1024) return out
+        val real = TimelineOps.effective(inner)
+        // Its trackers and stabilisation may still be loading.
+        syncHolder(real)
+        for (i in 0 until 60) { if (trackLoading.isEmpty() && stabPending.isEmpty()) break; delay(100) }
+        syncHolder(real)
+        val snap = holder.snapshot()
+        project?.let { syncHolder(it) }
+        snap.hdrWhite = if (real.clips.firstOrNull { it.isHdr }?.colorTransfer == 6) 0.0203f else 0.265f
+        val short = if (testBakeShort > 0) testBakeShort else real.clips.filterNot { it.gap }.maxOfOrNull { minOf(it.width, it.height) }?.coerceIn(1080, 2160)?.let { it / 2 * 2 } ?: 1080
+        val mode = CompositionFactory.hdrMode(real, keepHdr = true)
+        suspend fun go(deep: Boolean) {
+            val comp = CompositionFactory.build(real, snap, short, mode, deep = deep) ?: error("nothing in it")
+            com.cineforge.app.engine.Bake.render(ctx, comp, out, com.cineforge.app.engine.Bake.bitrate(short), intra = false) { bakeBusy = "$what… $it%" }
+        }
+        try { go(true) } catch (e: ExportException) { CrashLog.error("bake", e); go(false) }
+        return out
+    }
+
+    private suspend fun compoundClip(inner: Project, f: File): VideoClip {
+        val u = Uri.fromFile(f)
+        val i = withContext(Dispatchers.IO) { MediaProbe.probe(ctx, u) } ?: error("the rendered file can't be read")
+        return VideoClip(uri = u.toString(), name = inner.name, sourceDurationMs = i.durationMs, endMs = minOf(i.durationMs, inner.totalMs()), width = i.width, height = i.height,
+            colorTransfer = i.colorTransfer, fps = i.fps, hasAudio = i.hasAudio, grade = GradeParams(), nest = inner.id)
+    }
+
+    /** The ticked clips (or the selected one) with everything standing over them become one clip. */
+    fun makeCompound() {
+        val p = project ?: return
+        val ids = picked.ifEmpty { setOfNotNull((selection as? Selection.Clip)?.id) }
+        val (inner, at, taken) = TimelineOps.compound(p, ids, "Compound ${p.nested.size + 1}") ?: run { message = "Tick at least one clip of the main track."; return }
+        bake("Making the compound clip") {
+            val c = compoundClip(inner, bakeCompound(inner, "Making the compound clip"))
+            val cur = project ?: return@bake
+            stopPicking()
+            commit(TimelineOps.insertCompound(cur, inner, at, taken, c))
+            selection = Selection.Clip(c.id)
+            loadThumbs(c); loadClipWave(c)
+            message = "Compound clip made. “Open” edits what's inside; “Break apart” puts the pieces back."
+        }
+    }
+
+    fun breakApart() {
+        val p = project ?: return
+        val c = selectedClip ?: return
+        commit(TimelineOps.uncompound(p, c.id) ?: return)
+        selection = Selection.None
+    }
+
+    private class Level(val p: Project, val undo: List<Project>, val redo: List<Project>, val at: Long)
+    private var outer by mutableStateOf<List<Level>>(emptyList())
+    /** Name of the film around the compound clip being edited, else null. */
+    val insideOf: String? get() = outer.lastOrNull()?.p?.name
+
+    /** The whole film as saved: the compound clip being edited put back into it. */
+    private fun rooted(p: Project): Project {
+        var q = p
+        for (l in outer.reversed()) q = l.p.copy(nested = l.p.nested.map { if (it.id == q.id) q else it }, updatedAt = System.currentTimeMillis())
+        return q
+    }
+
+    /** Edits what's inside the selected compound clip. */
+    fun openCompound() {
+        val p = project ?: return
+        val inner = p.nested.firstOrNull { it.id == selectedClip?.nest } ?: return
+        saveBlocking(); pause()
+        val at = positionMs
+        outer = outer + Level(p, undoStack.toList(), redoStack.toList(), at)
+        viewModelScope.launch { open(inner, inside = true) }
+    }
+
+    private fun leaveCompound() {
+        val inner = project ?: return
+        saveBlocking(); pause()
+        val l = outer.last()
+        outer = outer.dropLast(1)
+        val before = l.p.nested.firstOrNull { it.id == inner.id }
+        val changed = before != null && com.cineforge.app.engine.Bake.compoundFile(ctx, before) != com.cineforge.app.engine.Bake.compoundFile(ctx, inner)
+        // Emptied out: the compound clip goes too.
+        val back = if (inner.clips.isEmpty()) l.p.copy(clips = l.p.clips.filterNot { it.nest == inner.id }, nested = l.p.nested.filterNot { it.id == inner.id })
+            else l.p.copy(nested = l.p.nested.map { if (it.id == inner.id) inner else it })
+        viewModelScope.launch {
+            open(back, inside = outer.isNotEmpty())
+            undoStack.addAll(if (changed) l.undo + l.p else l.undo)
+            if (!changed) redoStack.addAll(l.redo)
+            updateUndoFlags()
+            if (compositionSet) seek(l.at) else positionMs = l.at
+        }
+    }
+
+    /** Compound clips whose insides changed (or whose file is gone) are rendered again. */
+    private fun refreshCompounds() {
+        val p = project ?: return
+        fun stale(c: VideoClip): Project? = p.nested.firstOrNull { it.id == c.nest }?.takeIf { inner ->
+            val f = com.cineforge.app.engine.Bake.compoundFile(ctx, inner)
+            c.uri != Uri.fromFile(f).toString() || !f.exists()
+        }
+        val todo = (p.clips + p.overlays.map { it.clip }).mapNotNull { stale(it) }.distinctBy { it.id }
+        if (todo.isEmpty()) return
+        bake("Updating compound clips") {
+            for (inner in todo) {
+                val n = compoundClip(inner, bakeCompound(inner, "Updating ${inner.name}"))
+                fun fresh(c: VideoClip) = if (c.nest != inner.id) c else c.copy(uri = n.uri, name = n.name, sourceDurationMs = n.sourceDurationMs, width = n.width, height = n.height, colorTransfer = n.colorTransfer, fps = n.fps, hasAudio = n.hasAudio,
+                    startMs = c.startMs.coerceAtMost(maxOf(0L, n.endMs - TimelineOps.MIN_MS)), endMs = if (c.endMs >= c.sourceDurationMs - 60) n.endMs else c.endMs.coerceAtMost(n.endMs))
+                val cur = project ?: return@bake
+                missingUris = missingUris - n.uri
+                commit(cur.copy(clips = cur.clips.map(::fresh), overlays = cur.overlays.map { it.copy(clip = fresh(it.clip)) }), undoable = false)
+                loadThumbs(n); loadClipWave(n)
+            }
+        }
+    }
+
+    /** [t] played from its end at [endUs]: the easing out of a key becomes, mirrored, the easing out of the one after it. */
+    private fun backwards(t: com.cineforge.app.engine.KeyTrack, endUs: Long): com.cineforge.app.engine.KeyTrack {
+        val E = com.cineforge.app.engine.Ease
+        val n = t.keys.size
+        return t.copy(keys = List(n) { j ->
+            val k = t.keys[n - 1 - j]; val from = t.keys[(n - 2 - j).coerceAtLeast(0)]
+            k.copy(tUs = (endUs - k.tUs).coerceAtLeast(0L), ease = when (from.ease) { E.IN -> E.OUT; E.OUT -> E.IN; else -> from.ease },
+                x1 = 1f - from.x2, y1 = 1f - from.y2, x2 = 1f - from.x1, y2 = 1f - from.y1)
+        }.distinctBy { it.tUs })
+    }
+
+    /** Plays the selected clip backwards (picture; its sound goes off). */
+    fun reverseSelected() {
+        val c = selectedClip ?: return
+        if (c.isImage) { message = "A photo looks the same backwards."; return }
+        bake("Reversing the clip") {
+            val out = File(com.cineforge.app.engine.Bake.dir(ctx), "r_${newId()}.mp4")
+            com.cineforge.app.engine.Bake.reverse(ctx, c, out) { bakeBusy = "Reversing the clip… $it%" }
+            val u = Uri.fromFile(out)
+            val i = withContext(Dispatchers.IO) { MediaProbe.probe(ctx, u) } ?: error("the reversed file can't be read")
+            val cur = project ?: return@bake
+            // Keyframes run backwards with the picture; things tracked on the old frames start fresh.
+            val lost = c.stab?.active == true || c.maskTracks.isNotEmpty() || c.powers != null || c.grade?.masks?.any { it.track != null } == true
+            commit(cur.mapClip(c.id) { cl -> cl.copy(uri = u.toString(), name = cl.name.removeSuffix(" (reversed)") + " (reversed)", startMs = 0L, endMs = i.durationMs, sourceDurationMs = i.durationMs,
+                width = i.width, height = i.height, colorTransfer = i.colorTransfer, fps = i.fps, hasAudio = false, volume = 0f, nest = null, stab = null, maskTracks = emptyList(), powers = null,
+                grade = cl.grade?.let { g -> g.copy(masks = g.masks.map { it.copy(track = null) }) },
+                keyframes = cl.keyframes.map { backwards(it, cl.endMs * 1000L) }) })
+            project?.findClip(c.id)?.let { loadThumbs(it) }
+            message = "The clip now plays backwards, without sound." + if (lost) " Stabilizing, tracking and powers need to be set again on it." else ""
+        }
     }
 
     // ---------------------------------------------------------------- test hooks (instrumented tests)
