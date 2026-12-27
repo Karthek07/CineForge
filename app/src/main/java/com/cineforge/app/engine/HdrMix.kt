@@ -57,7 +57,7 @@ class PictureEffect(private val holder: ParamsHolder, private val clip: VideoCli
 private class PictureProgram(private val ctx: Context, private val hdr: Boolean, private val holder: ParamsHolder, private val clip: VideoClip) : BaseGlShaderProgram(hdr, 1) {
     private fun pr(oes: Boolean) = GlProgram(PlaceFx.VERTEX, (if (oes) "#extension GL_OES_EGL_image_external : require\n" else "") + FS.replace("sampler2D uTex", if (oes) "samplerExternalOES uTex" else "sampler2D uTex"))
         .also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE) }
-    private var prog: GlProgram? = null; private var oes = false; private var w = 2; private var h = 2; private var shown = false
+    private var prog: GlProgram? = null; private var oes = false; private var w = 2; private var h = 2; private var shown = false; private var seen = false; private var missed = 0
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
         val sw = if (clip.width > 0) clip.width else 1920; val sh = if (clip.height > 0) clip.height else 1080; val k = minOf(1f, 4096f / max(sw, sh))
@@ -71,6 +71,8 @@ private class PictureProgram(private val ctx: Context, private val hdr: Boolean,
             val s = OverlaySources.getMedia(ctx, "main-${clip.id}", clip.uri, clip.isImage, clip.fps)
             val ok = s != null && runCatching { s.prepare(at) }.getOrDefault(false)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fb[0]); GLES20.glViewport(0, 0, w, h)
+            // A shot that never shows anything must not end up black in the film: stop, the export then goes on as standard video.
+            if (ok) seen = true else if (!seen && ++missed > 5) error("no picture from ${clip.name}")
             if (!ok) { if (!shown) com.cineforge.app.CrashLog.log("hdr-mix", "no picture for ${clip.name} at $at"); shown = true; GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT); return }
             if (prog == null || oes != s!!.oes) { prog?.delete(); oes = s!!.oes; prog = pr(oes) }
             val p = prog!!; p.use(); p.setSamplerTexIdUniform("uTex", s.texId, 0); p.setFloatsUniform("uTexMatrix", s.matrix)

@@ -141,7 +141,8 @@ class NewTest {
         val b = try { export("carrier_yes") } finally { com.cineforge.app.engine.HdrMix.testCarrier = null } ?: return done()
         check(abs(TestKit.durationMs(a) - TestKit.durationMs(b)) < 120, "same length ${TestKit.durationMs(a)} ${TestKit.durationMs(b)}")
         for (t in listOf(300L, 1500L, 2300L, 3300L)) { val d = TestKit.diff(f(a, t), f(b, t)); check(d < 6, "same picture at $t ms ($d)") }
-        TestKit.show(f(b, 1500), "carrier")
+        TestKit.show(f(b, 1500), "carrier"); TestKit.show(f(b, 3300), "carrier3"); TestKit.show(f(a, 3300), "carrier3a")
+        CrashLog.snapshot().lines().filter { it.contains("hdr-mix") || it.contains("second-picture") }.takeLast(6).forEach { TestKit.log("     $it") }
         val sa = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, Uri.fromFile(a).toString()); val sb = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, Uri.fromFile(b).toString())
         fun rms(s: com.cineforge.app.engine.AudioLab.Stereo?) = kotlin.math.sqrt((s?.l?.sumOf { (it * it).toDouble() } ?: 0.0) / (s?.size ?: 1).coerceAtLeast(1))
         check(abs(rms(sa) - rms(sb)) < 0.02, "same sound ${rms(sa)} ${rms(sb)}")
