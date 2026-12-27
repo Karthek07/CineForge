@@ -77,6 +77,8 @@ jobs:
           ./gradlew assembleDebug assembleDebugAndroidTest -Pemu --stacktrace
 
       - name: Run on an Android emulator
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
