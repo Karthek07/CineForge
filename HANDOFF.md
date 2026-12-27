@@ -634,3 +634,11 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - LiveMasks runs Segment Anything about 5×/s in exports (one picture encoding shared by all masks) and carries the raw shape
   with DIS optical flow in between (384 px, checked: mean residual > 9 → full model at once); every frame still gets its own
   edges (skyFinish / refine). The preview refreshes the full model every 0.6 s. CrashLog "live-mask" shows ms per frame.
+
+## v9.2.2 — project backup, 16-bit overlays
+- engine/Backup.kt: one .zip (projects/*.json with {files}/ and {media}/ paths, thumbs, the app's sidecar files, optional
+  originals). Home → ⋮ → Back up; Settings → Back up all / Restore a backup. Restores add new projects into
+  filesDir/restored/<stamp>; entry names are checked against path escapes. No keys or settings inside.
+- Overlays / titles: working pictures are 16-bit in deep exports (projects with overlays fell back to 8-bit before).
+- Test classes: BackupTest. TestKit counts LiveMasks.exported as export progress and prints PIC lines (base64) to the log.
+- Known: PowersTest "action trailer" fails on the test media (clips too short), not a regression.

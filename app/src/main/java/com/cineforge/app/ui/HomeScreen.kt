@@ -72,6 +72,15 @@ fun HomeScreen(vm: EditorViewModel) {
         if (uri != null) vm.createPhotoProject(uri)
     }
 
+    // Backup: what to include, then where to put it (null ids = every project).
+    var backupAsk by remember { mutableStateOf<Pair<List<String>?, String>?>(null) }
+    var backupMedia by remember { mutableStateOf(true) }
+    var backupIds by remember { mutableStateOf<List<String>?>(null) }
+    val backupTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u ->
+        if (u != null) vm.backup(u, backupIds, backupMedia)
+    }
+    val restoreFrom = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.restoreBackup(u) }
+
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding(),
@@ -152,6 +161,7 @@ fun HomeScreen(vm: EditorViewModel) {
                 onRename = { renaming = p },
                 onDuplicate = { vm.duplicateProject(p.id) },
                 onDelete = { deleting = p },
+                onBackup = { backupAsk = listOf(p.id) to p.name },
             )
         }
     }
@@ -172,7 +182,32 @@ fun HomeScreen(vm: EditorViewModel) {
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel", color = Muted) } },
         )
     }
-    if (showSettings) SettingsDialog(vm) { showSettings = false }
+    if (showSettings) SettingsDialog(vm, onBackup = { showSettings = false; backupAsk = null to "All projects" },
+        onRestore = { showSettings = false; restoreFrom.launch(arrayOf("application/zip", "application/octet-stream")) }) { showSettings = false }
+    backupAsk?.let { (ids, label) ->
+        fun go(media: Boolean) {
+            backupIds = ids; backupMedia = media; backupAsk = null
+            val name = label.replace(Regex("[^\\p{L}0-9 _-]"), "").trim().ifEmpty { "Project" }.replace(' ', '_')
+            backupTo.launch("Amarudu_backup_${name}_${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.zip")
+        }
+        AlertDialog(
+            onDismissRequest = { backupAsk = null },
+            containerColor = PanelBg,
+            title = { Text("Back up “$label”", color = White) },
+            text = { Text("With videos: a complete copy that opens on a new phone. It can be large.\n\nEdits only: small, but it needs the original videos to stay on this phone.", color = Muted) },
+            confirmButton = { TextButton(onClick = { go(true) }) { Text("With videos", color = White) } },
+            dismissButton = { TextButton(onClick = { go(false) }) { Text("Edits only", color = Muted) } },
+        )
+    }
+    vm.backupBusy?.let { b ->
+        AlertDialog(
+            onDismissRequest = { },
+            containerColor = PanelBg,
+            title = { Text(b, color = White) },
+            text = { Text("Keep Amarudu open until this is done.", color = Muted) },
+            confirmButton = { TextButton(onClick = { vm.cancelBackup() }) { Text("Cancel", color = White) } },
+        )
+    }
     if (showGallery) {
         GalleryScreen(
             title = "New project",
@@ -215,6 +250,7 @@ private fun ProjectCard(
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    onBackup: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Column {
@@ -248,6 +284,7 @@ private fun ProjectCard(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = ChipBg) {
                     DropdownMenuItem(text = { Text("Rename", color = White) }, onClick = { menu = false; onRename() })
                     DropdownMenuItem(text = { Text("Duplicate", color = White) }, onClick = { menu = false; onDuplicate() })
+                    DropdownMenuItem(text = { Text("Back up", color = White) }, onClick = { menu = false; onBackup() })
                     DropdownMenuItem(text = { Text("Delete", color = White) }, onClick = { menu = false; onDelete() })
                 }
             }
@@ -267,7 +304,7 @@ private fun relativeDate(t: Long): String {
 }
 
 @Composable
-private fun SettingsDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
+private fun SettingsDialog(vm: EditorViewModel, onBackup: () -> Unit, onRestore: () -> Unit, onDismiss: () -> Unit) {
     var key by remember { mutableStateOf(vm.freesoundKey) }
     var hf by remember { mutableStateOf(vm.hfToken) }
     AlertDialog(
@@ -298,6 +335,11 @@ private fun SettingsDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                     "Free: huggingface.co/settings/tokens → Create new token → Read.",
                     fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
                 )
+                Text("Projects", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 16.dp))
+                Row {
+                    TextButton(onClick = onBackup) { Text("Back up all", color = White) }
+                    TextButton(onClick = onRestore) { Text("Restore a backup", color = White) }
+                }
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val off = com.cineforge.app.NativeGuard.disabledList()
                 if (off.isNotEmpty()) {

@@ -388,6 +388,8 @@ private class OverlayCompositeProgram(
     deep: Boolean = false,
 ) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr || deep, /* texturePoolCapacity= */ 1) {
 
+    /** 16-bit working pictures (HDR, or the deep export): overlays keep the smoothness of the rest. */
+    private val hp = useHdr || deep
     private val prepOes: GlProgram
     private val prep2d: GlProgram
     private val morph: GlProgram
@@ -455,7 +457,7 @@ private class OverlayCompositeProgram(
             var showMatte = false
             for (ov in active) {
                 renderOverlay(ov, t) ?: continue
-                val target = acc[accI].also { it.ensure(outW, outH, useHdr) }
+                val target = acc[accI].also { it.ensure(outW, outH, hp) }
                 target.focus()
                 val matte = matteId == ov.o.id
                 composite(ov, bg, t, matte)
@@ -492,8 +494,8 @@ private class OverlayCompositeProgram(
         val sc = min(1f, 4096f / max(src.width, src.height))
         val sw = (src.width * sc).roundToInt().coerceAtLeast(2)
         val sh = (src.height * sc).roundToInt().coerceAtLeast(2)
-        srcA.ensure(sw, sh, useHdr) // float targets only in HDR (SDR context cannot render to RGBA16F)
-        srcB.ensure(sw, sh, useHdr)
+        srcA.ensure(sw, sh, hp) // float in HDR and in the 16-bit export
+        srcB.ensure(sw, sh, hp)
         val key = o.key?.takeIf { it.enabled }
         val refine = key != null && (key.choke != 0f || key.softness > 0.001f)
         srcA.focus()
@@ -541,7 +543,7 @@ private class OverlayCompositeProgram(
         }
 
         // ---- 2. one resample into the frame
-        placed.ensure(outW, outH, useHdr)
+        placed.ensure(outW, outH, hp)
         placed.focus()
         val tr = holder.transformAt(o.id, t)
         val edit = holder.cropEditClipId == o.id
@@ -587,13 +589,13 @@ private class OverlayCompositeProgram(
         // ---- 3. the overlay's own grade (on straight colour)
         lastGraded = false
         if (holder.clipParams.containsKey(o.id) && holder.matteOverlayId != o.id) {
-            unp.ensure(outW, outH, useHdr)
-            graded.ensure(outW, outH, useHdr)
+            unp.ensure(outW, outH, hp)
+            graded.ensure(outW, outH, hp)
             unp.focus()
             unpremul.use()
             unpremul.setSamplerTexIdUniform("uTex", placed.tex, 0)
             draw(unpremul)
-            val g = grades.getOrPut(o.id) { CineGradeShaderProgram(useHdr, holder, o.id, drawBars = false) }
+            val g = grades.getOrPut(o.id) { CineGradeShaderProgram(useHdr, holder, o.id, drawBars = false, highPrecision = hp) }
             g.configure(outW, outH)
             graded.focus()
             g.drawFrame(unp.tex, t)

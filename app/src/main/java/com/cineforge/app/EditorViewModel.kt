@@ -708,6 +708,59 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- backup
+    /** "Backing up… 40%" while a backup is written or restored, else null. */
+    var backupBusy by mutableStateOf<String?>(null)
+        private set
+    @Volatile private var backupCancel = false
+
+    fun cancelBackup() { backupCancel = true }
+
+    /** Writes the projects [ids] (null = all) to [to]; [withMedia] also copies the original videos, photos and music. */
+    fun backup(to: Uri, ids: List<String>?, withMedia: Boolean) {
+        if (backupBusy != null) return
+        backupCancel = false; backupBusy = "Backing up…"
+        saveBlocking()
+        viewModelScope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) {
+                    val list = ids?.mapNotNull { store.load(it) } ?: store.list()
+                    check(list.isNotEmpty()) { "there are no projects yet" }
+                    val out = ctx.contentResolver.openOutputStream(to, "wt") ?: error("the file can't be written")
+                    com.cineforge.app.engine.Backup.write(ctx, list, withMedia, out, { f -> backupBusy = "Backing up… ${(f * 100).toInt()}%" }) { backupCancel }
+                }
+                message = "Backed up ${r.projects} project${if (r.projects == 1) "" else "s"}." +
+                    (if (r.missing > 0) " ${r.missing} original file${if (r.missing == 1) " is" else "s are"} no longer on the phone and couldn't be included." else "") +
+                    (if (withMedia) "" else " It has your edits only: the original videos must stay on this phone.")
+            } catch (e: Throwable) {
+                withContext(Dispatchers.IO) { runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, to) } }
+                if (e !is com.cineforge.app.engine.Backup.Cancelled) { CrashLog.log("backup", e); message = "Couldn't finish the backup: ${e.message ?: e.javaClass.simpleName}" }
+            } finally { backupBusy = null }
+        }
+    }
+
+    /** Adds every project of a backup as a new project. */
+    fun restoreBackup(from: Uri) {
+        if (backupBusy != null) return
+        backupCancel = false; backupBusy = "Restoring…"
+        viewModelScope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) {
+                    val size = runCatching { ctx.contentResolver.openAssetFileDescriptor(from, "r")?.use { it.length } }.getOrNull() ?: 0L
+                    val input = ctx.contentResolver.openInputStream(from) ?: error("the file can't be opened")
+                    com.cineforge.app.engine.Backup.read(ctx, input, size, { f -> backupBusy = "Restoring… ${(f * 100).toInt()}%" }, { backupCancel }) { p, thumb ->
+                        store.save(p)
+                        thumb?.let { store.thumbFile(p.id).writeBytes(it) }
+                    }
+                }
+                refreshProjects()
+                message = "Restored ${r.projects} project${if (r.projects == 1) "" else "s"}. They're in your list, marked “restored”."
+            } catch (e: Throwable) {
+                if (e !is com.cineforge.app.engine.Backup.Cancelled) { CrashLog.log("backup", e); message = "Couldn't restore it: ${e.message ?: e.javaClass.simpleName}" }
+            } finally { backupBusy = null }
+        }
+    }
+
     fun setAspect(aspect: String) {
         val p = project ?: return
         commit(p.copy(aspect = aspect))
