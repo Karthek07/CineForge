@@ -39,6 +39,9 @@ class LiveMasks(private val ctx: Context) {
          * Live slots: 0..3 = the masks (AI types without a stored raster), 4..7 = their second parts
          * (Add / Subtract an AI subject, people or sky).
          */
+        /** Frames analysed by exports so far (progress for slow phones and tests). */
+        @Volatile var exported = 0L
+
         fun liveSlots(masks: List<Mask>): BooleanArray = BooleanArray(8) { k ->
             val m = masks.getOrNull(k % 4)
             if (m == null) false
@@ -80,7 +83,7 @@ class LiveMasks(private val ctx: Context) {
             size = N_EXPORT
             latest = compute(masks, bmp, boxes, ptsUs, N_EXPORT, true)
             bmp.recycle()
-            version++
+            version++; exported++
             return latest
         }
         val j = job
@@ -135,7 +138,7 @@ class LiveMasks(private val ctx: Context) {
             val moved = prev[k]?.let { p -> warp?.apply(p, n) }
             val cheap = moved != null && ptsUs - fullAt[k] in 0 until every
             fun shape(c: AiMasks.Coverage): FloatArray {
-                fullAt[k] = ptsUs
+                fullAt[k] = ptsUs; fulls++
                 val v = if (c.w == n && c.h == n) c.v else AiMasks.resize(c, n, n).v
                 // Ease from the carried shape to the new one, so a refresh never pops.
                 if (moved != null) for (i in v.indices) v[i] = v[i] * 0.65f + moved[i] * 0.35f
@@ -168,12 +171,14 @@ class LiveMasks(private val ctx: Context) {
         }
         warp?.release()
         spentMs += (System.nanoTime() - t0) / 1_000_000; frames++
-        if (export && (frames == 30L || frames % 200 == 0L)) com.cineforge.app.CrashLog.log("live-mask", "export masks: ${spentMs / frames} ms per frame")
+        if (export && (frames == 30L || frames % 100 == 0L)) com.cineforge.app.CrashLog.log("live-mask", "export masks: frame $frames, ${spentMs / frames} ms per frame, $fulls full passes")
         return out
     }
 
     private var spentMs = 0L
-    private var frames = 0L
+    var frames = 0L
+        private set
+    private var fulls = 0
 
     /** Moves a map from the last frame's positions to this frame's. */
     private class Warp(private val mx: Mat, private val my: Mat) {

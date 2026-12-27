@@ -71,13 +71,15 @@ object TestKit {
                 }).build().also { it.start(comp, f.absolutePath) }
         }
         val start = System.currentTimeMillis()
-        var lastP = -2; var lastChange = start
+        var lastMasks = -1L; var lastP = -2; var lastChange = start
         while (!done.await(15, TimeUnit.SECONDS)) {
             var p = -1
             main { val ph = androidx.media3.transformer.ProgressHolder(); if (t?.getProgress(ph) == Transformer.PROGRESS_STATE_AVAILABLE) p = ph.progress }
             val now = System.currentTimeMillis()
-            if (p != lastP) { lastP = p; lastChange = now }
-            log("     export $name: ${(now - start) / 1000}s, $p%")
+            val masks = com.cineforge.app.engine.LiveMasks.exported
+            // The muxer's progress comes in bursts; analysed frames count as progress too.
+            if (p != lastP || masks != lastMasks) { lastP = p; lastMasks = masks; lastChange = now }
+            log("     export $name: ${(now - start) / 1000}s, $p%, masks $masks")
             if (now - lastChange in 60_000L..75_000L) dumpThreads()
             if (now - lastChange > stuckSec * 1000L) { main { t?.cancel() }; error("export $name STUCK at $p% for ${stuckSec}s") }
             if (now - start > sec * 1000L) { main { t?.cancel() }; error("export $name too slow (${sec}s, at $p%)") }
