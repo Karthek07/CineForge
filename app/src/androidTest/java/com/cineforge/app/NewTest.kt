@@ -149,6 +149,30 @@ class NewTest {
         done()
     }
 
+    /** The app's own export: the first try is taken for stuck, the second must finish. */
+    @Test
+    fun h_restart() {
+        TestKit.log("== Export starts again ==")
+        open(TestKit.asset("person.mp4"))
+        TestKit.main { vm.testStall = true; vm.exportShortSide = 720; vm.exportH264 = true; vm.export() }
+        check(TestKit.waitFor(20) { vm.exporting }, "export runs"); check(TestKit.waitFor(500) { !vm.exporting }, "export ends")
+        val log = CrashLog.snapshot().lines().filter { it.contains("[export") }; log.takeLast(8).forEach { TestKit.log("     $it") }
+        check(log.any { it.contains("starting again (1)") }, "it started again"); TestKit.main { TestKit.log("     says ${vm.message}"); check(vm.message?.contains("fail", true) != true, "and finished") }
+        done()
+    }
+
+    /** The same shot as in g, but first on the timeline. */
+    @Test
+    fun i_carrierFirst() {
+        TestKit.log("== HDR mix, other order ==")
+        open(TestKit.asset("person.mp4"), TestKit.asset("take1.mp4")); SystemClock.sleep(6000)
+        com.cineforge.app.engine.HdrMix.testCarrier = TestKit.asset("black_sdr.mp4").toString()
+        val b = try { export("carrier_first") } finally { com.cineforge.app.engine.HdrMix.testCarrier = null } ?: return done()
+        TestKit.show(f(b, 700), "first_a"); TestKit.show(f(b, 2300), "first_b")
+        for (t in listOf(700L, 2300L)) { val p = f(b, t); var s = 0; for (x in 0 until 640 step 8) for (y in 0 until 360 step 8) s += Color.green(p.getPixel(x, y)); check(s / 3600 > 25, "picture at $t (${s / 3600})") }
+        done()
+    }
+
     @Test
     fun z_screens() {
         TestKit.log("== Screens ==")

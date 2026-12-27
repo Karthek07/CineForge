@@ -4368,6 +4368,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Tests: these cues instead of the suggested ones. */
     fun testCues(c: List<com.cineforge.app.engine.MovieSounds.Cue>) { soundCues = c }
 
+    /** Tests: the first try of an export counts as stuck. */
+    var testStall = false
+
     /** Tests: opens this tool's panel. */
     var testTool by mutableStateOf<String?>(null)
 
@@ -6311,13 +6314,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ph = ProgressHolder()
             var lastNotified = -1
-            // Nothing drawn and nothing written for 45 s: some decoder went silent. Starting over gets it going again.
+            // Nothing drawn and nothing written for 60 s: some decoder went silent. Starting over gets it going again.
             var sign = -1L; var alive = System.currentTimeMillis()
             while (exporting && transformer === t) {
                 val s = com.cineforge.app.engine.Pulse.count.get() * 1000L + com.cineforge.app.engine.LiveMasks.exported * 7L + exportProgress + out.length()
-                if (s != sign) { sign = s; alive = System.currentTimeMillis() }
-                else if (System.currentTimeMillis() - alive > 45_000L && tries < 3 && again != null) {
-                    CrashLog.log("export", "no progress for 45 s at $exportProgress%, starting again (${tries + 1})")
+                if (s != sign && !(testStall && tries == 0)) { sign = s; alive = System.currentTimeMillis() }
+                else if ((System.currentTimeMillis() - alive > 60_000L || testStall && tries == 0 && com.cineforge.app.engine.Pulse.count.get() > 5) && tries < 3 && again != null) {
+                    CrashLog.log("export", "no progress for 60 s at $exportProgress%, starting again (${tries + 1})")
                     val next = again()
                     if (next != null) { runCatching { t.cancel() }; transformer = null; out.delete(); runExport(p, next, bitrate, h264, fallback, again, tries + 1); return@launch }
                 }
