@@ -690,6 +690,10 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   TimelineOps.linkedTrim (called by commit) makes detached sound follow trims of its clip.
 - FIXED: GainProcessor asks `isUnityUntil` when a gain is exactly 1 and needs an end after the position. DuckGain returned the position
   itself, which froze playback and exports whenever "Duck" was on with music at 100 %. DuckGain now never returns exactly 1.
+- FIXED: background sound reading (waveforms, beats, speech) used several decoders at once and never gave up; a starved decoder could
+  hold an export still for ever (the old "time" / "music fit" stalls in the tests). Now one at a time (Waveform.ONE_AT_A_TIME), 5 s limit.
+- FIXED: VideoSource (second shot of a transition, overlay videos) flushed its decoder right after starting it, which loses the set-up
+  data on some decoders, and gave no picture past the last frame. It now holds the last frame.
 - Transition "Passing Person" (shader 30): the seam hides behind whoever crosses the first shot (LiveMasks PEOPLE).
 - `vm.note()` = short tip that goes away by itself; `message` = pop-up, for things that need reading.
 - Not done: keeping HDR when SDR clips or photos are mixed in (Media3 can't put SDR input into an HDR composition).
