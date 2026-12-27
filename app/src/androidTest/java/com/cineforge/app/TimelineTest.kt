@@ -178,12 +178,12 @@ class TimelineTest {
         TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(one, two), Project.ASPECT_16_9) }
         check(TestKit.waitFor(60) { vm.project?.clips?.size == 2 }, "project open")
         val dm = act.resources.displayMetrics; val dp = dm.density
-        TestKit.main { vm.setTimelineHeight(200f); vm.applyEdit(vm.project!!.copy(audio = listOf(AudioClip(uri = m.toString(), name = "Score", sourceDurationMs = 4000, endMs = 4000)))); vm.setCutSound(vm.project!!.clips[1].id, 1, 500, preview = false) }
+        TestKit.main { vm.setTimelineHeight(200f); vm.applyEdit(vm.project!!.copy(audio = listOf(AudioClip(uri = m.toString(), name = "Score", sourceDurationMs = 4000, endMs = 4000)))) }
         TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.mapIndexed { i, c -> if (i == 1) c.copy(startMs = 900) else c })); vm.setCutSound(vm.project!!.clips[1].id, 1, 500, preview = false) }
         SystemClock.sleep(3500); TestKit.show(screen(), "ui_cut", 420)
         TestKit.main { vm.clearSelection(); vm.seek(600); vm.update(com.cineforge.app.engine.GradeParams(lift = listOf(-0.08f, 0f, 0.08f, -0.05f), gain = listOf(0.1f, 0.02f, -0.12f, 0.12f), zoneExp = listOf(0f, 0.8f, 0f, -0.4f, 0f))) }; SystemClock.sleep(1500)
         fun tap(x: Float, yy: Float) { touch(listOf(x * dp to yy * dp)); SystemClock.sleep(2500) }
-        tap(183f, 606f); TestKit.show(screen(), "ui_colour", 420); tap(196f, 462f); TestKit.show(screen(), "ui_wheels", 420)
+        tap(231f, 606f); TestKit.show(screen(), "ui_colour", 420); tap(196f, 462f); TestKit.show(screen(), "ui_wheels", 420)
         val top = (dm.heightPixels / dp) - 396f + 22f
         tap(120f, top); TestKit.show(screen(), "ui_zones", 420); tap(200f, top); TestKit.show(screen(), "ui_skin", 420)
         TestKit.main { vm.closeProject(); act.finish() }

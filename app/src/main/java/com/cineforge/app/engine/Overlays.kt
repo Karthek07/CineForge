@@ -199,6 +199,10 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
     private var shownPts = Long.MIN_VALUE
     private var pendIdx = -1
     private var pendPts = 0L
+    private var fed = false
+    private var spoke = false
+    private val csd = ArrayList<java.nio.ByteBuffer>()
+    private var config = mutableListOf<java.nio.ByteBuffer>()
     private var inputEos = false
     private var outputEos = false
     private val info = MediaCodec.BufferInfo()
@@ -221,13 +225,16 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         val h = format.getInteger(MediaFormat.KEY_HEIGHT)
         if (rot % 180 != 0) { width = h; height = w } else { width = w; height = h }
         format.setInteger(MediaFormat.KEY_ROTATION, rot) // the decoder rotates into the surface
+        for (k in listOf("csd-0", "csd-1", "csd-2")) if (format.containsKey(k)) format.getByteBuffer(k)?.let { csd += it.duplicate() }
         codec = VideoFrames.openDecoder(format, surface)
     }
 
     private fun seek(tUs: Long) {
         if (pendIdx >= 0) { runCatching { codec.releaseOutputBuffer(pendIdx, false) }; pendIdx = -1 }
         ex.seekTo(tUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        codec.flush()
+        // Flushing a decoder that was only just started throws away its set-up data (SPS / PPS), and some then never
+        // give a picture. Nothing fed yet: nothing to flush. Fed but silent so far: hand it the set-up data again.
+        if (fed) { codec.flush(); if (!spoke) config = csd.toMutableList() }
         inputEos = false
         outputEos = false
     }
@@ -237,6 +244,8 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         val i = codec.dequeueInputBuffer(0)
         if (i < 0) return
         val buf = codec.getInputBuffer(i) ?: return
+        fed = true
+        config.removeFirstOrNull()?.let { c -> buf.clear(); buf.put(c.duplicate()); codec.queueInputBuffer(i, 0, c.remaining(), 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG); return }
         val n = ex.readSampleData(buf, 0)
         if (n < 0) {
             codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -279,6 +288,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
             if (outputEos) return shownPts != Long.MIN_VALUE
             feed()
             val o = codec.dequeueOutputBuffer(info, 4_000)
+            if (o >= 0 || o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) spoke = true
             if (o >= 0) {
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputEos = true
                 if (info.size > 0 || !outputEos) { pendIdx = o; pendPts = info.presentationTimeUs }

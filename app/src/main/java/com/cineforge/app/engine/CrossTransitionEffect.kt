@@ -212,7 +212,7 @@ private class CrossTransitionProgram(
     /** The other shot at source time [srcUs], framed and graded as it plays. Returns its texture or -1. */
     private fun renderOther(o: CrossOther, srcUs: Long, t: Long): Int {
         val src = OverlaySources.getMedia(context, "x|${o.clipId}", o.uri, o.isImage, o.fps) ?: return -1
-        if (runCatching { src.prepare(srcUs) }.getOrDefault(false) != true) return -1
+        if (runCatching { src.prepare(srcUs) }.onFailure { if (!told) com.cineforge.app.CrashLog.log("cross", it) }.getOrDefault(false) != true) return -1
 
         // 1. source → 2D texture in the working space (≤ 4096, ≤ 1920 in the live preview)
         val cap = if (holder.realtime) 1920f else 4096f
