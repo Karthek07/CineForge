@@ -50,7 +50,7 @@ object AutoGrade {
                 val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 16 }
                 ctx.contentResolver.openInputStream(Uri.parse(c.uri))?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }?.let { frames += it }
             } else {
-                val r = MediaMetadataRetriever()
+                val r = com.cineforge.app.engine.SafeRetriever()
                 try {
                     r.setDataSource(ctx, Uri.parse(c.uri))
                     for (k in 0 until 5) {
@@ -60,6 +60,7 @@ object AutoGrade {
                 } finally { runCatching { r.release() } }
             }
         } catch (e: Exception) { com.cineforge.app.CrashLog.log("autograde", e) }
+        com.cineforge.app.CrashLog.log("autograde", "${c.name}: ${frames.size} frames read")
         if (frames.isEmpty()) return null
         val hist = IntArray(256)
         var sr = 0.0; var sg = 0.0; var sb = 0.0; var sn = 0L

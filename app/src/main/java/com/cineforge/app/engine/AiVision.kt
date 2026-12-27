@@ -67,7 +67,7 @@ object AiVision {
         if (f.exists()) runCatching { return parse(f.readText()) }
         val out = ArrayList<Moment>()
         if (c.isImage) return out
-        val r = MediaMetadataRetriever()
+        val r = com.cineforge.app.engine.SafeRetriever()
         try {
             r.setDataSource(ctx, Uri.parse(c.uri))
             val step = 1500L
@@ -95,7 +95,7 @@ object AiVision {
     /** Times (source ms) where the shot changes: colour-histogram jumps, refined to ~1/16 s. */
     fun sceneCuts(ctx: Context, c: VideoClip, progress: (Float) -> Unit): List<Long> {
         if (c.isImage) return emptyList()
-        val r = MediaMetadataRetriever()
+        val r = com.cineforge.app.engine.SafeRetriever()
         val cuts = ArrayList<Long>()
         try {
             r.setDataSource(ctx, Uri.parse(c.uri))
@@ -135,7 +135,7 @@ object AiVision {
     fun subjectPath(ctx: Context, c: VideoClip, progress: (Float) -> Unit): List<Triple<Long, Float, Float>> {
         val raw = ArrayList<Triple<Long, Float, Float>>()
         if (c.isImage) return raw
-        val r = MediaMetadataRetriever()
+        val r = com.cineforge.app.engine.SafeRetriever()
         try {
             r.setDataSource(ctx, Uri.parse(c.uri))
             val step = 500L

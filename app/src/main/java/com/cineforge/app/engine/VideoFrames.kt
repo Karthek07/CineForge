@@ -63,6 +63,24 @@ object VideoFrames {
      * Calls [onFrame] for every frame with startUs ≤ pts ≤ endUs, in decode order. The callback
      * owns the Mat (release it or keep it).
      */
+    /** One frame near [timeUs] (top row first, ARGB), from the app's own decoder; null if it can't be read. */
+    fun frameAt(context: Context, uri: Uri, timeUs: Long, longSide: Int): android.graphics.Bitmap? {
+        if (!runCatching { org.opencv.android.OpenCVLoader.initLocal() }.getOrDefault(false)) return null
+        var got: android.graphics.Bitmap? = null
+        runCatching {
+            decode(context, uri, timeUs, timeUs + 150_000L, longSide.coerceIn(16, 3840), color = true, isCancelled = { got != null }) { _, m ->
+                if (got == null) {
+                    val rgba = Mat(); org.opencv.imgproc.Imgproc.cvtColor(m, rgba, org.opencv.imgproc.Imgproc.COLOR_BGR2RGBA)
+                    got = android.graphics.Bitmap.createBitmap(rgba.cols(), rgba.rows(), android.graphics.Bitmap.Config.ARGB_8888).also { org.opencv.android.Utils.matToBitmap(rgba, it) }
+                    rgba.release()
+                }
+                m.release()
+            }
+        }
+        if (got == null && timeUs > 0) return frameAt(context, uri, (timeUs - 500_000L).coerceAtLeast(0L), longSide).takeIf { timeUs > 500_000L }
+        return got
+    }
+
     fun decode(
         context: Context,
         uri: Uri,

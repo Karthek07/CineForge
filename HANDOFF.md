@@ -595,3 +595,9 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   engine is switched off and its fallback used (subject → people model; thumbs → own MediaCodec decoder via VideoFrames).
   Settings shows "Safe mode …" with "Turn it back on". Home shows the VM message.
 - Tombstone parser: reports name the crashed thread, signal, fault address and its frames.
+
+## v9.1.4 — SafeRetriever (frames from 4K HDR clips on Android 17)
+- User: no timeline thumbnails and Auto grade "not working" → MediaMetadataRetriever returns nothing for their 4K59 HDR
+  clips. engine/SafeRetriever (drop-in subclass, used at all 18 call sites) falls back to VideoFrames.frameAt (own
+  MediaCodec decoder) when the system reader returns null or is switched off by NativeGuard.
+- Auto grade reports clips it couldn't read instead of silently changing nothing.

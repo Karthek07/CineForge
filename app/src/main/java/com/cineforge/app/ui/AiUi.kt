@@ -63,7 +63,7 @@ fun ShotFinderPanel(vm: EditorViewModel) {
                         val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, uri, m.ms) {
                             value = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    val r = android.media.MediaMetadataRetriever()
+                                    val r = com.cineforge.app.engine.SafeRetriever()
                                     try { r.setDataSource(ctx, android.net.Uri.parse(uri)); r.getScaledFrameAtTime(m.ms * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)?.asImageBitmap() }
                                     finally { runCatching { r.release() } }
                                 }.getOrNull()

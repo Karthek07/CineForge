@@ -40,7 +40,7 @@ object MediaProbe {
             runCatching { context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } }
             return MediaInfo(IMAGE_MAX_MS, opts.outWidth, opts.outHeight, 0, 30f, name, isImage = true, hasAudio = false, hasVideo = true)
         }
-        val r = MediaMetadataRetriever()
+        val r = com.cineforge.app.engine.SafeRetriever()
         return try {
             r.setDataSource(context, uri)
             val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
@@ -99,7 +99,7 @@ object MediaProbe {
     }
 
     private fun framesSystem(context: Context, uri: Uri, durationMs: Long, count: Int, size: Int): List<Bitmap> {
-        val r = MediaMetadataRetriever()
+        val r = com.cineforge.app.engine.SafeRetriever()
         return try {
             r.setDataSource(context, uri)
             (0 until count).mapNotNull { i ->

@@ -19,7 +19,7 @@ object ColorMatch {
         val acc = DoubleArray(6); var n = 0L
         val sum = DoubleArray(3); val sq = DoubleArray(3)
         if (c.isImage) return null
-        val r = MediaMetadataRetriever()
+        val r = com.cineforge.app.engine.SafeRetriever()
         try {
             r.setDataSource(ctx, Uri.parse(c.uri))
             for (k in 0 until 5) {

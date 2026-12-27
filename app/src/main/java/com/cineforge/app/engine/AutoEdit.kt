@@ -26,7 +26,7 @@ object AutoEdit {
         val n = (c.sourceDurationMs / STEP_MS).toInt().coerceIn(1, 1200)
         val out = FloatArray(n)
         if (c.isImage) { out.fill(0.6f); scores[c.uri] = out; return out }
-        val r = MediaMetadataRetriever()
+        val r = com.cineforge.app.engine.SafeRetriever()
         try {
             r.setDataSource(ctx, Uri.parse(c.uri))
             var prev: IntArray? = null

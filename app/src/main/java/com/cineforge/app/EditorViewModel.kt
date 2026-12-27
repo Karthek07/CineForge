@@ -2197,7 +2197,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val c = p.clips.firstOrNull { playheadInside(it) && !it.isImage }
                 (if (c != null) {
                     val st = p.startMsOf(c.id) ?: 0L
-                    val r = android.media.MediaMetadataRetriever()
+                    val r = com.cineforge.app.engine.SafeRetriever()
                     try {
                         r.setDataSource(ctx, Uri.parse(c.uri))
                         r.getScaledFrameAtTime(c.sourceUsAt((positionMs - st).coerceIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST, 640, 360)
@@ -3058,7 +3058,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                             d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
                         }
                     } else {
-                        val r = android.media.MediaMetadataRetriever()
+                        val r = com.cineforge.app.engine.SafeRetriever()
                         try {
                             r.setDataSource(ctx, Uri.parse(o.clip.uri))
                             r.getScaledFrameAtTime(srcUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 1280, 1280)
@@ -3626,7 +3626,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (fresh && powerTarget != 0 && tapSrc != null) {
                     powerBusy = "Finding what you tapped…"
                     val f = withContext(Dispatchers.Default) {
-                        val r = android.media.MediaMetadataRetriever()
+                        val r = com.cineforge.app.engine.SafeRetriever()
                         val bmp = try {
                             r.setDataSource(ctx, Uri.parse(c.uri))
                             val sw = if (c.width > 0) c.width else 1920; val sh = if (c.height > 0) c.height else 1080
@@ -3657,7 +3657,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     powerBusy = "Freezing the moment…"
                     val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
                     val files = withContext(Dispatchers.Default) {
-                        val r = android.media.MediaMetadataRetriever()
+                        val r = com.cineforge.app.engine.SafeRetriever()
                         val bmp = try {
                             r.setDataSource(ctx, Uri.parse(c.uri))
                             val sw = if (c.width > 0) c.width else 1920; val sh = if (c.height > 0) c.height else 1080
@@ -4003,7 +4003,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val f = withContext(Dispatchers.IO) {
                 runCatching {
-                    val r = android.media.MediaMetadataRetriever()
+                    val r = com.cineforge.app.engine.SafeRetriever()
                     try {
                         r.setDataSource(ctx, Uri.parse(c.uri))
                         // At most 4K wide: an 8K frame would not fit in memory, and the freeze is pushed in anyway.
@@ -4097,7 +4097,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val res = withContext(Dispatchers.Default) {
                     check(org.opencv.android.OpenCVLoader.initLocal())
-                    val r = android.media.MediaMetadataRetriever()
+                    val r = com.cineforge.app.engine.SafeRetriever()
                     try {
                         r.setDataSource(ctx, Uri.parse(c.uri))
                         val sw0 = if (c.width > 0) c.width else 1920; val sh0 = if (c.height > 0) c.height else 1080
@@ -4234,6 +4234,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     shotCache[shotKey(c)] = withContext(Dispatchers.IO) { com.cineforge.app.engine.AutoGrade.analyze(ctx, c) }
                 }
                 val cur = project ?: return
+                val unread = cur.clips.count { shotCache[shotKey(it)] == null }
+                todo.filter { shotCache[shotKey(it)] == null }.forEach { shotCache.remove(shotKey(it)) }   // try again next time
+                if (unread == cur.clips.size) { message = "Couldn't read your clips to measure them. Please share diagnostics (Settings)."; CrashLog.log("autograde", "no frames from ${cur.clips.size} clips"); return }
                 val scenes = HashMap<String, com.cineforge.app.engine.AutoGrade.Scene>()
                 val clips = cur.clips.map { c ->
                     val s = shotCache[shotKey(c)] ?: return@map c
@@ -4252,7 +4255,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 autoScenes = scenes
                 val nNight = scenes.values.count { it == com.cineforge.app.engine.AutoGrade.Scene.NIGHT }
                 val nGold = scenes.values.count { it == com.cineforge.app.engine.AutoGrade.Scene.GOLDEN }
-                message = "${genre.label} grade on ${clips.size} clips" + (if (nNight + nGold > 0) " ($nGold golden hour, $nNight night shots adapted)" else "") + ". Undo to go back."
+                message = "${genre.label} grade on ${clips.size - unread} clips" + (if (nNight + nGold > 0) " ($nGold golden hour, $nNight night shots adapted)" else "") +
+                    (if (unread > 0) " ($unread couldn't be read)" else "") + ". Undo to go back."
             }
     }
 
@@ -5921,7 +5925,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val (f, w, h) = withContext(Dispatchers.Default) {
-                    val r = android.media.MediaMetadataRetriever()
+                    val r = com.cineforge.app.engine.SafeRetriever()
                     try {
                         r.setDataSource(ctx, Uri.parse(c.uri))
                         val sw = if (c.width > 0) c.width else 1920; val sh = if (c.height > 0) c.height else 1080

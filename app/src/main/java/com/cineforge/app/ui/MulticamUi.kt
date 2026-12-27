@@ -106,7 +106,7 @@ fun MulticamPanel(vm: EditorViewModel) {
                         if (vm.isPlaying && value != null) return@produceState
                         value = if (!has) null else withContext(Dispatchers.IO) {
                             runCatching {
-                                val r = android.media.MediaMetadataRetriever()
+                                val r = com.cineforge.app.engine.SafeRetriever()
                                 try { r.setDataSource(ctx, android.net.Uri.parse(a.uri)); r.getScaledFrameAtTime(local * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)?.asImageBitmap() }
                                 finally { runCatching { r.release() } }
                             }.getOrNull()

@@ -213,7 +213,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         ex.selectTrack(track)
         val format = ex.getTrackFormat(track)
         val rot = if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION) else {
-            val r = MediaMetadataRetriever()
+            val r = com.cineforge.app.engine.SafeRetriever()
             try { r.setDataSource(context, uri); r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0 }
             catch (e: Exception) { 0 } finally { r.release() }
         }
