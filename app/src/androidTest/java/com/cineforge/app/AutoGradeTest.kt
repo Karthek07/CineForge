@@ -20,6 +20,10 @@ class AutoGradeTest {
         TestKit.main { vm.createProject(listOf(u1, u2), Project.ASPECT_16_9) }
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 2 })
         val problems = ArrayList<String>()
+        // The fallback frame reader (used when Android's reader fails on 4K HDR clips).
+        val fb = com.cineforge.app.engine.VideoFrames.frameAt(TestKit.ctx, u1, 1_000_000L, 480)
+        TestKit.log("${if (fb != null) "OK  " else "FAIL"} own frame reader: ${fb?.width}x${fb?.height}")
+        if (fb == null) problems += "own frame reader returned nothing"
         for (g in com.cineforge.app.engine.AutoGrade.Genre.entries) {
             TestKit.main { vm.testClearMessage(); vm.autoGrade(g, 0.8f, false, true) }
             Thread.sleep(300)
