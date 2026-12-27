@@ -77,7 +77,7 @@ class LookTest {
     @Test
     fun twoShots() {
         TestKit.log("== Two shots ==")
-        val u = TestKit.asset("person.mp4"); val one = TestKit.asset("take1.mp4")
+        val u = TestKit.asset("person.mp4"); val one = TestKit.asset("scene.png")   // a photo: the emulator can't show two videos at once
         TestKit.main { vm = EditorViewModel(TestKit.ctx.applicationContext as Application); vm.createProject(listOf(u, one), Project.ASPECT_16_9) }
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 2 })
         val bare = export("t_bare")

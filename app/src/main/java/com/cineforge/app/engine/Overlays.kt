@@ -229,8 +229,13 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         codec = VideoFrames.openDecoder(format, surface)
     }
 
+    private var lastIdx = -1
+    private var lastPts = 0L
+    private fun dropLast() { if (lastIdx >= 0) { runCatching { codec.releaseOutputBuffer(lastIdx, false) }; lastIdx = -1 } }
+
     private fun seek(tUs: Long) {
         if (pendIdx >= 0) { runCatching { codec.releaseOutputBuffer(pendIdx, false) }; pendIdx = -1 }
+        dropLast()
         ex.seekTo(tUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         // Flushing a decoder that was only just started throws away its set-up data (SPS / PPS), and some then never
         // give a picture. Nothing fed yet: nothing to flush. Fed but silent so far: hand it the set-up data again.
@@ -276,8 +281,10 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         while (SystemClock.uptimeMillis() < deadline) {
             if (pendIdx >= 0) {
                 if (pendPts < srcUs - halfUs) {
-                    codec.releaseOutputBuffer(pendIdx, false); pendIdx = -1; continue
+                    // Too early, but maybe the last one there is: kept until a later one arrives.
+                    dropLast(); lastIdx = pendIdx; lastPts = pendPts; pendIdx = -1; continue
                 }
+                dropLast()
                 if (pendPts <= srcUs + halfUs) {
                     val i = pendIdx; pendIdx = -1
                     latch(i, pendPts)
@@ -285,7 +292,11 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
                 }
                 return shownPts != Long.MIN_VALUE // the next frame is still ahead: keep showing this one
             }
-            if (outputEos) return shownPts != Long.MIN_VALUE
+            if (outputEos) {
+                // Asked for a moment after the last frame: hold the last frame.
+                if (lastIdx >= 0) { val i = lastIdx; lastIdx = -1; latch(i, lastPts) }
+                return shownPts != Long.MIN_VALUE
+            }
             feed()
             val o = codec.dequeueOutputBuffer(info, 4_000)
             if (o >= 0 || o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) spoke = true
