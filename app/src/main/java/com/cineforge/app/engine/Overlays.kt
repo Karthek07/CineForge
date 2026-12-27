@@ -200,6 +200,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
     private var pendIdx = -1
     private var pendPts = 0L
     private var fed = false
+    private var told = 0
     private var spoke = false
     private val csd = ArrayList<java.nio.ByteBuffer>()
     private var config = mutableListOf<java.nio.ByteBuffer>()
@@ -272,6 +273,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         }
         st.updateTexImage()
         st.getTransformMatrix(matrix)
+        if (HdrMix.testCarrier != null && told++ < 14) com.cineforge.app.CrashLog.log("second-picture", "${codec.name} shows $pts, stamp ${st.timestamp / 1000}, matrix ${matrix[0]} ${matrix[5]} ${matrix[12]} ${matrix[13]}")
         shownPts = pts
     }
 

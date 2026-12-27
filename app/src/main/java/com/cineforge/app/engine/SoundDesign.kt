@@ -44,7 +44,7 @@ object SoundDesign {
 
     private fun analyzeNow(ctx: Context, uri: String): FloatArray? {
         val ex = MediaExtractor()
-        var codec: MediaCodec? = null
+        var codec: Pcm.Decoder? = null
         try {
             ex.setDataSource(ctx, Uri.parse(uri), null)
             val track = Pcm.track(ex) ?: return null
@@ -53,9 +53,8 @@ object SoundDesign {
             val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
             val n = ((durUs / STEP_US) + 2).toInt().coerceIn(1, 200_000)
             val sum = DoubleArray(n); val cnt = IntArray(n)
-            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            val dec = Pcm.Decoder(fmt).also { codec = it }
             var alive = System.currentTimeMillis()
-            dec.configure(fmt, null, null, 0)
             dec.start()
             val info = MediaCodec.BufferInfo()
             var inDone = false; var outDone = false
@@ -212,16 +211,16 @@ object SoundDesign {
 
     private fun decodeMonoNow(ctx: Context, uri: String, maxSec: Int): Pair<FloatArray, Int>? {
         val ex = MediaExtractor()
-        var codec: MediaCodec? = null
+        var codec: Pcm.Decoder? = null
         try {
             ex.setDataSource(ctx, Uri.parse(uri), null)
             val track = Pcm.track(ex) ?: return null
             val fmt = ex.getTrackFormat(track)
             ex.selectTrack(track)
             var enc = Pcm.encoding(fmt); var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            val dec = Pcm.Decoder(fmt).also { codec = it }
             var alive = System.currentTimeMillis()
-            dec.configure(fmt, null, null, 0); dec.start()
+            dec.start()
             val outRate = 11025
             var buf = FloatArray(outRate * 60); var n = 0
             var acc = 0f; var accN = 0; var phase = 0.0

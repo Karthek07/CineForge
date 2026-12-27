@@ -43,7 +43,7 @@ object Waveform {
 
     private fun decodeNow(context: Context, uri: Uri): FloatArray? {
         val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
+        var codec: P.Decoder? = null
         try {
             extractor.setDataSource(context, uri, null)
             var track = -1
@@ -64,8 +64,7 @@ object Waveform {
             val peaks = FloatArray(bucketCount)
             val samplesPerBucket = max(1, sampleRate / PER_SECOND)
 
-            codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
+            codec = P.Decoder(format)
             codec.start()
             val info = MediaCodec.BufferInfo()
             var inputDone = false

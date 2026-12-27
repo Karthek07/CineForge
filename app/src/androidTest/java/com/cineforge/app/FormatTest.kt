@@ -48,7 +48,7 @@ class FormatTest {
         open(*u); SystemClock.sleep(5000)
         com.cineforge.app.engine.HdrMix.testCarrier = TestKit.asset("black_sdr.mp4").toString()
         return try { export(name) } finally { com.cineforge.app.engine.HdrMix.testCarrier = null
-            CrashLog.snapshot().lines().filter { it.contains("hdr-mix") || it.contains("second-picture") || it.contains("latch") }.takeLast(8).forEach { TestKit.log("     ${it.take(220)}") } }
+            CrashLog.snapshot().lines().filter { it.contains("hdr-mix") || it.contains("second-picture") || it.contains("latch") }.takeLast(40).forEach { TestKit.log("     ${it.take(220)}") } }
     }
     private fun mean(b: Bitmap): Int { var s = 0L; var n = 0; for (y in 0 until b.height step 6) for (x in 0 until b.width step 6) { s += Color.green(b.getPixel(x, y)); n++ }; return (s / n).toInt() }
 
@@ -86,7 +86,7 @@ class FormatTest {
         for ((n, l) in listOf("photo_video" to listOf(ph, v2), "video_photo_video" to listOf(v2, ph, v1), "three" to listOf(v1, ph, v2))) {
             val x = carried("order_$n", *l.toTypedArray()) ?: continue; var t = 0L; val m = ArrayList<Int>()
             var lens = listOf<Long>(); TestKit.main { lens = vm.project!!.clips.map { it.lengthMs } }
-            for (q in lens) { m += mean(f(x, t + q / 2)); t += q }
+            for (q in lens) { for (k in 1..5) m += mean(f(x, t + q * k / 6)); t += q }
             check(m.all { it > 25 }, "$n $m")
         }
         done()

@@ -33,8 +33,8 @@ object AudioLab {
             if (fromUs > 0) ex.seekTo(fromUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var enc = Pcm.encoding(fmt)
-            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
-            dec.configure(fmt, null, null, 0); dec.start()
+            val dec = Pcm.Decoder(fmt)
+            dec.start()
             val cap = RATE * maxSec
             var l = FloatArray(RATE * 30); var r = FloatArray(RATE * 30); var n = 0
             var pos = 0.0          // output position in input-sample units
@@ -86,7 +86,7 @@ object AudioLab {
             dec.stop(); dec.release()
             return Stereo(l.copyOf(n), r.copyOf(n))
         } catch (e: Exception) {
-            com.cineforge.app.CrashLog.log("audiolab", e)
+            com.cineforge.app.CrashLog.log("audiolab", e); android.util.Log.w("Amarudu", "sound", e)
             return null
         } finally { ex.release() }
     }

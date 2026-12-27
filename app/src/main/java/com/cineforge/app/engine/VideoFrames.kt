@@ -33,11 +33,10 @@ object VideoFrames {
      */
     fun openDecoder(format: MediaFormat, surface: android.view.Surface?): MediaCodec {
         val mime = format.getString(MediaFormat.KEY_MIME)!!
-        val first = runCatching {
-            MediaCodec.createDecoderByType(mime).also { c ->
-                try { c.configure(format, surface, null, 0); c.start() } catch (e: Exception) { c.release(); throw e }
-            }
-        }
+        // The system's default decoder for the type may not know this profile (10 bit): ask for one that does.
+        val fits = runCatching { android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).findDecoderForFormat(MediaFormat(format).apply { removeKey(MediaFormat.KEY_FRAME_RATE); removeKey(MediaFormat.KEY_ROTATION) }) }.getOrNull()
+        fun open(make: () -> MediaCodec) = make().also { c -> try { c.configure(format, surface, null, 0); c.start() } catch (e: Exception) { c.release(); throw e } }
+        val first = (if (fits != null) runCatching { open { MediaCodec.createByCodecName(fits) } } else null)?.takeIf { it.isSuccess } ?: runCatching { open { MediaCodec.createDecoderByType(mime) } }
         first.getOrNull()?.let { return it }
         if (mime != MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION) throw first.exceptionOrNull()!!
         val profile = if (format.containsKey(MediaFormat.KEY_PROFILE)) format.getInteger(MediaFormat.KEY_PROFILE) else 0

@@ -4,7 +4,9 @@ import android.media.AudioFormat
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaCodec
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** Uncompressed sound as decoders hand it over: 8, 16, 24 or 32 bit, or float. */
 object Pcm {
@@ -27,5 +29,26 @@ object Pcm {
         if (all.size < 2) return all.firstOrNull()
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         return all.firstOrNull { t -> val f = ex.getTrackFormat(t); f.getString(MediaFormat.KEY_MIME) == "audio/raw" || runCatching { list.findDecoderForFormat(f) }.getOrNull() != null } ?: all.first()
+    }
+
+    /**
+     * A sound decoder with MediaCodec's own calls. Uncompressed sound needs no decoding and phones refuse some of its
+     * kinds (24 bit), so it is passed straight through.
+     */
+    class Decoder(private val fmt: MediaFormat) {
+        private val c: MediaCodec? = if (fmt.getString(MediaFormat.KEY_MIME) == "audio/raw") null else MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+        private val big = c == null && fmt.containsKey("pcm-big-endian") && fmt.getInteger("pcm-big-endian") == 1
+        private var buf = ByteBuffer.allocateDirect(if (c != null) 0 else 1 shl 20).order(ByteOrder.LITTLE_ENDIAN); private var full = false; private var size = 0; private var t = 0L; private var fl = 0
+        val outputFormat: MediaFormat get() = c?.outputFormat ?: fmt
+        fun start() { c?.configure(fmt, null, null, 0); c?.start() }
+        fun dequeueInputBuffer(us: Long): Int = c?.dequeueInputBuffer(us) ?: if (full) -1 else 0
+        fun getInputBuffer(i: Int): ByteBuffer? = if (c != null) c.getInputBuffer(i) else buf.also { it.clear() }
+        fun queueInputBuffer(i: Int, off: Int, n: Int, us: Long, flags: Int) { if (c != null) c.queueInputBuffer(i, off, n, us, flags) else { full = true; size = n; t = us; fl = flags; if (big) swap(n) } }
+        fun dequeueOutputBuffer(info: MediaCodec.BufferInfo, us: Long): Int { if (c != null) return c.dequeueOutputBuffer(info, us); if (!full) return MediaCodec.INFO_TRY_AGAIN_LATER; info.set(0, size, t, fl); return 0 }
+        fun getOutputBuffer(i: Int): ByteBuffer? = if (c != null) c.getOutputBuffer(i) else buf.also { it.clear() }
+        fun releaseOutputBuffer(i: Int, show: Boolean) { if (c != null) c.releaseOutputBuffer(i, show) else full = false }
+        fun stop() { c?.stop() }
+        fun release() { c?.release() }
+        private fun swap(n: Int) { val k = bytes(encoding(fmt)); if (k < 2) return; var p = 0; while (p + k <= n) { for (j in 0 until k / 2) { val a = buf.get(p + j); buf.put(p + j, buf.get(p + k - 1 - j)); buf.put(p + k - 1 - j, a) }; p += k } }
     }
 }
