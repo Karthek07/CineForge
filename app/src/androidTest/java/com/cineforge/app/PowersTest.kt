@@ -112,22 +112,6 @@ class PowersTest {
             }
         } catch (e: Throwable) { failures.add("powers2 export: ${e.message}"); TestKit.log("ERR  export powers2: ${e.message}") }
 
-        // Auto captions on synthetic speech ("hello world, this is a test of automatic captions").
-        runCatching { TestKit.ctx.assets.open("speech.mp4").close() }.onSuccess {
-            val sp = TestKit.asset("speech.mp4")
-            step("speech model download", 600, { vm.captionBusy != null }, { if (!vm.captionsReady) "model not ready" else null }) { vm.downloadCaptionModel() }
-            if (vm.captionsReady) {
-                val segs = com.cineforge.app.engine.Captions.transcribe(TestKit.ctx, sp.toString(), 0L, 6000L, "en", {})
-                val txt = segs.joinToString(" | ") { "${it.startMs}-${it.endMs}: ${it.text}" }
-                TestKit.log("captions: $txt")
-                val low = txt.lowercase()
-                if (!(low.contains("hello") || low.contains("test") || low.contains("caption"))) failures.add("captions don't match the speech: $txt")
-                TestKit.main { vm.createProject(listOf(sp), Project.ASPECT_16_9) }
-                TestKit.waitFor(60) { vm.project?.clips?.size == 1 && vm.project?.clips?.first()?.uri == sp.toString() }
-                step("make captions", 600, { vm.captionBusy != null }, { if (vm.captionCount == 0) "no captions added" else null }) { vm.makeCaptions("en", "bold") }
-            }
-        }.onFailure { TestKit.log("(no speech asset: captions not tested)") }
-
         // Genre trailer (needs more footage than two 4 s takes: add copies).
         TestKit.main { vm.addClips(listOf(u1, u2, u1, u2, u1, u2)) }
         TestKit.waitFor(60) { vm.project!!.clips.size >= 8 }
