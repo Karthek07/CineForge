@@ -113,7 +113,7 @@ private fun tracksOf(p: Project, lanes: Map<String, Int>): List<Track> {
 }
 
 /** What a finger touched. */
-private class Hit(val id: String, val kind: Int, val at: Long, val len: Long, val edge: TimelineOps.Side?)
+private class Piece(val id: String, val kind: Int, val at: Long, val len: Long, val edge: TimelineOps.Side?)
 
 /** A piece lifted by a long press: where it would land. */
 private class Lift(val id: String, val kind: Int, val len: Long, val at: Long, val track: Int, val y: Float, val cut: Long?, val fresh: Boolean)
@@ -279,22 +279,22 @@ private class Touch(val vm: EditorViewModel, val p: Project, val tracks: List<Tr
     fun ms(x: Float, at: Double) = (at + (x - half) / px).toLong()
     fun track(y: Float) = tracks.firstOrNull { y >= it.top * dp && y < (it.top + it.h) * dp }
 
-    fun pieces(t: Track): List<Hit> = when (t.kind) {
-        VIDEO -> p.clips.mapIndexed { i, c -> Hit(c.id, VIDEO, p.clipStartMs(i), c.lengthMs, null) }
-        OVER -> p.overlays.filter { it.layer == t.n }.map { Hit(it.id, OVER, it.offsetMs, it.clip.lengthMs, null) }
-        else -> p.audio.filter { lanes[it.id] == t.n }.map { Hit(it.id, SOUND, it.offsetMs, it.lengthMs, null) }
+    fun pieces(t: Track): List<Piece> = when (t.kind) {
+        VIDEO -> p.clips.mapIndexed { i, c -> Piece(c.id, VIDEO, p.clipStartMs(i), c.lengthMs, null) }
+        OVER -> p.overlays.filter { it.layer == t.n }.map { Piece(it.id, OVER, it.offsetMs, it.clip.lengthMs, null) }
+        else -> p.audio.filter { lanes[it.id] == t.n }.map { Piece(it.id, SOUND, it.offsetMs, it.lengthMs, null) }
     }
 
     val chosen: String? get() = (vm.selection as? Selection.Clip)?.id ?: (vm.selection as? Selection.Audio)?.id
 
-    fun hit(o: Offset, at: Double): Hit? {
+    fun hit(o: Offset, at: Double): Piece? {
         val t = track(o.y) ?: return null
         val list = pieces(t)
         // The white handles of the selected piece first; they reach a little outside it.
         if (!vm.picking) list.firstOrNull { it.id == chosen }?.let { h ->
             val a = x(h.at, at); val b = x(h.at + h.len, at); val inside = min(20f * dp, (b - a) / 3f)
-            if (o.x > a - 18f * dp && o.x < a + inside) return Hit(h.id, h.kind, h.at, h.len, TimelineOps.Side.LEFT)
-            if (o.x < b + 18f * dp && o.x > b - inside) return Hit(h.id, h.kind, h.at, h.len, TimelineOps.Side.RIGHT)
+            if (o.x > a - 18f * dp && o.x < a + inside) return Piece(h.id, h.kind, h.at, h.len, TimelineOps.Side.LEFT)
+            if (o.x < b + 18f * dp && o.x > b - inside) return Piece(h.id, h.kind, h.at, h.len, TimelineOps.Side.RIGHT)
         }
         return list.lastOrNull { o.x >= x(it.at, at) && o.x < max(x(it.at + it.len, at), x(it.at, at) + 10f * dp) }
     }
@@ -476,7 +476,7 @@ private fun tapped(s: Touch, o: Offset, at: Double, onAddClip: () -> Unit) {
 }
 
 /** The two pictures that matter for the edit: what the cut leaves and what it enters. */
-private fun frames(vm: EditorViewModel, p: Project, h: Hit, mode: Int, left: Boolean) {
+private fun frames(vm: EditorViewModel, p: Project, h: Piece, mode: Int, left: Boolean) {
     fun first(c: VideoClip?) = c?.let { EditorViewModel.Shot(it, it.startMs + 4) }
     fun last(c: VideoClip?) = c?.let { EditorViewModel.Shot(it, max(it.startMs, it.endMs - (700f / it.fps.coerceAtLeast(5f)).toLong())) }
     if (h.kind == SOUND) return
