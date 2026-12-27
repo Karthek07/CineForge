@@ -647,6 +647,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         updateUndoFlags()
         selection = Selection.None
         project = p
+        rebuildScenes(p)
         syncHolder(p)
         holder.lut = null
         holder.lutVersion = holder.lutVersion + 1
