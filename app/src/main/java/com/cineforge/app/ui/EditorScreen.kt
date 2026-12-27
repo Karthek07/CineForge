@@ -73,7 +73,7 @@ import com.cineforge.app.model.AudioClip
 import kotlin.math.min
 
 /** Height of the floating-dock toolbar (tool card + dock). */
-internal const val DOCK_H = 218f
+internal const val DOCK_H = 226f
 
 internal class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
@@ -754,7 +754,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Night denoise", Glyph.ADJUST, enabled = v) { onTool(Tool.DENOISE) },
                         ToolItem("Remove object", Glyph.MASK, enabled = v) { onTool(Tool.REMOVE) },
                     )),
-                    Sec("Shots", Glyph.CINEMA, listOf(
+                    Sec("Shots", Glyph.LENS, listOf(
                         ToolItem("Rack focus", Glyph.LENS, enabled = v) { onTool(Tool.RACK) },
                         ToolItem("Vertigo", Glyph.LENS, enabled = v) { onTool(Tool.VERTIGO) },
                         ToolItem("Matrix slow-mo", Glyph.SPEED, enabled = v) { onTool(Tool.MATRIX) },
@@ -893,7 +893,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Remove object", Glyph.MASK, enabled = hasClips) { onTool(Tool.REMOVE) },
                             ToolItem("Night denoise", Glyph.ADJUST, enabled = hasClips) { onTool(Tool.DENOISE) },
                         )),
-                        Sec("Shots", Glyph.CINEMA, listOf(
+                        Sec("Shots", Glyph.LENS, listOf(
                             ToolItem("Rack focus", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.RACK) },
                             ToolItem("Vertigo", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.VERTIGO) },
                             ToolItem("Matrix slow-mo", Glyph.SPEED, enabled = hasClips) { gradeTool(Tool.MATRIX) },
@@ -979,20 +979,36 @@ internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (St
             }
         }
         Spacer(Modifier.height(6.dp))
-        Row(
-            Modifier.align(Alignment.CenterHorizontally).height(52.dp).clip(RoundedCornerShape(26.dp)).background(Color(0xFF161616))
-                .border(0.5.dp, Color(0xFF333333), RoundedCornerShape(26.dp)).padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // The sections: as wide as they need, swiped sideways, each with its name.
+        val bar = dockScroll.getOrPut("bar/$key") { androidx.compose.foundation.lazy.LazyListState() }
+        androidx.compose.runtime.LaunchedEffect(idx) {
+            // The chosen section is always fully in view, with a bit of the next one.
+            val v = bar.layoutInfo; val it0 = v.visibleItemsInfo.firstOrNull { it.index == idx }
+            if (it0 == null) bar.animateScrollToItem((idx - 1).coerceAtLeast(0))
+            else if (it0.offset < 0) bar.animateScrollToItem((idx - 1).coerceAtLeast(0))
+            else if (it0.offset + it0.size * 3 / 2 > v.viewportEndOffset) bar.animateScrollToItem((v.visibleItemsInfo.first().index + 1).coerceAtMost(secs.lastIndex))
+        }
+        Box(
+            Modifier.align(Alignment.CenterHorizontally).height(60.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF161616))
+                .border(0.5.dp, Color(0xFF333333), RoundedCornerShape(24.dp)),
         ) {
-            secs.forEachIndexed { i, sec ->
-                val on = i == idx
-                val bg by androidx.compose.animation.animateColorAsState(if (on) White else Color.Transparent, label = "dockBg")
-                val fg by androidx.compose.animation.animateColorAsState(if (on) Bg else Muted, label = "dockFg")
-                Box(
-                    Modifier.size(42.dp).clip(RoundedCornerShape(21.dp)).background(bg).clickable { sel = i; prefs.edit().putInt("tab:$key", i).apply() },
-                    contentAlignment = Alignment.Center,
-                ) { GlyphIcon(sec.glyph, Modifier.size(21.dp), color = fg) }
+            LazyRow(state = bar, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                items(secs.size) { i ->
+                    val sec = secs[i]; val on = i == idx
+                    val bg by androidx.compose.animation.animateColorAsState(if (on) White else Color.Transparent, label = "dockBg")
+                    val fg by androidx.compose.animation.animateColorAsState(if (on) Bg else Color(0xFFB8B8B8), label = "dockFg")
+                    Column(
+                        Modifier.width(72.dp).height(50.dp).clip(RoundedCornerShape(19.dp)).background(bg).clickable { sel = i; prefs.edit().putInt("tab:$key", i).apply() },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                    ) {
+                        GlyphIcon(sec.glyph, Modifier.size(23.dp), color = fg)
+                        Spacer(Modifier.height(3.dp))
+                        Text(sec.name, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
+            if (bar.canScrollBackward) Box(Modifier.align(Alignment.CenterStart).width(26.dp).height(60.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF161616), Color(0x00161616)))))
+            if (bar.canScrollForward) Box(Modifier.align(Alignment.CenterEnd).width(26.dp).height(60.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0x00161616), Color(0xFF161616)))))
         }
     }
 }

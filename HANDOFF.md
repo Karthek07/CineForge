@@ -708,6 +708,10 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - Toolbar: each section is ONE row swiped sideways (owner's wish: never squeeze tools into a grid), 54 dp icons, names on up to two
   lines; every row keeps its place (dockScroll). DOCK_H 246 → 218, the rest goes to the preview.
 
+## v9.5.2
+- The section bar at the very bottom is swiped sideways too: 72 dp per section, icon + name (eight sections were squeezed into the
+  screen width, the last icon was crushed). "Shots" got its own icon (it looked like "Story").
+
 ## Where the big plan stands (27 Dec 2026)
 All five steps are built: 1 quality + selection (v9.2.x), 2 pro timeline (v9.4.0), 3 pro colour, 4 titles and sound, 5 cinematic shots
 (v9.3.x, v9.5.0), 6 project backup (v9.2.2). Waiting for the owner's impressions from the real phone (S25 Ultra).
