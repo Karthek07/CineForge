@@ -127,6 +127,14 @@ object TestKit {
 
     fun save(b: Bitmap, name: String) { File(out, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
 
+    /** Puts a small copy of the picture into the log (base64 JPEG in numbered pieces), to look at after the run. */
+    fun show(b: Bitmap, name: String, w: Int = 560) {
+        val k = Bitmap.createScaledBitmap(b, w, (w * b.height / b.width).coerceAtLeast(1), true)
+        val o = java.io.ByteArrayOutputStream(); k.compress(Bitmap.CompressFormat.JPEG, 82, o)
+        val t = android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP)
+        t.chunked(3000).forEachIndexed { i, c -> Log.i(TAG, "PIC $name $i $c"); Thread.sleep(15) }
+    }
+
     /** "grade-…" / effect errors the engine logged since [mark] (CrashLog keeps recent events). */
     fun engineErrors(): String = CrashLog.snapshot().lines().filter {
         (it.contains("grade-") || it.contains("ERROR") || it.contains("Exception")) && !it.contains("selftest")

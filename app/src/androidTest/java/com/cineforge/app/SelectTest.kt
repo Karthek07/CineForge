@@ -21,7 +21,7 @@ class SelectTest {
     private fun AiMasks.Coverage.at(x: Float, y: Float) = v[(y * h).toInt().coerceIn(0, h - 1) * w + (x * w).toInt().coerceIn(0, w - 1)]
     private fun show(c: AiMasks.Coverage, name: String) {
         val px = IntArray(c.v.size) { val g = (c.v[it] * 255).toInt(); (0xFF shl 24) or (g shl 16) or (g shl 8) or g }
-        TestKit.save(Bitmap.createBitmap(px, c.w, c.h, Bitmap.Config.ARGB_8888), name)
+        TestKit.show(Bitmap.createBitmap(px, c.w, c.h, Bitmap.Config.ARGB_8888), name)
     }
     private fun <T> timed(what: String, f: () -> T): T { val t = System.currentTimeMillis(); return f().also { TestKit.log("     $what took ${System.currentTimeMillis() - t} ms") } }
 
@@ -61,7 +61,7 @@ class SelectTest {
             val f = try { TestKit.export(comp ?: error("no composition"), "select", sec = 2400, stuckSec = 150) } finally { TestKit.main { vm.testRestorePreview() } }
             for (us in longArrayOf(300_000L, 2_000_000L)) {
                 val a = TestKit.frame(u, us); val c = TestKit.frame(Uri.fromFile(f), us)
-                TestKit.save(a, "sel_src_${us / 1000}"); TestKit.save(c, "sel_export_${us / 1000}")
+                TestKit.show(TestKit.frame(u, us, 640, 360), "sel_src_${us / 1000}"); TestKit.show(TestKit.frame(Uri.fromFile(f), us, 640, 360), "sel_export_${us / 1000}")
                 TestKit.log("     export @${us / 1000}ms change=${"%.2f".format(TestKit.diff(a, c))}")
                 check(TestKit.diff(a, c) > 1.0, "masks change the export @${us / 1000}ms")
             }
