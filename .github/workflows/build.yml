@@ -51,6 +51,13 @@ jobs:
           pip install --quiet onnx onnxsim
           python3 tools/prep_models.py app/src/main/assets/models
 
+      - name: Fetch AI depth model for photos (Depth Anything V2 small, Apache-2.0)
+        run: |
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/depth_anything_s.onnx \
+            https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx
+          test $(stat -c%s app/src/main/assets/models/depth_anything_s.onnx) -gt 20000000
+          python3 -c "import onnx; m=onnx.load('app/src/main/assets/models/depth_anything_s.onnx'); print([(i.name, i.type.tensor_type.elem_type, [d.dim_value or d.dim_param for d in i.type.tensor_type.shape.dim]) for i in list(m.graph.input)+list(m.graph.output)])"
+
       - name: Fetch matting + segment-anything models (RVM GPL-3.0, MobileSAM MIT; personal use)
         run: |
           mkdir -p app/src/main/assets/models

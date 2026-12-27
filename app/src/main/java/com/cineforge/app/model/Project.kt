@@ -55,6 +55,8 @@ data class VideoClip(
     val gap: Boolean = false,
     /** Compound clip: id of the sequence inside it ([Project.nested]); [uri] is that sequence, rendered. */
     val nest: String? = null,
+    /** 3D camera move (photos). */
+    val cam3d: Cam3D? = null,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
     /** True when a preset or custom speed ramp is on. */
@@ -242,6 +244,8 @@ data class OverlayClip(
     val words: List<Long> = emptyList(),
     val wordFx: Int = 0,
     val accent: Int = 0xFFD54A,
+    /** A new place for the people in the shot: this picture stands behind them and lights them. */
+    val place: NewPlace? = null,
 ) {
     val id: String get() = clip.id
     val endMs: Long get() = offsetMs + clip.lengthMs
@@ -254,6 +258,14 @@ data class OverlayClip(
         val BLEND_NAMES = listOf("Normal", "Screen", "Multiply", "Overlay", "Soft light", "Add", "Lighten", "Darken", "Difference")
     }
 }
+
+/** How people sit in their new place, all 0..1: light matched, lens blur of the place, light around the edges, ground shadow ([shadeDir] −1 left … 1 right). */
+@Serializable
+data class NewPlace(val match: Float = 0.7f, val soft: Float = 0.35f, val wrap: Float = 0.45f, val shade: Float = 0.7f, val shadeDir: Float = 0.4f)
+
+/** 3D camera move on a photo: kind, how far, and the folder with its depth. */
+@Serializable
+data class Cam3D(val move: Int = 0, val amount: Float = 0.6f, val data: String = "")
 
 /** Per frame (composition µs): homography from the first frame's surface to this frame's, normalised 0..1 coords, 9 floats each. */
 @Serializable

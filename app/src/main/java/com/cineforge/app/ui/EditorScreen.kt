@@ -747,6 +747,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Paste grade", Glyph.PASTE, enabled = vm.gradeClipboard != null) { vm.pasteGrade() },
                     )),
                     Sec("VFX", Glyph.AI, listOf(
+                        ToolItem("New background", Glyph.PERSON) { onTool(Tool.PLACE) },
+                        ToolItem("3D photo", Glyph.CUBE, enabled = clip.isImage) { onTool(Tool.PHOTO3D) },
                         ToolItem("Sky", Glyph.FILTERS, enabled = v) { onTool(Tool.SKY) },
                         ToolItem("Atmosphere", Glyph.EFFECTS) { onTool(Tool.ATMOSPHERE) },
                         ToolItem("Depth", Glyph.LENS, enabled = v) { onTool(Tool.DEPTH) },
@@ -887,6 +889,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem(if (vm.lutBusy) "Saving LUT…" else "Export LUT", Glyph.EXTRACT, enabled = hasClips && !vm.lutBusy) { vm.exportLut() },
                         )),
                         Sec("VFX", Glyph.AI, listOf(
+                            ToolItem("New background", Glyph.PERSON, enabled = hasClips) { onTool(Tool.PLACE) },
+                            ToolItem("3D photo", Glyph.CUBE, enabled = vm.cam3dClip != null) { onTool(Tool.PHOTO3D) },
                             ToolItem("Sky", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.SKY) },
                             ToolItem("Atmosphere", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.ATMOSPHERE) },
                             ToolItem("Depth", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.DEPTH) },
@@ -1155,6 +1159,9 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.POWERS -> PanelShell(title, null, onDone) { PowersPanel(vm) }
         Tool.CAPTIONS -> PanelShell(title, null, onDone) { CaptionsPanel(vm) }
         Tool.SCRIPT -> PanelShell(title, null, onDone) { ScriptPanel(vm) }
+        Tool.PLACE -> PanelShell(title, if (vm.placeOverlay != null) reset else null, onDone) { PlacePanel(vm) }
+        Tool.PHOTO3D -> PanelShell(title, null, onDone) { Photo3DPanel(vm) }
+        Tool.MOVIESOUND, Tool.UPSCALE -> PanelShell(title, null, onDone) { }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

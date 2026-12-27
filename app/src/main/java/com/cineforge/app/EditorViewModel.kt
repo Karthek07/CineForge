@@ -3143,6 +3143,101 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- a new place behind the people
+    val placeOverlay: OverlayClip? get() { val p = project ?: return null; selectedOverlay?.takeIf { it.place != null }?.let { return it }
+        return p.overlays.firstOrNull { it.place != null && positionMs in it.offsetMs until it.endMs } }
+
+    /** Puts [uri] (photo or video) behind the people of the shot at the playhead, for that whole shot. */
+    fun setPlace(uri: Uri) {
+        val p0 = project ?: return
+        val i = p0.clipIndexAt(positionMs); val shot = p0.clips.getOrNull(i) ?: run { message = "Put the playhead on a clip with a person."; return }
+        viewModelScope.launch {
+            busy = "Adding…"
+            val info = withContext(Dispatchers.IO) { persist(uri); MediaProbe.probe(ctx, uri) }
+            busy = null
+            if (info == null || (!info.isImage && !info.hasVideo)) { message = "That file couldn't be opened as video or photo."; return@launch }
+            val p = project ?: return@launch
+            val at = p.startMsOf(shot.id) ?: return@launch; val len = p.clips.firstOrNull { it.id == shot.id }?.lengthMs ?: return@launch
+            // The place that was there before goes; its settings stay.
+            val old = p.overlays.firstOrNull { it.place != null && it.offsetMs < at + len && it.endMs > at }
+            var rest = p.overlays.filterNot { it.place != null && it.offsetMs < at + len && it.endMs > at }
+            if (rest.any { it.layer == 0 && it.offsetMs < at + len && it.endMs > at }) rest = rest.map { it.copy(layer = it.layer + 1) }
+            var c = VideoClip(uri = uri.toString(), name = info.name, sourceDurationMs = info.durationMs, endMs = if (info.isImage) len else minOf(len, info.durationMs),
+                width = info.width, height = info.height, colorTransfer = info.colorTransfer, fps = info.fps, isImage = info.isImage, hasAudio = false)
+            c = c.copy(transform = c.transform.copy(scale = fillScale(c)))
+            // A video that is shorter than the shot starts again.
+            val list = ArrayList<OverlayClip>(); var t = at
+            while (t < at + len - 40 && list.size < 40) {
+                val l = minOf(c.lengthMs, at + len - t)
+                list += OverlayClip(clip = c.copy(id = com.cineforge.app.model.newId(), endMs = c.startMs + l), offsetMs = t, layer = 0, place = old?.place ?: com.cineforge.app.model.NewPlace()); t += l
+            }
+            commit(p.copy(overlays = list + rest))
+            list.firstOrNull()?.let { loadThumbs(it.clip); selection = Selection.Clip(it.id) }
+            note("New place added. Drag it on the preview to frame it.")
+        }
+    }
+
+    /** Built-in backdrops: 0 dark studio, 1 white studio, 2 warm wall, 3 blue night. */
+    fun setBackdrop(kind: Int) {
+        val p = project ?: return
+        viewModelScope.launch {
+            val f = withContext(Dispatchers.Default) { runCatching { com.cineforge.app.engine.Backdrops.make(ctx, kind, frameAspect(p)) }.getOrNull() } ?: return@launch
+            setPlace(Uri.fromFile(f))
+        }
+    }
+
+    /** Edits the place on every piece of this shot. */
+    fun updatePlace(f: (com.cineforge.app.model.NewPlace) -> com.cineforge.app.model.NewPlace) {
+        val p = project ?: return; val o = placeOverlay ?: return
+        val now = System.currentTimeMillis(); val undo = now - lastGradeUndoAt > 1500; lastGradeUndoAt = now
+        val next = p.copy(overlays = p.overlays.map { if (it.place != null && it.clip.uri == o.clip.uri) it.copy(place = f(it.place)) else it })
+        commit(next, rebuild = false, undoable = undo); syncHolder(next); redraw()
+    }
+
+    fun removePlace() { val p = project ?: return; val o = placeOverlay ?: return; clearSelection(); commit(p.copy(overlays = p.overlays.filterNot { it.place != null && it.clip.uri == o.clip.uri })) }
+
+    /** The place moves with the camera of the shot. */
+    fun placeFollows(on: Boolean) {
+        val o = placeOverlay ?: return
+        selection = Selection.Clip(o.id)
+        if (on) { updateOverlay(o.id) { it.copy(clip = it.clip.copy(transform = it.clip.transform.copy(scale = it.clip.transform.scale * 1.2f))) }; stickToScene(true) }
+        else updateOverlay(o.id, rebuild = true) { it.copy(plane = null, clip = it.clip.copy(transform = it.clip.transform.copy(scale = fillScale(it.clip)))) }
+    }
+
+    // ---- 3D camera on a photo
+    var cam3dBusy by mutableStateOf<String?>(null)
+        private set
+    val cam3dClip: VideoClip? get() { val p = project ?: return null; return (selectedClip?.takeIf { s -> p.clips.any { it.id == s.id } } ?: p.clips.getOrNull(p.clipIndexAt(positionMs)))?.takeIf { it.isImage && !it.gap } }
+
+    fun setCam3D(move: Int, amount: Float) {
+        val c = cam3dClip ?: run { message = "Put the playhead on a photo first."; return }
+        if (cam3dBusy != null) return
+        if (move < 0) { commit(project!!.mapClip(c.id) { it.copy(cam3d = null) }); return }
+        val d = com.cineforge.app.engine.Photo3D.dir(ctx, c.uri)
+        if (com.cineforge.app.engine.Photo3D.ready(d)) { commit(project!!.mapClip(c.id) { it.copy(cam3d = com.cineforge.app.model.Cam3D(move, amount, d.path)) }); return }
+        if (player.isPlaying) player.pause()
+        cam3dBusy = "Looking at the photo…"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.Default) { com.cineforge.app.engine.Photo3D.prepare(ctx, c.uri) { cam3dBusy = it } }
+                val p = project ?: return@launch
+                commit(p.mapClip(c.id) { it.copy(cam3d = com.cineforge.app.model.Cam3D(move, amount, d.path)) })
+            } catch (e: Throwable) { CrashLog.error("photo3d", e); message = "The 3D scene couldn't be built: ${e.message ?: e.javaClass.simpleName}" }
+            finally { cam3dBusy = null }
+        }
+    }
+
+    /** Photos of a restored project whose scenes aren't on this phone yet. */
+    private fun rebuildScenes(p: Project) {
+        val l = p.clips.filter { it.cam3d != null && !com.cineforge.app.engine.Photo3D.ready(com.cineforge.app.engine.Photo3D.dir(ctx, it.uri)) }
+        if (l.isEmpty()) return
+        viewModelScope.launch {
+            for (c in l) runCatching { withContext(Dispatchers.Default) { com.cineforge.app.engine.Photo3D.prepare(ctx, c.uri) { cam3dBusy = it } } }.onFailure { CrashLog.error("photo3d", it) }
+            cam3dBusy = null
+            project?.takeIf { it.id == p.id }?.let { q -> commit(q.copy(clips = q.clips.map { c -> if (c.cam3d != null) c.copy(cam3d = c.cam3d.copy(data = com.cineforge.app.engine.Photo3D.dir(ctx, c.uri).path)) else c }), undoable = false) }
+        }
+    }
+
     /** Edits an overlay's own settings (blend, opacity, key, shape, animation). Live, no rebuild. */
     fun updateOverlay(id: String, rebuild: Boolean = false, f: (OverlayClip) -> OverlayClip) {
         val p = project ?: return

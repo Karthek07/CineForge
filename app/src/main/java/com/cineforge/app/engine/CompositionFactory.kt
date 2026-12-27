@@ -103,6 +103,8 @@ object CompositionFactory {
             if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24, fine = !preview))
             // Superpowers on the camera frames (they need the picture as shot).
             if (!c.isImage && c.powers?.events?.isNotEmpty() == true) add(PowerFxEffect(holder, c.id))
+            // A photo with depth: the camera really moves through it.
+            if (c.isImage && c.cam3d != null) add(Photo3DEffect(holder, c.id, c.cam3d, fine = !preview))
             add(ClipTransformEffect(holder, c.id, w, h, deep = deep))
             if (!tr.isEmpty) add(CineTransitionEffect(tr, holder, deep))
             add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h, deep = deep))

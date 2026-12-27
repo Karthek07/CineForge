@@ -197,7 +197,7 @@ fun VoicePanel(vm: EditorViewModel, onNeedPermission: () -> Unit, hasPermission:
             } else {
                 OutlinedTextField(value = text, onValueChange = { text = it; vm.setScript(it) }, placeholder = { Text("Write what you want to say (optional). It rolls by in big letters while you record.", fontSize = 13.sp) },
                     colors = bwFieldColors(), modifier = Modifier.weight(1f).fillMaxWidth())
-                if (words > 0) ValueSlider("Reading speed", "${wpm.toInt()} words / min · ${(words / wpm * 60).toInt()} s", wpm, 80f..220f, default = 130f) { wpm = it }
+                if (words > 0) ValueSlider("Speed", "${(words / wpm * 60).toInt()} s", wpm, 80f..220f, default = 130f) { wpm = it }
             }
         }
         Column(Modifier.width(104.dp).padding(start = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

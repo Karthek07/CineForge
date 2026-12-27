@@ -59,6 +59,7 @@ jobs:
           curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/sam_dec.onnx https://huggingface.co/Acly/MobileSAM/resolve/main/sam_mask_decoder_single.onnx
           pip install --quiet onnx onnxsim
           python3 tools/prep_models.py app/src/main/assets/models
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/depth_anything_s.onnx https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx
 
       - name: Signing key (from secrets)
         env:

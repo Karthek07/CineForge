@@ -486,7 +486,7 @@ private class OverlayCompositeProgram(
             val matteId = holder.matteOverlayId
             val bars = holder.paramsAt(mainClipId, t).bars
             scene = inputTexId
-            val pplOn = active.any { it.o.people != OverlayClip.PEOPLE_FRONT } && peopleMask(inputTexId, t)
+            val pplOn = active.any { it.o.people != OverlayClip.PEOPLE_FRONT || it.o.place != null } && peopleMask(inputTexId, t)
             var bg = inputTexId
             var accI = 0
             var showMatte = false
@@ -498,6 +498,18 @@ private class OverlayCompositeProgram(
                     continue
                 }
                 renderOverlay(ov, t) ?: continue
+                if (ov.o.place != null && matteId != ov.o.id) {
+                    // The people of the shot in a new place. Until they are found, the shot stays as it is.
+                    val mk = pplNow; if (!pplOn || mk == null) continue
+                    val target = acc[accI].also { it.ensure(outW, outH, hp) }
+                    val fx = placeFx ?: PlaceFx(useHdr).also { placeFx = it }
+                    val pic = if (lastGraded) graded.tex else placed.tex
+                    fx.measure(ov.o, t, holder.realtime, inputTexId, pic, mk) { x, n -> grab(x, n) }
+                    target.focus()
+                    fx.draw(ov.o, inputTexId, pic, pplTex, pplN, outW, outH, holder.overlayAlphaAt(ov, t), holder.hdrWhite)
+                    bg = target.tex; accI = 1 - accI
+                    continue
+                }
                 val target = acc[accI].also { it.ensure(outW, outH, hp) }
                 target.focus()
                 val matte = matteId == ov.o.id
@@ -527,6 +539,8 @@ private class OverlayCompositeProgram(
     private var pplTex = 0
     private var pplN = LiveMasks.N_LIVE
     private var pplSeen = -1
+    private var pplNow: FloatArray? = null
+    private var placeFx: PlaceFx? = null
     private val small = Tex()
     private val pplMask = listOf(Mask(id = "scene-people", type = MaskType.PEOPLE.id))
 
@@ -556,7 +570,7 @@ private class OverlayCompositeProgram(
         val m = runCatching { l.frame(pplMask, t, emptyList(), { grab(inputTexId, it) }, holder.realtime) { holder.onLiveMask?.invoke() } }
             .onFailure { com.cineforge.app.CrashLog.error("overlay-people", it) }.getOrNull()?.getOrNull(0) ?: return pplTex != 0
         if (pplSeen == l.version && pplTex != 0) return true
-        pplSeen = l.version
+        pplSeen = l.version; pplNow = m
         val n = kotlin.math.sqrt(m.size.toDouble()).toInt(); pplN = n
         val b = ByteArray(n * n * 4)
         for (i in m.indices) { val v = (m[i].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte(); b[i * 4] = v; b[i * 4 + 1] = v; b[i * 4 + 2] = v; b[i * 4 + 3] = -1 }
@@ -809,6 +823,7 @@ private class OverlayCompositeProgram(
             // ignore
         }
         titleFx?.release(); titleFx = null
+        placeFx?.release(); placeFx = null
         ppl?.close(); runCatching { if (pplTex != 0) GlUtil.deleteTexture(pplTex) }; small.free(); feetTex.free()
         srcA.free(); srcB.free(); placed.free(); unp.free(); graded.free(); acc.forEach { it.free() }
         grades.values.forEach { runCatching { it.release() } }
