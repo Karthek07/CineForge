@@ -139,6 +139,6 @@ object TestKit {
 
     /** "grade-…" / effect errors the engine logged since [mark] (CrashLog keeps recent events). */
     fun engineErrors(): String = CrashLog.snapshot().lines().filter {
-        (it.contains("grade-") || it.contains("ERROR") || it.contains("Exception")) && !it.contains("selftest")
+        (it.contains("grade-") || it.contains("ERROR") || it.contains("Exception") || it.contains("Error:")) && !it.contains("selftest")
     }.takeLast(8).joinToString(" | ")
 }

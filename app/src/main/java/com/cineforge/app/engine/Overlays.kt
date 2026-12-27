@@ -127,7 +127,7 @@ private class ImageSource(context: Context, uri: Uri) : OverlaySource {
         Matrix.setIdentityM(it, 0); Matrix.translateM(it, 0, 0f, 1f, 0f); Matrix.scaleM(it, 0, 1f, -1f, 1f)
     }
     override var lastUsed = SystemClock.uptimeMillis()
-    override val glContext: Any = EGL14.eglGetCurrentContext()
+    override val glContext: Any = OverlaySources.owner()
 
     init {
         val src = ImageDecoder.createSource(context.contentResolver, uri)
@@ -186,7 +186,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
     override val height: Int
     override val matrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     override var lastUsed = SystemClock.uptimeMillis()
-    override val glContext: Any = EGL14.eglGetCurrentContext()
+    override val glContext: Any = OverlaySources.owner()
 
     private val thread = HandlerThread("overlay-dec").apply { start() }
     private val st = SurfaceTexture(texId)
@@ -303,6 +303,13 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
 internal object OverlaySources {
     private val map = HashMap<String, OverlaySource>()
 
+    /**
+     * Who owns the textures made now: the GL thread together with its context. The context's address alone is
+     * not enough: a new context (after an export, or an HDR switch) can get the address of a destroyed one, and a
+     * kept texture number then meant some other picture. Every video pipeline has its own thread.
+     */
+    fun owner(): String = "${Thread.currentThread().id}:${EGL14.eglGetCurrentContext().nativeHandle}"
+
     @Synchronized
     fun get(context: Context, o: OverlayClip): OverlaySource? =
         getMedia(context, o.id, o.clip.uri, o.clip.isImage, o.clip.fps)
@@ -310,8 +317,8 @@ internal object OverlaySources {
     /** Any clip's picture as a texture on the current GL context (overlays, two-shot transitions). */
     @Synchronized
     fun getMedia(context: Context, id: String, uri: String, isImage: Boolean, fps: Float): OverlaySource? {
-        val ctx = EGL14.eglGetCurrentContext()
-        val key = "${ctx.nativeHandle}|$id|$uri"
+        val ctx = owner()
+        val key = "$ctx|$id|$uri"
         val now = SystemClock.uptimeMillis()
         // Drop sources nobody asked for in a while (other contexts: decoder only).
         val it = map.entries.iterator()
@@ -332,7 +339,7 @@ internal object OverlaySources {
 
     @Synchronized
     fun releaseContext() {
-        val ctx = EGL14.eglGetCurrentContext()
+        val ctx = owner()
         val it = map.entries.iterator()
         while (it.hasNext()) {
             val e = it.next()

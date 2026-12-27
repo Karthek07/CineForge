@@ -191,6 +191,7 @@ object AiMasks {
     }
 
     fun resize(c: Coverage, w: Int, h: Int): Coverage {
+        org.opencv.android.OpenCVLoader.initLocal()
         val m = Mat(c.h, c.w, CvType.CV_32FC1); m.put(0, 0, c.v)
         val r = Mat(); Imgproc.resize(m, r, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
         val v = FloatArray(w * h); r.get(0, 0, v)

@@ -111,6 +111,7 @@ class LiveMasks(private val ctx: Context) {
     }
 
     private fun compute(masks: List<Mask>, bmp: Bitmap, boxes: List<FloatArray?>, ptsUs: Long, n: Int, export: Boolean): Array<FloatArray?> {
+        check(OpenCVLoader.initLocal()) { "OpenCV failed to load" }
         val live = liveSlots(masks)
         val out = arrayOfNulls<FloatArray>(8)
         // A seek or a cut: forget the last frame (its shape would ghost into this one).

@@ -649,3 +649,10 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   shader; feetOf() finds the ground line from the overlay's lowest visible row (96×96 readback).
 - UI: overlay dock "Into scene" (ScenePanel), Shots "Double exposure" (DoubleExposurePanel → vm.addDoubleExposure),
   Titles "Behind people". Test class: SceneTest.
+
+## v9.3.1 — overlays never show the wrong picture
+- OverlaySources keyed its textures by the EGL context address; a new context can reuse a destroyed one's address, so after
+  an export / HDR switch a title or photo overlay could show another texture (often the video itself). Now keyed by GL
+  thread + context (owner()).
+- LiveMasks / AiMasks.resize load OpenCV themselves (people masks failed when they were the first AI tool used).
+- Picture files without a type (restored backups) are recognised by content (MediaProbe).

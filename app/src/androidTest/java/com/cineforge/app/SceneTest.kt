@@ -22,6 +22,7 @@ class SceneTest {
     private fun check(ok: Boolean, what: String) { TestKit.log("${if (ok) "OK  " else "FAIL"} $what"); if (!ok) problems += what }
     private lateinit var vm: EditorViewModel
 
+    private fun drop() { for (o in vm.project!!.overlays) { vm.clearSelection(); vm.select(Selection.Clip(o.id)); vm.deleteSelected() } }
     private fun state(w: String) = TestKit.main { val p = vm.project!!
         p.clips.forEach { TestKit.log("     $w main ${it.id} x${it.transform.scale} y${it.transform.y} keys ${it.keyframes.map { k -> k.id }}") }
         p.overlays.forEach { TestKit.log("     $w over ${it.id} at ${it.offsetMs}+${it.clip.lengthMs} x${it.clip.transform.scale} y${it.clip.transform.y} people ${it.people} ${it.clip.uri.takeLast(30)} ${it.clip.width}x${it.clip.height}") } }
@@ -56,7 +57,7 @@ class SceneTest {
         Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888).also { b -> val c = Canvas(b); val p = Paint()
             for (i in 0 until 16) { p.color = if (i % 2 == 0) Color.rgb(20, 60, 90) else Color.rgb(230, 170, 90); c.drawRect(i * 80f, 0f, i * 80f + 80f, 720f, p) }
             pic.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-        TestKit.main { vm.select(Selection.Clip(vm.project!!.overlays[0].id)); vm.deleteSelected(); vm.testSetPosition(500L); vm.addDoubleExposure(Uri.fromFile(pic), true) }
+        TestKit.main { drop(); vm.testSetPosition(500L); vm.addDoubleExposure(Uri.fromFile(pic), true) }
         check(TestKit.waitFor(30) { vm.project?.overlays?.singleOrNull()?.people == OverlayClip.PEOPLE_INSIDE }, "double exposure added")
         export("double")?.let { TestKit.frame(Uri.fromFile(it), 2_000_000L, 640, 360) }?.let { b -> TestKit.show(b, "scene_double")
             check(lum(b, 0.05f, 0.9f) > 200 && lum(b, 0.9f, 0.1f) > 200, "the surroundings are white (${lum(b, 0.05f, 0.9f)})")
@@ -67,14 +68,14 @@ class SceneTest {
             p.color = Color.rgb(120, 40, 40); c.drawRoundRect(230f, 330f, 330f, 520f, 30f, 30f, p); c.drawRect(240f, 500f, 275f, 660f, p); c.drawRect(290f, 500f, 325f, 660f, p)
             p.color = Color.rgb(200, 150, 120); c.drawCircle(280f, 285f, 45f, p)
             man.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-        TestKit.main { vm.project!!.overlays.firstOrNull()?.let { vm.select(Selection.Clip(it.id)); vm.deleteSelected() }; vm.testSetPosition(0L); vm.addOverlays(listOf(Uri.fromFile(man))) }
+        TestKit.main { drop(); vm.testSetPosition(0L); vm.addOverlays(listOf(Uri.fromFile(man))) }
         check(TestKit.waitFor(30) { vm.project?.overlays?.size == 1 }, "cut-out added")
         TestKit.main { vm.updateOverlay(vm.project!!.overlays[0].id) { it.copy(clip = it.clip.copy(transform = it.clip.transform.copy(scale = 1f))) } }
         val plain = export("plain")?.let { TestKit.frame(Uri.fromFile(it), 1_500_000L, 640, 360) }?.also { TestKit.show(it, "scene_plain") }
         TestKit.main { vm.updateOverlay(vm.project!!.overlays[0].id) { it.copy(wrap = 0.8f, cast = 0.8f, castLen = -0.35f, castDir = 0.6f) } }
         val real = export("real")?.let { TestKit.frame(Uri.fromFile(it), 1_500_000L, 640, 360) }?.also { TestKit.show(it, "scene_real") }
         if (plain != null && real != null) check(TestKit.diff(plain, real) > 0.15, "shadow and light wrap show (${TestKit.diff(plain, real)})")
-        CrashLog.snapshot().lines().takeLast(25).forEach { TestKit.log("     ev ${it.take(220)}") }
+        CrashLog.snapshot().lines().takeLast(8).forEach { TestKit.log("     ev ${it.take(220)}") }
         val err = TestKit.engineErrors()
         check(!err.contains("overlay-people") && !err.contains("Exception"), "no engine errors ($err)")
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
