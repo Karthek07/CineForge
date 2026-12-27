@@ -491,6 +491,24 @@ private class OverlayCompositeProgram(
         }
     }
 
+    private var probes = 0
+    /** Diagnostics: a few pixels of a texture in the log. */
+    private fun probe(what: String, tex: Int, w: Int, h: Int) = runCatching {
+        val saved = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        val e0 = GLES20.glGetError()
+        val f = IntArray(1); GLES20.glGenFramebuffers(1, f, 0); GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f[0])
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tex, 0)
+        val st = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
+        val b = java.nio.ByteBuffer.allocateDirect(4)
+        val s = StringBuilder()
+        for (y in listOf(0.1f, 0.5f, 0.9f)) for (x in listOf(0.05f, 0.4f, 0.6f)) {
+            b.rewind(); GLES20.glReadPixels((x * w).toInt(), (y * h).toInt(), 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, b)
+            s.append(" %02x%02x%02x%02x".format(b.get(0), b.get(1), b.get(2), b.get(3)))
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0]); GLES20.glDeleteFramebuffers(1, f, 0)
+        com.cineforge.app.CrashLog.log("ov", "$what tex $tex (shot $scene) ${w}x$h err $e0/${GLES20.glGetError()} fbo $st:$s")
+    }
+
     // ---- the people in the shot (titles behind them, double exposure)
     private var scene = 0
     private var ppl: LiveMasks? = null
@@ -572,6 +590,7 @@ private class OverlayCompositeProgram(
         // A decoder problem skips this overlay for the frame instead of stopping the whole video.
         if (runCatching { src.prepare(a.timing.sourceUs(t)) }.getOrDefault(false) != true) return null
 
+        if (probes < 2) probe("in", src.texId, src.width, src.height)
         // ---- 1. key + spill at source resolution (≤ 4096 on the long side)
         val sc = min(1f, 4096f / max(src.width, src.height))
         val sw = (src.width * sc).roundToInt().coerceAtLeast(2)
@@ -624,6 +643,7 @@ private class OverlayCompositeProgram(
             srcTex = cur.tex
         }
 
+        if (probes < 2) probe("key", srcTex, sw, sh)
         // ---- 2. one resample into the frame
         placed.ensure(outW, outH, hp)
         placed.focus()
@@ -668,6 +688,7 @@ private class OverlayCompositeProgram(
         place.f("uFast", if (holder.realtime) 1f else 0f)
         draw(place)
 
+        if (probes < 2) { probe("placed", placed.tex, outW, outH); probes++ }
         // ---- 3. the overlay's own grade (on straight colour)
         lastGraded = false
         if (holder.clipParams.containsKey(o.id) && holder.matteOverlayId != o.id) {

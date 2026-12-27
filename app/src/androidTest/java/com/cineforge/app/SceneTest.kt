@@ -49,6 +49,7 @@ class SceneTest {
         TestKit.main { val o = vm.project!!.overlays[0]; check(o.people == OverlayClip.PEOPLE_BEHIND, "title stands behind people")
             vm.updateOverlay(o.id) { it.copy(clip = it.clip.copy(transform = it.clip.transform.copy(scale = 1.6f, y = 0.1f), keyframes = emptyList())) } }
         val behind = export("behind")?.let { TestKit.frame(Uri.fromFile(it), 2_000_000L, 640, 360) }?.also { TestKit.show(it, "scene_behind") }
+        CrashLog.snapshot().lines().filter { it.contains("[ov]") }.forEach { TestKit.log("     ev ${it.take(260)}") }
         TestKit.main { vm.updateOverlay(vm.project!!.overlays[0].id) { it.copy(people = 0) } }
         val front = export("front")?.let { TestKit.frame(Uri.fromFile(it), 2_000_000L, 640, 360) }?.also { TestKit.show(it, "scene_front") }
         if (behind != null && front != null) check(TestKit.diff(behind, front) > 0.4, "behind differs from in front (${TestKit.diff(behind, front)})")
@@ -75,7 +76,7 @@ class SceneTest {
         TestKit.main { vm.updateOverlay(vm.project!!.overlays[0].id) { it.copy(wrap = 0.8f, cast = 0.8f, castLen = -0.35f, castDir = 0.6f) } }
         val real = export("real")?.let { TestKit.frame(Uri.fromFile(it), 1_500_000L, 640, 360) }?.also { TestKit.show(it, "scene_real") }
         if (plain != null && real != null) check(TestKit.diff(plain, real) > 0.15, "shadow and light wrap show (${TestKit.diff(plain, real)})")
-        CrashLog.snapshot().lines().takeLast(8).forEach { TestKit.log("     ev ${it.take(220)}") }
+        CrashLog.snapshot().lines().filter { it.contains("[ov]") }.forEach { TestKit.log("     ev ${it.take(220)}") }
         val err = TestKit.engineErrors()
         check(!err.contains("overlay-people") && !err.contains("Exception"), "no engine errors ($err)")
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
