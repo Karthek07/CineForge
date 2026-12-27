@@ -215,14 +215,15 @@ object CompositionFactory {
         if (available < 100L) return null
         val len = min(a.lengthMs, available)
         val vol = a.volume.coerceIn(0f, 1f)
+        val boost = (vol * Math.pow(10.0, (a.env.maxOfOrNull { it.db } ?: 0f).coerceAtLeast(0f) / 20.0).toFloat()).coerceAtLeast(1f)
         // Never a hard start or stop: at least a few ms of fade, so cuts don't click.
         val fadeIn = min(a.fadeInMs, len / 2).coerceAtLeast(6L)
         val fadeOut = min(a.fadeOutMs, len / 2).coerceAtLeast(6L)
         val clip = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(a.startMs).setEndPositionMs(a.startMs + len).build()
-        val gain = SoundDesign.DuckGain(vol, len * 1000L, fadeIn * 1000L, fadeOut * 1000L, act, offset, duckDb, a.env.map { (it.t - a.startMs) * 1000L to it.db })
+        val gain = SoundDesign.DuckGain(vol, len * 1000L, fadeIn * 1000L, fadeOut * 1000L, act, offset, duckDb, a.env.map { (it.t - a.startMs) * 1000L to it.db }, 1f / boost)
         val item = EditedMediaItem.Builder(MediaItem.Builder().setUri(a.uri).setClippingConfiguration(clip).build())
             .setDurationUs(a.sourceDurationMs * 1000L)
-            .setEffects(Effects(listOf<AudioProcessor>(GainProcessor(gain)), emptyList()))
+            .setEffects(Effects(listOfNotNull<AudioProcessor>(GainProcessor(gain), if (boost > 1.001f) BoostProcessor(boost) else null), emptyList()))
             .build()
         return Piece(offset, len, item)
     }

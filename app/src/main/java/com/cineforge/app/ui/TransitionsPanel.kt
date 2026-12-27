@@ -86,6 +86,7 @@ fun TransitionPanel(vm: EditorViewModel, clipId: String) {
                 }
             }
         }
+        if (cutIndex > 0) SoundOfCut(vm, clipId)
         if (current != null && type != null) {
             TransitionControls(vm, clipId, current, type)
         } else {
@@ -98,6 +99,24 @@ fun TransitionPanel(vm: EditorViewModel, clipId: String) {
             }
         }
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+/** J and L cuts: the sound crosses before or after the picture. */
+@Composable
+private fun SoundOfCut(vm: EditorViewModel, clipId: String) {
+    val p = vm.project ?: return
+    val (mode, ms) = com.cineforge.app.model.TimelineOps.cutSound(p, clipId)
+    var x by remember(clipId, mode, ms) { mutableFloatStateOf(if (mode == 0) 700f else ms.toFloat()) }
+    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Sound", fontSize = 12.sp, color = Muted, modifier = Modifier.width(48.dp))
+        listOf("Straight", "J cut", "L cut").forEachIndexed { i, n -> Pill(n, mode == i) { vm.setCutSound(clipId, i, x.toLong()) } }
+    }
+    Text(when (mode) { 1 -> "You hear the next shot before you see it."; 2 -> "The last shot is still heard over the next one."; else -> "Sound and picture change together. J: the next shot is heard first. L: the last one runs on." },
+        fontSize = 11.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp))
+    if (mode > 0) {
+        val max = com.cineforge.app.model.TimelineOps.cutSoundMax(p, clipId, mode).coerceIn(200L, 4000L).toFloat()
+        ValueSlider(if (mode == 1) "How early" else "How long", "%.1f s".format(x / 1000f), x.coerceIn(100f, max), 100f..max, onFinished = { vm.setCutSound(clipId, mode, x.toLong()) }) { x = it }
     }
 }
 

@@ -48,7 +48,32 @@ object Titles {
     /** Draws centred, compensating the trailing letter-spacing so wide-tracked text is truly centred. */
     private fun Canvas.centred(text: String, cx: Float, y: Float, p: Paint) {
         val w = p.measureText(text) - p.letterSpacing * p.textSize
-        drawText(text, cx - w / 2f, y, p)
+        put(text, cx - w / 2f, y, p)
+    }
+
+    /** Where every letter of the title being drawn stands (x0, x1, y0, y1 in 0..1), for the letter animations. */
+    private val letters = ThreadLocal<ArrayList<Float>?>()
+
+    private fun Canvas.put(text: String, x: Float, y: Float, p: Paint) {
+        drawText(text, x, y, p)
+        val out = letters.get() ?: return
+        // Cells meet halfway between two letters; the outer ones keep room for shadows and swashes.
+        val it = java.text.BreakIterator.getCharacterInstance(); it.setText(text)
+        val cuts = ArrayList<Int>(); var i = it.first(); while (i != java.text.BreakIterator.DONE) { cuts += i; i = it.next() }
+        val room = p.textSize * 0.45f
+        for (k in 0 until cuts.size - 1) {
+            val a = x + p.getRunAdvance(text, 0, text.length, 0, text.length, false, cuts[k]); val b = x + p.getRunAdvance(text, 0, text.length, 0, text.length, false, cuts[k + 1])
+            if (text.substring(cuts[k], cuts[k + 1]).isBlank()) continue
+            out += ((if (k == 0) a - room else a) / width).coerceIn(0f, 1f); out += ((if (k == cuts.size - 2) b + room else b) / width).coerceIn(0f, 1f)
+            out += ((y - p.textSize * 1.0f) / height).coerceIn(0f, 1f); out += ((y + p.textSize * 0.33f) / height).coerceIn(0f, 1f)
+        }
+    }
+
+    /** [render], with the place of every letter. */
+    fun renderWithLetters(ctx: Context, style: Style, l1: String, l2: String, aspect: Float): Pair<File, List<Float>> {
+        val l = ArrayList<Float>(); letters.set(l)
+        val b = try { draw(style, l1, l2, aspect, W) } finally { letters.set(null) }
+        return save(ctx, b) to l.toList()
     }
 
     fun render(ctx: Context, style: Style, l1: String, l2: String, aspect: Float): File = save(ctx, draw(style, l1, l2, aspect, W))
@@ -107,8 +132,8 @@ object Titles {
                 val p = paint(tf(mono, 400), hs * 0.03f, 0.12f, h = h); fit(p, l1.uppercase(), maxW)
                 val q = paint(tf(mono, 400), hs * 0.02f, 0.12f, 200, h)
                 val y = if (l2.isBlank()) safeBottom else safeBottom - hs * 0.04f
-                c.drawText(l1.uppercase(), left, y, p)
-                if (l2.isNotBlank()) c.drawText(l2.uppercase(), left, y + hs * 0.042f, q)
+                c.put(l1.uppercase(), left, y, p)
+                if (l2.isNotBlank()) c.put(l2.uppercase(), left, y + hs * 0.042f, q)
             }
             Style.LOWER_THIRD -> {
                 val p = paint(tf(sans, 500), hs * 0.038f, 0.02f, h = h); fit(p, l1, maxW * 0.6f)
@@ -116,8 +141,8 @@ object Titles {
                 val y = safeBottom - hs * 0.04f
                 val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = max(3f, hs * 0.003f) }
                 c.drawLine(left - hs * 0.022f, y - p.textSize * 0.85f, left - hs * 0.022f, y + hs * 0.05f, bar)
-                c.drawText(l1, left, y, p)
-                if (l2.isNotBlank()) c.drawText(l2.uppercase(), left, y + hs * 0.045f, q)
+                c.put(l1, left, y, p)
+                if (l2.isNotBlank()) c.put(l2.uppercase(), left, y + hs * 0.045f, q)
             }
             Style.MINIMAL -> {
                 val p = paint(tf(sans, 300), hs * 0.045f, 0.06f, h = h); fit(p, l1, maxW)

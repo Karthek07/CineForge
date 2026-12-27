@@ -790,7 +790,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             redoStack.clear()
             updateUndoFlags()
         }
-        project = TimelineOps.synced(newProject).copy(updatedAt = System.currentTimeMillis(), transitions = newProject.prunedTransitions())
+        project = TimelineOps.synced(TimelineOps.linkedTrim(old, newProject)).copy(updatedAt = System.currentTimeMillis(), transitions = newProject.prunedTransitions())
         draft = null
         if (picked.isNotEmpty()) picked = picked.filter { id -> newProject.findClip(id) != null || newProject.audio.any { it.id == id } }.toSet()
         val sel = selection
@@ -3351,7 +3351,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val list = p.clips.toMutableList()
         list[i] = a
         list.add(i + 1, b)
-        commit(p.copy(clips = list))
+        // Its detached sound is cut at the same place, so both halves keep theirs.
+        val audio = p.audio.flatMap { s ->
+            if (s.link != c.id || cut <= s.startMs + 1 || cut >= s.endMs - 1) listOf(s)
+            else listOf(s.copy(endMs = cut, fadeOutMs = 0L), s.copy(id = newId(), startMs = cut, fadeInMs = 0L, link = b.id))
+        }
+        commit(p.copy(clips = list, audio = audio))
         selection = Selection.Clip(b.id)
     }
 
@@ -3505,15 +3510,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun frameAspect(p: Project) = com.cineforge.app.model.Project.aspectRatio(p.aspect)
 
     /** A title (transparent PNG) as an overlay at the playhead, with fades and a slow push for big titles. */
-    fun addTitle(style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String, durMs: Long, behindPeople: Boolean = false) {
+    fun addTitle(style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String, durMs: Long, behindPeople: Boolean = false, fx: Int = 0) {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add a clip first, then titles on top of it."; return }
         if (l1.isBlank() && l2.isBlank()) { message = "Type the title text first."; return }
         titleBusy = true
         viewModelScope.launch {
             try {
-                val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.render(ctx, style, l1.trim(), l2.trim(), frameAspect(p)) }
-                placeTitle(f, style.label, durMs, push = style.push, scaleTo = 1f, crawlH = 0f, people = if (behindPeople) OverlayClip.PEOPLE_BEHIND else OverlayClip.PEOPLE_FRONT)
+                val (f, letters) = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.renderWithLetters(ctx, style, l1.trim(), l2.trim(), frameAspect(p)) }
+                placeTitle(f, style.label, durMs, push = style.push && fx != 1 && fx != 7, scaleTo = 1f, crawlH = 0f, people = if (behindPeople) OverlayClip.PEOPLE_BEHIND else OverlayClip.PEOPLE_FRONT, fx = fx, letters = letters)
             } finally { titleBusy = false }
         }
     }
@@ -3533,7 +3538,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun placeTitle(f: java.io.File, name: String, durMs: Long, push: Boolean, scaleTo: Float, crawlH: Float, people: Int = 0) {
+    private fun placeTitle(f: java.io.File, name: String, durMs: Long, push: Boolean, scaleTo: Float, crawlH: Float, people: Int = 0, fx: Int = 0, letters: List<Float> = emptyList()) {
         var p = project ?: return
         val total = p.totalMs()
         val at = positionMs.coerceIn(0L, (total - 500L).coerceAtLeast(0L))
@@ -3560,7 +3565,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val layer = TimelineOps.freeLayer(p, at, len)
         val fade = if (crawlH > 0f) 0L else 900L
         p = p.copy(overlays = p.overlays + OverlayClip(clip = clip, offsetMs = at, layer = layer, people = people,
-            anim = com.cineforge.app.model.OverlayAnim(inType = if (fade > 0) 1 else 0, inMs = fade, outType = if (fade > 0) 1 else 0, outMs = fade)))
+            titleFx = fx, titleMs = com.cineforge.app.engine.TITLE_FX_TIME[fx.coerceIn(0, 8)], letters = letters,
+            anim = com.cineforge.app.model.OverlayAnim(inType = if (fade > 0 && fx == 0) 1 else 0, inMs = fade, outType = if (fade > 0) 1 else 0, outMs = fade)))
         commit(p)
         selection = Selection.Clip(clip.id)
         message = "$name added at ${fmtSec(at)}. Move or trim it on the overlay track."
@@ -6712,6 +6718,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         seek(TimelineOps.seekMs(p, (TimelineOps.frameAt(p, positionMs) + d).coerceAtLeast(0L)))
     }
 
+    /** Plays from [ms] (to see an animation that was just chosen). */
+    fun playFrom(ms: Long) { seek(ms); if (compositionSet && !player.isPlaying) player.play() }
+
     /** To the cut before the playhead (or the start). */
     fun toPreviousCut() {
         val p = project ?: return
@@ -6773,11 +6782,38 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (c.isImage || !c.hasAudio) { message = "This clip has no sound."; return }
         if (c.volume <= 0.001f) { message = "This clip's sound is already off or detached."; return }
         if (abs(c.speed - 1f) > 0.001f || c.hasRamp) { message = "Detach the sound before changing the speed: sound on its own track plays at normal speed."; return }
-        val a = AudioClip(uri = c.uri, name = "Sound of ${c.name.ifEmpty { "clip" }}", kind = AudioClip.KIND_VIDEO, sourceDurationMs = c.sourceDurationMs,
-            startMs = c.startMs, endMs = c.endMs, offsetMs = p.startMsOf(c.id) ?: 0L, volume = c.volume, link = c.id)
-        commit(p.mapClip(c.id) { it.copy(volume = 0f) }.let { it.copy(audio = it.audio + a) })
+        p.audio.firstOrNull { it.link == c.id }?.let { selection = Selection.Audio(it.id); return }
+        val (next, a) = TimelineOps.detached(p, c, split = false) ?: return
+        commit(next)
         loadWave(a)
         selection = Selection.Audio(a.id)
+    }
+
+    /** A point on the selected sound's volume line at the playhead (drag it on the timeline). */
+    fun addVolumePoint() {
+        val p = project ?: return; val a = selectedAudio ?: return
+        val t = positionMs - a.offsetMs + a.startMs
+        if (t < a.startMs || t > a.endMs) { message = "Put the playhead over this sound first."; return }
+        if (a.env.any { abs(it.t - t) < 30 }) { message = "There's a point here already. Drag it up or down on the timeline."; return }
+        applyEdit(p.copy(audio = p.audio.map { if (it.id == a.id) it.copy(env = (it.env + com.cineforge.app.model.VolPoint(t, a.dbAt(t))).sortedBy { q -> q.t }) else it }))
+    }
+    fun clearVolumeLine() { val p = project ?: return; val a = selectedAudio ?: return; applyEdit(p.copy(audio = p.audio.map { if (it.id == a.id) it.copy(env = emptyList()) else it })) }
+
+    /** Sound of the cut before [clipId]: 0 straight, 1 J cut (the next shot is heard first), 2 L cut (the last one runs on), by [ms]. */
+    fun setCutSound(clipId: String, mode: Int, ms: Long, preview: Boolean = true) {
+        val p = project ?: return
+        val i = p.clips.indexOfFirst { it.id == clipId }; if (i < 1) return
+        val next = TimelineOps.setCutSound(p, clipId, mode, ms)
+        if (next == null) {
+            val c = if (mode == 1) p.clips[i] else p.clips[i - 1]
+            message = if (!c.hasAudio || c.isImage) "That shot has no sound." else if (abs(c.speed - 1f) > 0.001f || c.hasRamp) "Works on shots at normal speed."
+                else if (mode == 1) "The next shot has nothing before its first frame. Trim its start a little, then there's sound to bring in early."
+                else "The shot before has nothing after its last frame. Trim its end a little, then there's sound to run on."
+            return
+        }
+        commit(next); next.audio.forEach { loadWave(it) }
+        selection = Selection.Cut(clipId)
+        if (preview) playFrom((p.clipStartMs(i) - 1800L).coerceAtLeast(0L))
     }
 
     /** Waveform under a main clip. */

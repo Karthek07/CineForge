@@ -82,6 +82,7 @@ import com.cineforge.app.model.Project
 import com.cineforge.app.model.TimelineOps
 import com.cineforge.app.model.Transition
 import com.cineforge.app.model.VideoClip
+import com.cineforge.app.model.VolPoint
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -93,6 +94,12 @@ private const val RULER = 24f
 private const val LANE = 38f
 private const val MAIN = 68f
 private const val AUDIO = 40f
+/** The selected sound's track: room for its volume line. */
+private const val AUDIO_BIG = 84f
+
+/** Height (0..1) of [db] on the volume line: 0 dB a third from the top, silence at the bottom. */
+private fun lineY(db: Float) = if (db >= 0f) 0.32f * (1f - db / VolPoint.MAX_DB) else 0.32f + 0.62f * (db / VolPoint.MIN_DB)
+private fun lineDb(y: Float) = if (y <= 0.32f) VolPoint.MAX_DB * (1f - y / 0.32f) else VolPoint.MIN_DB * (y - 0.32f) / 0.62f
 
 /** One row of the timeline, top to bottom (dp). */
 private class Track(val key: String, val label: String, val kind: Int, val n: Int, val top: Float, val h: Float)
@@ -101,14 +108,14 @@ private const val OVER = 1
 private const val VIDEO = 2
 private const val SOUND = 3
 
-private fun tracksOf(p: Project, lanes: Map<String, Int>): List<Track> {
+private fun tracksOf(p: Project, lanes: Map<String, Int>, big: Int): List<Track> {
     val out = ArrayList<Track>(); var y = RULER
     for (l in TimelineOps.overlayTracks(p) - 1 downTo 0) {
         val on = p.overlays.filter { it.layer == l }
         out += Track("o$l", if (on.isNotEmpty() && on.all { it.adjust }) "FX" else "V${l + 2}", OVER, l, y, LANE); y += LANE
     }
     out += Track("v", "V1", VIDEO, 0, y, MAIN); y += MAIN
-    for (a in 0..(lanes.values.maxOrNull() ?: -1)) { out += Track("a$a", "A${a + 1}", SOUND, a, y, AUDIO); y += AUDIO }
+    for (a in 0..(lanes.values.maxOrNull() ?: -1)) { val h = if (a == big) AUDIO_BIG else AUDIO; out += Track("a$a", "A${a + 1}", SOUND, a, y, h); y += h }
     return out
 }
 
@@ -130,7 +137,8 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
     val density = LocalDensity.current
     val view = LocalView.current
     val lanes = remember(p.audio) { TimelineOps.audioLanes(p) }
-    val tracks = remember(p.overlays, lanes) { tracksOf(p, lanes) }
+    val big = (vm.selection as? Selection.Audio)?.let { if (vm.picking) null else lanes[it.id] } ?: -1
+    val tracks = remember(p.overlays, lanes, big) { tracksOf(p, lanes, big) }
     val total = p.totalMs()
     // Milliseconds under the playhead; follows the player except while a finger is moving things.
     var at by remember { mutableDoubleStateOf(vm.positionMs.toDouble()) }
@@ -299,6 +307,19 @@ private class Touch(val vm: EditorViewModel, val p: Project, val tracks: List<Tr
         return list.lastOrNull { o.x >= x(it.at, at) && o.x < max(x(it.at + it.len, at), x(it.at, at) + 10f * dp) }
     }
 
+    private fun row(id: String) = tracks.first { it.kind == SOUND && it.n == (lanes[id] ?: 0) }
+    fun lineTop(id: String) = row(id).top * dp
+    fun lineH(id: String) = (row(id).h - 4f) * dp
+
+    /** The point of the volume line under the finger (index), −1 = the line itself, null = neither. */
+    fun line(a: AudioClip, o: Offset, at: Double): Int? {
+        val top = lineTop(a.id); val h = lineH(a.id)
+        a.env.indices.filter { a.env[it].t in a.startMs..a.endMs }.map { i -> i to (Offset(x(a.offsetMs + a.env[i].t - a.startMs, at), top + lineY(a.env[i].db) * h) - o).getDistance() }
+            .minByOrNull { it.second }?.let { if (it.second < 20f * dp) return it.first }
+        val t = ms(o.x, at) - a.offsetMs + a.startMs
+        return if (abs(top + lineY(a.dbAt(t)) * h - o.y) < 14f * dp) -1 else null
+    }
+
     /** The cut marker under the finger: "intro", "outro" or a clip id. */
     fun cut(o: Offset, at: Double): String? {
         val t = track(o.y)?.takeIf { it.kind == VIDEO } ?: return null
@@ -323,6 +344,34 @@ private suspend fun PointerInputScope.touches(
     fun tick() = view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     val reach = (9f * s.dp / s.px).toLong().coerceAtLeast(1L)
     fun points(skip: Set<String>) = TimelineOps.snapPoints(base, skip, at().toLong(), if (vm.beatSnap) vm.beatMarks else emptyList())
+
+    // ---- the volume line of the selected sound: tap the line for a point, drag points, drag one off to remove it
+    val sound = if (hit?.kind == SOUND && hit.edge == null && hit.id == s.chosen && !vm.picking) base.audio.firstOrNull { it.id == hit.id } else null
+    val grip = sound?.let { s.line(it, down.position, at()) }
+    if (sound != null && grip != null && grip >= 0) {
+        val h = s.lineH(sound.id); val first = sound.env[grip]; var out = base; var started = false
+        while (true) {
+            val e = awaitPointerEvent(); val c = e.changes.firstOrNull { it.id == down.id } ?: break
+            if (e.changes.count { it.pressed } > 1) { out = base; break }
+            if (!c.pressed) break
+            val dd = c.position - down.position
+            if (!started) { if (dd.getDistance() < slop * 0.6f) continue; started = true; vm.pause(); setEditing(true); tick(); view.parent?.requestDisallowInterceptTouchEvent(true) }
+            c.consume()
+            val lo = if (grip > 0) sound.env[grip - 1].t + 10 else sound.startMs; val hi = if (grip < sound.env.lastIndex) sound.env[grip + 1].t - 10 else sound.endMs
+            val gone = c.position.y < s.lineTop(sound.id) - 26 * s.dp || c.position.y > s.lineTop(sound.id) + h + 26 * s.dp
+            var db = lineDb((lineY(first.db) + dd.y / h).coerceIn(0f, 0.94f)).coerceIn(VolPoint.MIN_DB, VolPoint.MAX_DB)
+            if (abs(db) < 0.7f) { if (db != 0f) db = 0f }
+            val t = if (lo <= hi) (first.t + (dd.x / s.px).toLong()).coerceIn(lo, hi) else first.t
+            val env = if (gone) sound.env.filterIndexed { i, _ -> i != grip } else sound.env.mapIndexed { i, q -> if (i == grip) VolPoint(t, db) else q }
+            out = base.copy(audio = base.audio.map { if (it.id == sound.id) it.copy(env = env) else it })
+            vm.draft = out
+            setBubble((sound.offsetMs + t - sound.startMs) to if (gone) "remove" else if (db <= VolPoint.MIN_DB + 0.5f) "silent" else "%+.1f dB".format(db))
+        }
+        setEditing(false); setBubble(null)
+        if (started) vm.applyEdit(out)
+        vm.draft = null
+        return@awaitEachGesture
+    }
 
     // ---- an edge, or the body in slip / slide: starts as soon as the finger moves sideways
     val mode = if (hit?.kind == VIDEO) vm.trimMode else if (hit?.kind == OVER && vm.trimMode == 2 && base.overlay(hit.id)?.clip?.isImage == false) 2 else 0
@@ -472,6 +521,16 @@ private fun tapped(s: Touch, o: Offset, at: Double, onAddClip: () -> Unit) {
     if (vm.picking) { if (h != null && s.p.findClip(h.id)?.gap != true) vm.pick(h.id); return }
     if (h == null) { vm.clearSelection(); return }
     if (h.edge != null) return
+    if (h.kind == SOUND && h.id == s.chosen) {
+        // On the volume line: a new point there.
+        val a = s.p.audio.first { it.id == h.id }
+        when (val g = s.line(a, o, at)) {
+            null -> Unit
+            -1 -> { val t = (s.ms(o.x, at) - a.offsetMs + a.startMs).coerceIn(a.startMs, a.endMs)
+                vm.applyEdit(s.p.copy(audio = s.p.audio.map { if (it.id == a.id) it.copy(env = (it.env + VolPoint(t, a.dbAt(t))).sortedBy { q -> q.t }) else it })); return }
+            else -> { check(g >= 0); return }
+        }
+    }
     vm.select(if (h.kind == SOUND) Selection.Audio(h.id) else Selection.Clip(h.id))
 }
 
@@ -607,6 +666,19 @@ private class Drawer(
             val q = Offset(x0 + (t.toFloat() / c.lengthMs) * (x1 - x0), top + h - (if (o == null) 24f else 8f) * dp)
             if (q.x > l && q.x < r) { diamond(q, 5.4f * dp, filled = true, color = Bg); diamond(q, 4.2f * dp, filled = true, color = if (sel) White else Color(0xFFBDBDBD)) }
         }
+        if (a != null && (sel || a.env.isNotEmpty())) {
+            // Volume line.
+            fun yy(db: Float) = top + lineY(db) * h
+            val path = Path(); val pts = a.env.filter { it.t in a.startMs..a.endMs }
+            path.moveTo(l, yy(a.dbAt(a.startMs + ((l - x0) / px).toLong())))
+            for (q in pts) { val qx = x0 + (q.t - a.startMs) * px; if (qx > l && qx < r) path.lineTo(qx, yy(q.db)) }
+            path.lineTo(r, yy(a.dbAt(a.startMs + ((r - x0) / px).toLong())))
+            clipPath(shape) {
+                if (sel) drawLine(Color(0x30FFFFFF), Offset(l, yy(0f)), Offset(r, yy(0f)), 1f)
+                drawPath(path, Color(0xB3000000), style = Stroke(4 * dp)); drawPath(path, if (sel) White else Color(0xCCFFFFFF), style = Stroke((if (sel) 2f else 1.4f) * dp))
+            }
+            if (sel) for (q in pts) { val c0 = Offset(x0 + (q.t - a.startMs) * px, yy(q.db)); if (c0.x > l - 8 * dp && c0.x < r + 8 * dp) { drawCircle(Bg, 7.5f * dp, c0); drawCircle(White, 5.5f * dp, c0) } }
+        }
         if (sel || tick) drawPath(shape, White, style = Stroke(2 * dp))
         if (sel && !ghost) for (right in listOf(false, true)) {
             // The handles you drag.
@@ -678,8 +750,9 @@ private class Drawer(
         val step = 2.8f * dp; var q = max(l, x0) + 2f
         while (q < min(r, x1)) {
             val ms = a.startMs + (q - x0) / px
-            val v = if (peaks != null && peaks.isNotEmpty()) peaks[(ms / 1000f * Waveform.PER_SECOND).toInt().coerceIn(0, peaks.lastIndex)] else 0.12f
-            val b = (v * a.volume.coerceIn(0f, 1f) * h * 0.82f).coerceAtLeast(1.5f * dp)
+            val v = (if (peaks != null && peaks.isNotEmpty()) peaks[(ms / 1000f * Waveform.PER_SECOND).toInt().coerceIn(0, peaks.lastIndex)] else 0.12f) *
+                (if (a.env.isEmpty()) 1f else Math.pow(10.0, a.dbAt(ms.toLong()) / 20.0).toFloat().coerceAtMost(1.6f))
+            val b = (v * a.volume.coerceIn(0f, 1f) * h * 0.82f).coerceIn(1.5f * dp, h)
             drawLine(ink, Offset(q, top + (h - b) / 2), Offset(q, top + (h + b) / 2), 1.5f * dp)
             q += step
         }

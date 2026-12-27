@@ -74,6 +74,16 @@ fun OverlayPanel(vm: EditorViewModel, o: OverlayClip) {
         ValueSlider("Opacity", "${(t.opacity * 100).roundToInt()}%", t.opacity, 0f..1f, trailing = { KeyControls(vm, "tx.op") }) {
             vm.updateTransform(vm.transformOf(o.clip).copy(opacity = it))
         }
+        if (o.letters.isNotEmpty()) {
+            Label("Title animation")
+            LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(com.cineforge.app.engine.TITLE_FX_NAMES) { i, n -> Pill(n, o.titleFx == i) {
+                    vm.updateOverlay(o.id) { it.copy(titleFx = i, titleMs = com.cineforge.app.engine.TITLE_FX_TIME[i], anim = it.anim.copy(inType = if (i == 0) 1 else 0)) }
+                    vm.playFrom(o.offsetMs)
+                } }
+            }
+            if (o.titleFx > 0) ValueSlider("Comes in over", "%.1f s".format(o.titleMs / 1000f), o.titleMs / 1000f, 0.3f..5f, default = com.cineforge.app.engine.TITLE_FX_TIME[o.titleFx.coerceIn(0, 8)] / 1000f) { v -> vm.updateOverlay(o.id) { it.copy(titleMs = (v * 1000).toLong()) } }
+        }
         Label("Blend")
         LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(OverlayClip.BLEND_NAMES) { i, n -> Pill(n, o.blend == i) { vm.updateOverlay(o.id) { it.copy(blend = i) } } }

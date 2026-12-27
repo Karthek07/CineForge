@@ -460,4 +460,67 @@ object TimelineOps {
             nested = base.nested + inner.nested,
         ).let { it.copy(nested = usedNested(it)) }
     }
+
+    // ------------------------------------------------------------------ sound of a cut
+
+    /**
+     * Detached sound follows the trims of its clip: between [old] and [new], what a clip lost or gained at an
+     * end, its sound does too (a J or L cut keeps its size). A clip whose footage was replaced lets its sound go.
+     */
+    fun linkedTrim(old: Project, new: Project): Project {
+        if (new.audio.none { it.link != null }) return new
+        val before = old.clips.associateBy { it.id }; val now = new.clips.associateBy { it.id }; val had = old.audio.associateBy { it.id }
+        var changed = false
+        val audio = new.audio.map { a ->
+            val b = before[a.link]; val c = now[a.link]
+            if (a.link == null || b == null || c == null || had[a.id] != a || (b.startMs == c.startMs && b.endMs == c.endMs && b.uri == c.uri)) return@map a
+            changed = true
+            if (b.uri != c.uri) return@map a.copy(link = null)
+            val s = (a.startMs + c.startMs - b.startMs).coerceIn(0L, max(0L, a.sourceDurationMs - 2)); val e = (a.endMs + c.endMs - b.endMs).coerceIn(s + 1, a.sourceDurationMs)
+            a.copy(startMs = s, endMs = e)
+        }
+        return if (changed) new.copy(audio = audio) else new
+    }
+
+    /** The sound of [c] on a track of its own, or null when it can't be (no sound, or not at normal speed). */
+    fun detached(p: Project, c: VideoClip, split: Boolean): Pair<Project, AudioClip>? {
+        p.audio.firstOrNull { it.link == c.id }?.let { return p to it }
+        if (c.isImage || c.gap || !c.hasAudio || c.volume <= 0.001f || abs(c.speed - 1f) > 0.001f || c.hasRamp) return null
+        val a = AudioClip(uri = c.uri, name = "Sound of ${c.name.ifEmpty { "clip" }}", kind = AudioClip.KIND_VIDEO, sourceDurationMs = c.sourceDurationMs,
+            startMs = c.startMs, endMs = c.endMs, offsetMs = p.startMsOf(c.id) ?: 0L, volume = c.volume, link = c.id, split = split)
+        return p.mapClip(c.id) { it.copy(volume = 0f) }.let { it.copy(audio = it.audio + a) } to a
+    }
+
+    /** How the sound crosses the cut before clip [id]: 0 straight, 1 J (starts early), 2 L (runs on); and by how much. */
+    fun cutSound(p: Project, id: String): Pair<Int, Long> {
+        val i = p.clips.indexOfFirst { it.id == id }; if (i < 1) return 0 to 0L
+        val b = p.clips[i]; val a = p.clips[i - 1]
+        p.audio.firstOrNull { it.link == b.id }?.let { if (b.startMs - it.startMs > 5) return 1 to b.startMs - it.startMs }
+        p.audio.firstOrNull { it.link == a.id }?.let { if (it.endMs - a.endMs > 5) return 2 to it.endMs - a.endMs }
+        return 0 to 0L
+    }
+
+    /** The most a J ([mode] 1) or L (2) cut can be here: there must be footage to hear, and a shot to hear it under. */
+    fun cutSoundMax(p: Project, id: String, mode: Int): Long {
+        val i = p.clips.indexOfFirst { it.id == id }; if (i < 1) return 0L
+        val b = p.clips[i]; val a = p.clips[i - 1]
+        return if (mode == 1) min(b.startMs, a.lengthMs) else min(max(0L, a.sourceDurationMs - a.endMs), b.lengthMs)
+    }
+
+    /** Sets it. Null when the clip has no sound that can be moved. */
+    fun setCutSound(p: Project, id: String, mode: Int, ms: Long): Project? {
+        val i = p.clips.indexOfFirst { it.id == id }; if (i < 1) return null
+        val b = p.clips[i]; val a = p.clips[i - 1]
+        fun edit(q: Project, aid: String, f: (AudioClip) -> AudioClip) = q.copy(audio = q.audio.map { if (it.id == aid) f(it) else it })
+        // Straight first: both sounds end and start at the cut, and go back into their clips when nothing else holds them out.
+        var q = p
+        q.audio.firstOrNull { it.link == b.id }?.let { s -> if (s.startMs < b.startMs) q = edit(q, s.id) { it.copy(startMs = b.startMs, fadeInMs = if (it.split) 0L else it.fadeInMs) } }
+        q.audio.firstOrNull { it.link == a.id }?.let { s -> if (s.endMs > a.endMs) q = edit(q, s.id) { it.copy(endMs = a.endMs, fadeOutMs = if (it.split) 0L else it.fadeOutMs) } }
+        for (c in listOf(a, b)) q.audio.firstOrNull { it.link == c.id && it.split && it.startMs == c.startMs && it.endMs == c.endMs && it.env.isEmpty() }?.let { s ->
+            q = q.mapClip(c.id) { it.copy(volume = s.volume) }.let { r -> r.copy(audio = r.audio.filterNot { it.id == s.id }) } }
+        if (mode == 0) return synced(q)
+        val x = min(ms, cutSoundMax(q, id, mode)); if (x < 1) return null
+        val (r, s) = detached(q, if (mode == 1) b else a, split = true) ?: return null
+        return synced(edit(r, s.id) { if (mode == 1) it.copy(startMs = b.startMs - x, fadeInMs = min(x * 2 / 3, 500L)) else it.copy(endMs = a.endMs + x, fadeOutMs = min(x * 2 / 3, 800L)) })
+    }
 }

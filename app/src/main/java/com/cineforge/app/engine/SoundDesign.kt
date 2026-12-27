@@ -144,6 +144,8 @@ object SoundDesign {
         private val act: BooleanArray?, private val offsetMs: Long, duckDb: Float,
         /** Volume line: (µs from the start of the sound, dB), sorted. */
         line: List<Pair<Long, Float>> = emptyList(),
+        /** The whole curve times this (loud curves are made ≤ 1 here and brought up by [BoostProcessor]). */
+        private val scale: Float = 1f,
     ) : GainProcessor.GainProvider {
         private val lt = LongArray(line.size) { line[it].first }
         private val ld = FloatArray(line.size) { line[it].second }
@@ -175,7 +177,7 @@ object SoundDesign {
 
         override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
             val tUs = samplePosition * 1_000_000L / sampleRate.coerceAtLeast(1)
-            var g = vol * lineGain(tUs)
+            var g = vol * scale * lineGain(tUs)
             if (fadeInUs > 0 && tUs < fadeInUs) g *= tUs.toFloat() / fadeInUs
             if (fadeOutUs > 0 && tUs > lenUs - fadeOutUs) g *= ((lenUs - tUs).toFloat() / fadeOutUs).coerceIn(0f, 1f)
             val e = env

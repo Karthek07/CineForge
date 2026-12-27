@@ -799,6 +799,8 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     ToolItem("Delete", Glyph.DELETE) { vm.deleteSelected() },
                 )),
                 Sec("Sound", Glyph.VOLUME, listOf(
+                    ToolItem("Volume point", Glyph.CURVES) { vm.addVolumePoint() },
+                    ToolItem("Clear line", Glyph.CLOSE, enabled = audio.env.isNotEmpty()) { vm.clearVolumeLine() },
                     ToolItem("Volume", Glyph.VOLUME) { onTool(Tool.AUDIO_VOLUME) },
                     ToolItem("Fade", Glyph.FADE) { onTool(Tool.AUDIO_FADE) },
                     ToolItem(if (vm.project?.duckMusic == true) "Duck: on" else "Duck: off", Glyph.VOLUME) { vm.setDuckMusic(vm.project?.duckMusic != true) },

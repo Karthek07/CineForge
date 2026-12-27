@@ -569,6 +569,7 @@ private class OverlayCompositeProgram(
         return v
     }
 
+    private var titleFx: TitleFx? = null
     private var lastMapping: TransformMapping? = null
     private var lastGraded = false
 
@@ -631,6 +632,10 @@ private class OverlayCompositeProgram(
             }
             srcTex = cur.tex
         }
+
+        // ---- the title's own animation
+        if (o.titleFx > 0) srcTex = runCatching { (titleFx ?: TitleFx(hp).also { titleFx = it }).draw(o, srcTex, sw, sh, (t - a.timing.clipStartUs) / 1000f, a.timing.clipLengthUs / 1000f) }
+            .onFailure { com.cineforge.app.CrashLog.error("title-fx", it) }.getOrDefault(srcTex)
 
         // ---- 2. one resample into the frame
         placed.ensure(outW, outH, hp)
@@ -779,6 +784,7 @@ private class OverlayCompositeProgram(
         } catch (e: GlUtil.GlException) {
             // ignore
         }
+        titleFx?.release(); titleFx = null
         ppl?.close(); runCatching { if (pplTex != 0) GlUtil.deleteTexture(pplTex) }; small.free(); feetTex.free()
         srcA.free(); srcB.free(); placed.free(); unp.free(); graded.free(); acc.forEach { it.free() }
         grades.values.forEach { runCatching { it.release() } }

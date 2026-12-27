@@ -86,3 +86,21 @@ class MasterProcessor(private val gainDb: Float, private val ceilingDb: Float = 
     @Deprecated("") @Suppress("OVERRIDE_DEPRECATION")
     override fun onFlush() { env = 1.0; if (::eq.isInitialized) for (a in eq) for (b in a) { b.x1 = 0.0; b.x2 = 0.0; b.y1 = 0.0; b.y2 = 0.0 } }
 }
+
+/** Louder by [gain], with peaks rounded off softly instead of clipping. */
+class BoostProcessor(private val gain: Float) : BaseAudioProcessor() {
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        return inputAudioFormat
+    }
+
+    private fun soft(x: Float): Float { val a = abs(x); return if (a <= 0.8f) x else sign(x) * (0.8f + 0.2f * tanh((a - 0.8f) / 0.2f)) }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val inb = inputBuffer.order(ByteOrder.nativeOrder())
+        val out = replaceOutputBuffer(inb.remaining()).order(ByteOrder.nativeOrder())
+        if (this.inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) while (inb.remaining() >= 4) out.putFloat(soft(inb.float * gain))
+        else while (inb.remaining() >= 2) out.putShort((soft(inb.short / 32768f * gain) * 32767f).roundToInt().toShort())
+        inb.position(inb.limit()); out.flip()
+    }
+}

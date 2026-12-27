@@ -102,7 +102,19 @@ data class AudioClip(
     val env: List<VolPoint> = emptyList(),
     /** Sound detached from this main clip: it stays in sync with that clip's picture. */
     val link: String? = null,
+    /** Detached by a J or L cut (goes back into its clip when the cut is made straight). */
+    val split: Boolean = false,
 ) {
+    /** The volume line at source time [t] ms. */
+    fun dbAt(t: Long): Float {
+        if (env.isEmpty()) return 0f
+        val i = env.indexOfFirst { it.t > t }
+        if (i == 0) return env[0].db
+        if (i < 0) return env.last().db
+        val a = env[i - 1]; val b = env[i]
+        return a.db + (b.db - a.db) * (t - a.t) / (b.t - a.t).coerceAtLeast(1L)
+    }
+
     val lengthMs: Long get() = (endMs - startMs).coerceAtLeast(1L)
 
     companion object {
@@ -221,6 +233,11 @@ data class OverlayClip(
     val castDir: Float = 0.5f,
     /** Adjustment layer: no picture of its own; its grade is applied to everything below it. */
     val adjust: Boolean = false,
+    /** Title animation (index in TitleFx.NAMES), how long it takes to come in, and where each letter stands in the picture
+     *  (x0, x1, y0, y1 for every letter, 0..1, y down, in reading order). */
+    val titleFx: Int = 0,
+    val titleMs: Long = 1500L,
+    val letters: List<Float> = emptyList(),
 ) {
     val id: String get() = clip.id
     val endMs: Long get() = offsetMs + clip.lengthMs
