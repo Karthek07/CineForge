@@ -58,7 +58,7 @@ class SelectTest {
         try {
             var comp: androidx.media3.transformer.Composition? = null
             TestKit.main { vm.testReleasePreview(); comp = vm.testComposition(360) }
-            val f = try { TestKit.export(comp ?: error("no composition"), "select", sec = 2400, stuckSec = 400) } finally { TestKit.main { vm.testRestorePreview() } }
+            val f = try { TestKit.export(comp ?: error("no composition"), "select", sec = 2400, stuckSec = 150) } finally { TestKit.main { vm.testRestorePreview() } }
             for (us in longArrayOf(300_000L, 2_000_000L)) {
                 val a = TestKit.frame(u, us); val c = TestKit.frame(Uri.fromFile(f), us)
                 TestKit.save(a, "sel_src_${us / 1000}"); TestKit.save(c, "sel_export_${us / 1000}")

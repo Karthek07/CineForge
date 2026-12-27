@@ -78,6 +78,7 @@ object TestKit {
             val now = System.currentTimeMillis()
             if (p != lastP) { lastP = p; lastChange = now }
             log("     export $name: ${(now - start) / 1000}s, $p%")
+            if (now - lastChange in 60_000L..75_000L) dumpThreads()
             if (now - lastChange > stuckSec * 1000L) { main { t?.cancel() }; error("export $name STUCK at $p% for ${stuckSec}s") }
             if (now - start > sec * 1000L) { main { t?.cancel() }; error("export $name too slow (${sec}s, at $p%)") }
         }
@@ -85,6 +86,17 @@ object TestKit {
         check(f.length() > 1000) { "export $name produced an empty file" }
         log("     export $name took ${(System.currentTimeMillis() - start) / 1000}s")
         return f
+    }
+
+    /** What every busy thread is doing (a stalled export). */
+    private fun dumpThreads() {
+        for ((t, st) in Thread.getAllStackTraces()) {
+            if (st.isEmpty()) continue
+            val top = st.take(14).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }
+            if (top.startsWith("MessageQueue.nativePollOnce") || top.startsWith("Object.wait") && !t.name.contains("ffect") || top.startsWith("Unsafe.park") || top.startsWith("VMStack")) continue
+            log("     [${t.name} ${t.state}] ${top.take(700)}")
+        }
+        CrashLog.snapshot().lines().takeLast(12).forEach { log("     event: ${it.take(200)}") }
     }
 
     fun frame(uri: Uri, us: Long, w: Int = 320, h: Int = 180): Bitmap {
