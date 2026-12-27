@@ -73,7 +73,7 @@ private class CrossTransitionProgram(
 
     init {
         try {
-            prepOes = GlProgram(VERTEX, "#extension GL_OES_EGL_image_external : require\n#define OES 1\n$PREP")
+            prepOes = GlProgram(VERTEX, "#extension GL_OES_EGL_image_external : require\n" + PREP.replace("uniform sampler2D uTex;", "uniform samplerExternalOES uTex;")) // written out, not #ifdef'd: see Overlays prepSource
             prep2d = GlProgram(VERTEX, PREP)
             place = GlProgram(ClipTransformProgram.VERTEX, ClipTransformProgram.FRAGMENT)
             blend = GlProgram(VERTEX, BLEND)
@@ -281,11 +281,7 @@ void main() {
 
         const val PREP = """
 precision highp float;
-#ifdef OES
-uniform samplerExternalOES uTex;
-#else
 uniform sampler2D uTex;
-#endif
 uniform mat4 uTexMatrix;
 uniform float uHdr;
 uniform float uHdrWhite;

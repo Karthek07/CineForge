@@ -651,8 +651,12 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   Titles "Behind people". Test class: SceneTest.
 
 ## v9.3.1 — overlays never show the wrong picture
-- OverlaySources keyed its textures by the EGL context address; a new context can reuse a destroyed one's address, so after
-  an export / HDR switch a title or photo overlay could show another texture (often the video itself). Now keyed by GL
-  thread + context (owner()).
+- OverlaySources keyed its textures by the EGL context address; a new context can reuse a destroyed one's address, so a
+  kept texture number could mean another picture. Now keyed by GL thread + context (owner()). (Hardening: not seen in practice.)
 - LiveMasks / AiMasks.resize load OpenCV themselves (people masks failed when they were the first AI tool used).
 - Picture files without a type (restored backups) are recognised by content (MediaProbe).
+
+## v9.3.2
+- The Android emulator's driver looks for "samplerExternalOES" in shader text, even inside a disabled #ifdef, and then samples
+  the video instead of the picture: photo / title overlays were never really tested on the emulator (old title3d
+  change=39). The two PREP shaders are written out per variant now. Real phones were not affected.
