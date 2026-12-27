@@ -267,6 +267,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         val until = SystemClock.uptimeMillis() + 600
         synchronized(lock) {
             while (!available && SystemClock.uptimeMillis() < until) lock.wait(20)
+            if (!available) com.cineforge.app.CrashLog.log("second-picture", "latch: no picture arrived for $pts")
             available = false
         }
         st.updateTexImage()
