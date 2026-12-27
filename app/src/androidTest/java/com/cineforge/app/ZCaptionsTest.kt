@@ -9,7 +9,7 @@ import org.junit.runner.RunWith
 
 /** Auto captions on synthetic speech ("Hello world. This is a test of automatic captions."). */
 @RunWith(AndroidJUnit4::class)
-class CaptionsTest {
+class ZCaptionsTest {
     @Test
     fun captionsFromSpeech() {
         val sp = runCatching { TestKit.asset("speech.mp4") }.getOrNull()
