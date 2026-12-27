@@ -1,5 +1,9 @@
 package com.cineforge.app.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -278,24 +282,66 @@ fun ValueSlider(
     range: ClosedFloatingPointRange<Float>,
     onFinished: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    /** What Reset / double-tap goes back to; null = 0 for centred sliders, else the value when the panel opened. */
+    default: Float? = null,
     onChange: (Float) -> Unit,
 ) {
+    val opened = remember(label) { value }
+    val def = default ?: if (range.start < 0f && range.endInclusive > 0f) 0f else opened
+    val span = (range.endInclusive - range.start).coerceAtLeast(1e-6f)
+    val changed = kotlin.math.abs(value - def) > span * 0.002f
+    val reset = {
+        onChange(def.coerceIn(range.start, range.endInclusive))
+        onFinished?.invoke()
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Row(Modifier.padding(horizontal = 4.dp).height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.padding(horizontal = 4.dp).height(32.dp)
+                .pointerInput(def) { detectTapGestures(onDoubleTap = { reset() }) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(label, fontSize = 13.sp, color = Muted)
             Spacer(Modifier.weight(1f))
-            Text(valueText, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = White)
+            if (changed) {
+                // Reset just this one (Lightroom-style; double-tap the slider does the same).
+                Text("↺", fontSize = 16.sp, color = Muted, modifier = Modifier.clip(CircleShape).clickable { reset() }.padding(horizontal = 8.dp, vertical = 2.dp))
+            }
+            Text(valueText, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (changed) White else Muted)
             if (trailing != null) {
                 Spacer(Modifier.width(6.dp))
                 trailing()
             }
         }
+        // Double-tap anywhere on the slider resets it (watched before the slider handles the touch).
+        var lastTapAt by remember { mutableLongStateOf(0L) }
+        var lastTapX by remember { mutableFloatStateOf(-1000f) }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
             onValueChangeFinished = onFinished,
             colors = panelSliderColors(),
+            modifier = Modifier.pointerInput(def) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val t0 = down.uptimeMillis; val x0 = down.position.x
+                    var moved = false
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (kotlin.math.abs(ch.position.x - x0) > viewConfiguration.touchSlop) moved = true
+                        if (!ch.pressed) {
+                            val isTap = !moved && ch.uptimeMillis - t0 < 300
+                            if (isTap && t0 - lastTapAt < 350 && kotlin.math.abs(x0 - lastTapX) < 80f) {
+                                lastTapAt = 0L
+                                // After the slider's own handling of this tap.
+                                kotlinx.coroutines.MainScope().launch { reset() }
+                            } else if (isTap) { lastTapAt = ch.uptimeMillis; lastTapX = x0 } else lastTapAt = 0L
+                            break
+                        }
+                    }
+                }
+            },
         )
     }
 }
@@ -332,7 +378,7 @@ fun ParamStrip(vm: EditorViewModel, defs: List<ParamDef>) {
     val def = defs[sel]
     val p = vm.params
     Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
-        ValueSlider(def.label, def.fmt(def.get(p)), def.get(p), def.range, trailing = { KeyControls(vm, def.key) }) {
+        ValueSlider(def.label, def.fmt(def.get(p)), def.get(p), def.range, trailing = { KeyControls(vm, def.key) }, default = def.default) {
             vm.update(def.set(vm.params, it))
         }
         Spacer(Modifier.height(4.dp))
@@ -393,12 +439,12 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
     val lutActive = p.lutId != null || vm.lutName != null
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
         if (lutActive) {
-            ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }) {
+            ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }, default = 1f) {
                 vm.update(vm.params.copy(lutAmount = it))
             }
         }
         if (p.look != 0) {
-            ValueSlider("Look strength", plainPct(p.lookAmount), p.lookAmount, 0f..1f, trailing = { KeyControls(vm, "lookAmount") }) {
+            ValueSlider("Look strength", plainPct(p.lookAmount), p.lookAmount, 0f..1f, trailing = { KeyControls(vm, "lookAmount") }, default = 1f) {
                 vm.update(vm.params.copy(lookAmount = it))
             }
         }

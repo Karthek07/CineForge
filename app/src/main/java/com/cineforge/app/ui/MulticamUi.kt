@@ -147,8 +147,8 @@ fun SkyPanel(vm: EditorViewModel) {
             Pill("Your photo…", p.skyType == 6) { onPickPhoto() }
         }
         if (p.skyType > 0) {
-            ValueSlider("Amount", "${(p.skyAmt * 100).roundToInt()}", p.skyAmt, 0f..1f) { vm.update(vm.params.copy(skyAmt = it)) }
-            ValueSlider("Scene relight", "${(p.skyRelight * 100).roundToInt()}", p.skyRelight, 0f..1f) { vm.update(vm.params.copy(skyRelight = it)) }
+            ValueSlider("Amount", "${(p.skyAmt * 100).roundToInt()}", p.skyAmt, 0f..1f, default = 1f) { vm.update(vm.params.copy(skyAmt = it)) }
+            ValueSlider("Scene relight", "${(p.skyRelight * 100).roundToInt()}", p.skyRelight, 0f..1f, default = 0.35f) { vm.update(vm.params.copy(skyRelight = it)) }
         }
         Text("Works best with a clear sky edge (horizon, buildings, trees). The new sky stays still while clouds drift, so it suits locked-off and slow shots best.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
@@ -176,9 +176,9 @@ fun DepthPanel(vm: EditorViewModel) {
         }
         Text("2.5D: near things move more than far ones, like a real camera move. Vertigo: the background grows while your subject keeps its size (the Jaws / Vertigo shot).",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
-        ValueSlider("Depth fog", "${(p.depthFog * 100).roundToInt()}", p.depthFog, 0f..1f) { vm.update(vm.params.copy(depthFog = it)) }
-        ValueSlider("Depth blur", "${(p.depthBlur * 100).roundToInt()}", p.depthBlur, 0f..1f) { vm.update(vm.params.copy(depthBlur = it)) }
-        if (p.depthBlur > 0f) ValueSlider("Focus distance", if (p.depthFocus > 0.66f) "near" else if (p.depthFocus > 0.33f) "middle" else "far", p.depthFocus, 0f..1f) { vm.update(vm.params.copy(depthFocus = it)) }
+        ValueSlider("Depth fog", "${(p.depthFog * 100).roundToInt()}", p.depthFog, 0f..1f, default = 0f) { vm.update(vm.params.copy(depthFog = it)) }
+        ValueSlider("Depth blur", "${(p.depthBlur * 100).roundToInt()}", p.depthBlur, 0f..1f, default = 0f) { vm.update(vm.params.copy(depthBlur = it)) }
+        if (p.depthBlur > 0f) ValueSlider("Focus distance", if (p.depthFocus > 0.66f) "near" else if (p.depthFocus > 0.33f) "middle" else "far", p.depthFocus, 0f..1f, default = 0.85f) { vm.update(vm.params.copy(depthFocus = it)) }
         Text("Small amounts look real. The first frames take a moment while the AI computes depth.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
     }

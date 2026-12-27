@@ -58,7 +58,7 @@ fun LookStillPanel(vm: EditorViewModel) {
             }
             if (p.lookMatch != null) Pill("Remove", false) { vm.update(vm.params.copy(lookMatch = null)) }
         }
-        if (p.lookMatch != null) ValueSlider("Strength", "${(p.lookMatchAmt * 100).roundToInt()}%", p.lookMatchAmt, 0f..1f) { vm.update(vm.params.copy(lookMatchAmt = it)) }
+        if (p.lookMatch != null) ValueSlider("Strength", "${(p.lookMatchAmt * 100).roundToInt()}%", p.lookMatchAmt, 0f..1f, default = 1f) { vm.update(vm.params.copy(lookMatchAmt = it)) }
         Text("Pause on a typical frame of your shot first: it's measured against the still.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
     }
 }
@@ -119,11 +119,11 @@ fun RelightPanel(vm: EditorViewModel) {
             Pill("Moon rim", false) { vm.update(vm.params.copy(relight = 0.25f, relightAz = 30f, relightEl = 0.6f, relightWarm = -0.8f, rimLight = 0.8f)) }
             Pill("Top light", false) { vm.update(vm.params.copy(relight = 0.6f, relightAz = 90f, relightEl = 0.9f, relightWarm = 0f, rimLight = 0f)) }
         }
-        ValueSlider("Key light", "${(p.relight * 100).roundToInt()}", p.relight, 0f..1f) { vm.update(vm.params.copy(relight = it)) }
-        ValueSlider("Direction", "${p.relightAz.roundToInt()}°", p.relightAz, 0f..360f) { vm.update(vm.params.copy(relightAz = it)) }
-        ValueSlider("Height", "${(p.relightEl * 100).roundToInt()}", p.relightEl, 0f..1f) { vm.update(vm.params.copy(relightEl = it)) }
-        ValueSlider("Colour", if (p.relightWarm >= 0) "warm ${(p.relightWarm * 100).roundToInt()}" else "cool ${(-p.relightWarm * 100).roundToInt()}", p.relightWarm, -1f..1f) { vm.update(vm.params.copy(relightWarm = it)) }
-        ValueSlider("Rim light", "${(p.rimLight * 100).roundToInt()}", p.rimLight, 0f..1f) { vm.update(vm.params.copy(rimLight = it)) }
+        ValueSlider("Key light", "${(p.relight * 100).roundToInt()}", p.relight, 0f..1f, default = 0f) { vm.update(vm.params.copy(relight = it)) }
+        ValueSlider("Direction", "${p.relightAz.roundToInt()}°", p.relightAz, 0f..360f, default = 150f) { vm.update(vm.params.copy(relightAz = it)) }
+        ValueSlider("Height", "${(p.relightEl * 100).roundToInt()}", p.relightEl, 0f..1f, default = 0.5f) { vm.update(vm.params.copy(relightEl = it)) }
+        ValueSlider("Colour", if (p.relightWarm >= 0) "warm ${(p.relightWarm * 100).roundToInt()}" else "cool ${(-p.relightWarm * 100).roundToInt()}", p.relightWarm, -1f..1f, default = 0.3f) { vm.update(vm.params.copy(relightWarm = it)) }
+        ValueSlider("Rim light", "${(p.rimLight * 100).roundToInt()}", p.rimLight, 0f..1f, default = 0f) { vm.update(vm.params.copy(rimLight = it)) }
     }
 }
 
@@ -134,8 +134,8 @@ fun SkinPanel(vm: EditorViewModel) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
         Text("Works only on skin colours: smooths blemishes and texture while keeping edges, eyes and hair sharp, and evens blotchy or red tone toward natural skin.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
-        ValueSlider("Smooth skin", "${(p.skinSmooth * 100).roundToInt()}", p.skinSmooth, 0f..1f) { vm.update(vm.params.copy(skinSmooth = it)) }
-        ValueSlider("Even tone", "${(p.skinEven * 100).roundToInt()}", p.skinEven, 0f..1f) { vm.update(vm.params.copy(skinEven = it)) }
+        ValueSlider("Smooth skin", "${(p.skinSmooth * 100).roundToInt()}", p.skinSmooth, 0f..1f, default = 0f) { vm.update(vm.params.copy(skinSmooth = it)) }
+        ValueSlider("Even tone", "${(p.skinEven * 100).roundToInt()}", p.skinEven, 0f..1f, default = 0f) { vm.update(vm.params.copy(skinEven = it)) }
         Row(Modifier.padding(start = 18.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Off" to (0f to 0f), "Subtle" to (0.3f to 0.25f), "Film beauty" to (0.55f to 0.45f)).forEach { (n, v) ->
                 Pill(n, p.skinSmooth == v.first && p.skinEven == v.second) { vm.update(vm.params.copy(skinSmooth = v.first, skinEven = v.second)) }

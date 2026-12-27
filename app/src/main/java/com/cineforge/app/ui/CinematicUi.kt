@@ -158,8 +158,8 @@ fun DayForNightPanel(vm: EditorViewModel) {
     val p = vm.params
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
         Note("Hollywood's oldest trick (Mad Max: Fury Road, westerns): shoot in daylight, turn it into a moonlit night. The AI finds the sky and darkens it below the land; far things sink into the dark.")
-        ValueSlider("Night", "${(p.night * 100).roundToInt()}", p.night, 0f..1f) { vm.update(vm.params.copy(night = it)) }
-        ValueSlider("Moonlight", if (p.nightMoon < 0.3f) "neutral" else if (p.nightMoon < 0.7f) "blue" else "deep blue", p.nightMoon, 0f..1f) { vm.update(vm.params.copy(nightMoon = it)) }
+        ValueSlider("Night", "${(p.night * 100).roundToInt()}", p.night, 0f..1f, default = 0f) { vm.update(vm.params.copy(night = it)) }
+        ValueSlider("Moonlight", if (p.nightMoon < 0.3f) "neutral" else if (p.nightMoon < 0.7f) "blue" else "deep blue", p.nightMoon, 0f..1f, default = 0.6f) { vm.update(vm.params.copy(nightMoon = it)) }
         PillRow {
             Pill("Moonlit", false) { vm.update(vm.params.copy(night = 1f, nightMoon = 0.6f)) }
             Pill("Deep night", false) { vm.update(vm.params.copy(night = 1f, nightMoon = 0.95f)) }
@@ -176,9 +176,9 @@ fun GodRaysPanel(vm: EditorViewModel) {
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
         Note("Beams of light through trees, windows, smoke and haze, coming from the light in the shot.")
-        ValueSlider("Rays", "${(p.rays * 100).roundToInt()}", p.rays, 0f..1f) { vm.update(vm.params.copy(rays = it)) }
-        ValueSlider("Length", "${(p.rayLen * 100).roundToInt()}", p.rayLen, 0.1f..1f) { vm.update(vm.params.copy(rayLen = it)) }
-        ValueSlider("Colour", if (p.rayWarm < 0.33f) "cool" else if (p.rayWarm < 0.66f) "daylight" else "golden", p.rayWarm, 0f..1f) { vm.update(vm.params.copy(rayWarm = it)) }
+        ValueSlider("Rays", "${(p.rays * 100).roundToInt()}", p.rays, 0f..1f, default = 0f) { vm.update(vm.params.copy(rays = it)) }
+        ValueSlider("Length", "${(p.rayLen * 100).roundToInt()}", p.rayLen, 0.1f..1f, default = 0.55f) { vm.update(vm.params.copy(rayLen = it)) }
+        ValueSlider("Colour", if (p.rayWarm < 0.33f) "cool" else if (p.rayWarm < 0.66f) "daylight" else "golden", p.rayWarm, 0f..1f, default = 0.6f) { vm.update(vm.params.copy(rayWarm = it)) }
         Head("Where the light is")
         PillRow {
             Pill("Follow the brightest light", p.rayX < 0f) { vm.pickPoint = null; vm.update(vm.params.copy(rayX = -1f)) }
@@ -206,7 +206,7 @@ fun LensesPanel(vm: EditorViewModel) {
                 Text(l.note, fontSize = 11.sp, color = if (on) Color(0xFF333333) else Muted)
             }
         }
-        if (p.lensType != 0) ValueSlider("Strength", "${(p.lensAmt * 100).roundToInt()}", p.lensAmt, 0f..1.5f) { vm.update(vm.params.copy(lensAmt = it)) }
+        if (p.lensType != 0) ValueSlider("Strength", "${(p.lensAmt * 100).roundToInt()}", p.lensAmt, 0f..1.5f, default = 1f) { vm.update(vm.params.copy(lensAmt = it)) }
         Note("Lens character stacks with your own Lens and Effects settings and is never baked into them.", 8)
     }
 }
@@ -226,7 +226,7 @@ fun DiopterPanel(vm: EditorViewModel) {
         PillRow {
             Pill("Split diopter", p.diopter) { vm.update(if (p.diopter) vm.params.copy(diopter = false) else vm.params.copy(diopter = true, depthBlur = maxOf(vm.params.depthBlur, 0.5f))) }
         }
-        ValueSlider("Seam angle", "${p.diopterAngle.roundToInt()}°", p.diopterAngle, -60f..60f) { vm.update(vm.params.copy(diopterAngle = it)) }
+        ValueSlider("Seam angle", "${p.diopterAngle.roundToInt()}°", p.diopterAngle, -60f..60f, default = 0f) { vm.update(vm.params.copy(diopterAngle = it)) }
         ValueSlider("Blur in between", "${(maxOf(p.depthBlur, 0.2f) * 100).roundToInt()}", maxOf(p.depthBlur, 0.2f), 0.2f..1f) { vm.update(vm.params.copy(depthBlur = it)) }
         Note("The seam sits halfway between A and B. Hide it along a vertical edge in the shot (a wall, a door frame) for the classic look.", 8)
     }
@@ -266,8 +266,8 @@ fun StormPanel(vm: EditorViewModel) {
     val p = vm.params
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
         Note("A storm rolls in: heavy cold light, a dark sky, and lightning that floods the scene for a few flickering frames, with bolts in the sky (behind people and buildings).")
-        ValueSlider("Storm", "${(p.storm * 100).roundToInt()}", p.storm, 0f..1f) { vm.update(vm.params.copy(storm = it)) }
-        ValueSlider("Lightning", if (p.lightning <= 0.001f) "Off" else "${(p.lightning * 100).roundToInt()}", p.lightning, 0f..1f) { vm.update(vm.params.copy(lightning = it)) }
+        ValueSlider("Storm", "${(p.storm * 100).roundToInt()}", p.storm, 0f..1f, default = 0f) { vm.update(vm.params.copy(storm = it)) }
+        ValueSlider("Lightning", if (p.lightning <= 0.001f) "Off" else "${(p.lightning * 100).roundToInt()}", p.lightning, 0f..1f, default = 0f) { vm.update(vm.params.copy(lightning = it)) }
         PillRow {
             Pill("New strike pattern", false) { vm.update(vm.params.copy(stormSeed = (vm.params.stormSeed * 31 + 17) % 9973)) }
             Pill("Add thunder", false) { vm.addThunder() }
@@ -281,9 +281,9 @@ fun HazePanel(vm: EditorViewModel) {
     val p = vm.params
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
         Note("Blade Runner air: smoky haze lit by the city, neon lights bleeding wide colour into it, thicker in the distance.")
-        ValueSlider("Haze", "${(p.haze * 100).roundToInt()}", p.haze, 0f..1f) { vm.update(vm.params.copy(haze = it)) }
-        ValueSlider("Neon glow", "${(p.neon * 100).roundToInt()}", p.neon, 0f..1f) { vm.update(vm.params.copy(neon = it)) }
-        ValueSlider("Air colour", if (p.hazeTint < 0.33f) "teal" else if (p.hazeTint < 0.66f) "amber" else "magenta", p.hazeTint, 0f..1f) { vm.update(vm.params.copy(hazeTint = it)) }
+        ValueSlider("Haze", "${(p.haze * 100).roundToInt()}", p.haze, 0f..1f, default = 0f) { vm.update(vm.params.copy(haze = it)) }
+        ValueSlider("Neon glow", "${(p.neon * 100).roundToInt()}", p.neon, 0f..1f, default = 0f) { vm.update(vm.params.copy(neon = it)) }
+        ValueSlider("Air colour", if (p.hazeTint < 0.33f) "teal" else if (p.hazeTint < 0.66f) "amber" else "magenta", p.hazeTint, 0f..1f, default = 0f) { vm.update(vm.params.copy(hazeTint = it)) }
         PillRow {
             Pill("Blade Runner 2049", false) { vm.update(vm.params.copy(haze = 0.7f, neon = 0.3f, hazeTint = 0.5f, temperature = 0.25f)) }
             Pill("Neon night", false) { vm.update(vm.params.copy(haze = 0.5f, neon = 0.8f, hazeTint = 0.9f)) }
@@ -313,7 +313,7 @@ fun LensRainPanel(vm: EditorViewModel) {
     val p = vm.params
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
         Note("Rain on the glass: drops on the lens, each one a tiny lens bending the scene behind it, coming and going slowly.")
-        ValueSlider("Drops", "${(p.lensRain * 100).roundToInt()}", p.lensRain, 0f..1f) { vm.update(vm.params.copy(lensRain = it)) }
+        ValueSlider("Drops", "${(p.lensRain * 100).roundToInt()}", p.lensRain, 0f..1f, default = 0f) { vm.update(vm.params.copy(lensRain = it)) }
         Note("Pairs well with Atmosphere → Rain and Storm.", 8)
     }
 }
@@ -329,7 +329,7 @@ fun ShakePanel(vm: EditorViewModel) {
                 Pill(n, p.shakeType == i) { vm.update(vm.params.copy(shakeType = i, shake = if (vm.params.shake == 0f) 0.6f else vm.params.shake)) }
             }
         }
-        ValueSlider("Amount", if (p.shake == 0f) "Off" else "${(p.shake * 100).roundToInt()}", p.shake, 0f..1.5f) { vm.update(vm.params.copy(shake = it)) }
+        ValueSlider("Amount", if (p.shake == 0f) "Off" else "${(p.shake * 100).roundToInt()}", p.shake, 0f..1.5f, default = 0f) { vm.update(vm.params.copy(shake = it)) }
         Head("Moments")
         PillRow { Pill("Impact hit at the playhead", false) { vm.shakeImpact() } }
         Note("Impact hit: a violent jolt that settles in under a second (an explosion, a punch landing, a door slam). Pair it with Trailer sounds → Impact.", 8)
@@ -343,7 +343,7 @@ fun FilmGatePanel(vm: EditorViewModel) {
         Note("Real film: the camera gate's rounded corners, dust and dirt on the print, scratches, a hair caught in the gate, and film burns where the stock overexposes.")
         Head("Gate")
         PillRow { listOf("None", "35mm", "16mm", "Super 8").forEachIndexed { i, n -> Pill(n, p.filmGate == i) { vm.update(vm.params.copy(filmGate = i)) } } }
-        ValueSlider("Dust & scratches", "${(p.filmDamage * 100).roundToInt()}", p.filmDamage, 0f..1f) { vm.update(vm.params.copy(filmDamage = it)) }
+        ValueSlider("Dust & scratches", "${(p.filmDamage * 100).roundToInt()}", p.filmDamage, 0f..1f, default = 0f) { vm.update(vm.params.copy(filmDamage = it)) }
         Head("Film burn")
         PillRow { Pill("Burn at the playhead", false) { vm.filmBurnAt() } }
         Note("Burns are great between scenes and at the end of a flashback. Add grain, gate weave and flicker in Effects for the full film look.", 8)
@@ -376,7 +376,7 @@ fun PovPanel(vm: EditorViewModel) {
             PillRow { row.forEach { n -> val i = looks.indexOf(n); Pill(n, p.pov == i) { vm.update(vm.params.copy(pov = i)) } } }
             Spacer(Modifier.height(6.dp))
         }
-        if (p.pov != 0) ValueSlider("Strength", "${(p.povAmt * 100).roundToInt()}", p.povAmt, 0f..1f) { vm.update(vm.params.copy(povAmt = it)) }
+        if (p.pov != 0) ValueSlider("Strength", "${(p.povAmt * 100).roundToInt()}", p.povAmt, 0f..1f, default = 1f) { vm.update(vm.params.copy(povAmt = it)) }
         Note("Thermal uses the AI depth (near things run hotter) and skin colour. Flashback pairs well with a film burn at each end.", 8)
     }
 }
@@ -386,9 +386,9 @@ fun TiltShiftPanel(vm: EditorViewModel) {
     val p = vm.params
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
         Note("Miniature world: a thin band in focus with blur above and below, and punchy colour, so a real city looks like a toy model. Best from high up, looking down.")
-        ValueSlider("Miniature", "${(p.tilt * 100).roundToInt()}", p.tilt, 0f..1f) { vm.update(vm.params.copy(tilt = it)) }
-        ValueSlider("Focus line", "${(p.tiltY * 100).roundToInt()}% down", p.tiltY, 0.1f..0.9f) { vm.update(vm.params.copy(tiltY = it)) }
-        ValueSlider("Sharp band", "${(p.tiltWidth * 200).roundToInt()}%", p.tiltWidth, 0.03f..0.35f) { vm.update(vm.params.copy(tiltWidth = it)) }
+        ValueSlider("Miniature", "${(p.tilt * 100).roundToInt()}", p.tilt, 0f..1f, default = 0f) { vm.update(vm.params.copy(tilt = it)) }
+        ValueSlider("Focus line", "${(p.tiltY * 100).roundToInt()}% down", p.tiltY, 0.1f..0.9f, default = 0.55f) { vm.update(vm.params.copy(tiltY = it)) }
+        ValueSlider("Sharp band", "${(p.tiltWidth * 200).roundToInt()}%", p.tiltWidth, 0.03f..0.35f, default = 0.12f) { vm.update(vm.params.copy(tiltWidth = it)) }
         Note("Pair with Speed → faster (2-4×) for the classic tilt-shift time-lapse.", 8)
     }
 }
@@ -449,7 +449,7 @@ fun FlareLibraryPanel(vm: EditorViewModel) {
             PillRow { row.forEach { n -> val i = types.indexOf(n); Pill(n, p.flareType == i) { vm.update(vm.params.copy(flareType = i, anamorphic = if (vm.params.anamorphic == 0f) 0.7f else vm.params.anamorphic)) } } }
             Spacer(Modifier.height(6.dp))
         }
-        ValueSlider("Flare", "${(p.anamorphic * 100).roundToInt()}", p.anamorphic, 0f..1f) { vm.update(vm.params.copy(anamorphic = it)) }
+        ValueSlider("Flare", "${(p.anamorphic * 100).roundToInt()}", p.anamorphic, 0f..1f, default = 0f) { vm.update(vm.params.copy(anamorphic = it)) }
         Head("Where")
         PillRow {
             Pill("Follow the brightest light", p.flareFollow) { vm.pickPoint = null; vm.update(vm.params.copy(flareFollow = !p.flareFollow)) }
