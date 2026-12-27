@@ -191,7 +191,7 @@ object SoundDesign {
             return g
         }
 
-        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = C.TIME_UNSET.let { samplePosition }
+        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = C.TIME_UNSET  // never "plain": anything else makes the processor spin forever
     }
 
     // ---------------------------------------------------------------- beat detection

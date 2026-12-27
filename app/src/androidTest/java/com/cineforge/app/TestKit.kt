@@ -98,7 +98,7 @@ object TestKit {
             if (top.startsWith("MessageQueue.nativePollOnce") || top.startsWith("Object.wait") && !t.name.contains("ffect") || top.startsWith("Unsafe.park") || top.startsWith("VMStack")) continue
             log("     [${t.name} ${t.state}] ${top.take(700)}")
         }
-        CrashLog.snapshot().lines().takeLast(12).forEach { log("     event: ${it.take(200)}") }
+        CrashLog.snapshot().lines().takeLast(40).forEach { log("     event: ${it.take(200)}") }
     }
 
     fun frame(uri: Uri, us: Long, w: Int = 320, h: Int = 180): Bitmap {

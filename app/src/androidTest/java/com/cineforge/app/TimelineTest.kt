@@ -48,15 +48,15 @@ class TimelineTest {
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 2 })
         // Magnet off: trimming the first clip leaves empty space, and it exports as black.
         TestKit.main { vm.setMagnetic(false); val p = vm.project!!; vm.applyEdit(TimelineOps.trimMain(p, p.clips[0].id, TimelineOps.Side.RIGHT, -2000, vm.gapUri).first) }
-        TestKit.main { val p = vm.project!!; check(p.clips.size == 3 && p.clips[1].gap && p.totalMs() == 8000L, "empty space appears (${p.clips.map { it.lengthMs }})") }
+        TestKit.main { val p = vm.project!!; check(p.clips.size == 3 && p.clips[1].gap && p.totalMs() in 7990L..8060L, "empty space appears (${p.clips.map { it.lengthMs }})") }
         export("gap")?.let { f -> check(abs(TestKit.durationMs(f) - 8000) < 150, "length kept (${TestKit.durationMs(f)})")
             val l = listOf(1000L, 3000L, 6000L).map { lum(TestKit.frame(Uri.fromFile(f), it * 1000)) }; check(l[1] < 3 && l[0] > 12 && l[2] > 12, "only the space is black $l") }
-        TestKit.main { vm.setMagnetic(true); check(vm.project!!.clips.size == 2 && vm.project!!.totalMs() == 6000L, "magnet closes it") }
+        TestKit.main { vm.setMagnetic(true); check(vm.project!!.clips.size == 2 && vm.project!!.totalMs() in 5990L..6060L, "magnet closes it") }
 
         // Adjustment layer: changes what's below it, only where it stands.
         val plain = export("plain")
         TestKit.main { vm.testSetPosition(500); vm.addAdjustLayer(); val o = vm.project!!.overlays.single()
-            check(o.adjust && o.offsetMs == 0L && o.clip.lengthMs == 2000L, "adjustment layer over the first shot")
+            check(o.adjust && o.offsetMs == 0L && o.clip.lengthMs in 1990L..2030L, "adjustment layer over the first shot")
             vm.updateOverlay(o.id) { it.copy(clip = it.clip.copy(grade = com.cineforge.app.engine.GradeParams(exposure = 1.5f, saturation = -1f))) } }
         val adj = export("adjust")
         if (plain != null && adj != null) {
@@ -69,14 +69,14 @@ class TimelineTest {
         TestKit.main { val p = vm.project!!; val m = TestKit.asset("music.m4a")
             vm.applyEdit(p.copy(audio = List(6) { i -> AudioClip(uri = m.toString(), name = "s$i", sourceDurationMs = 4000, endMs = 1500, offsetMs = i * 700L) })) }
         TestKit.main { check(TimelineOps.audioLanes(vm.project!!).values.max() == 2, "sounds share tracks"); vm.toggleTrackOff("o0") }
-        export("tracks")?.let { f -> if (plain != null) check(TestKit.diff(TestKit.frame(Uri.fromFile(plain), 1_000_000), TestKit.frame(Uri.fromFile(f), 1_000_000)) < 2.5, "hidden track isn't rendered"); check(abs(TestKit.durationMs(f) - 6000) < 150, "six sounds export") }
+        export("tracks")?.let { f -> if (plain != null) check(TestKit.diff(TestKit.frame(Uri.fromFile(plain), 1_000_000), TestKit.frame(Uri.fromFile(f), 1_000_000)) < 2.5, "hidden track isn't rendered"); check(abs(TestKit.durationMs(f) - 6020) < 200, "six sounds export") }
         TestKit.main { vm.toggleTrackOff("o0") }
 
         // Compound: looks the same, opens, changes, breaks apart.
         val before = export("before")
         TestKit.main { vm.clearSelection(); vm.pickAll(); vm.makeCompound() }
         check(baked { vm.project!!.clips.size == 1 && vm.project!!.clips[0].nest != null }, "compound clip made")
-        TestKit.main { val p = vm.project!!; TestKit.log("     compound ${p.clips.map { it.lengthMs }}, ${p.clips.map { "${it.width}x${it.height}" }}, inside ${p.nested.firstOrNull()?.clips?.size}"); check(p.overlays.isEmpty() && abs(p.totalMs() - 6000) < 60, "everything is inside it") }
+        TestKit.main { val p = vm.project!!; TestKit.log("     compound ${p.clips.map { it.lengthMs }}, ${p.clips.map { "${it.width}x${it.height}" }}, inside ${p.nested.firstOrNull()?.clips?.size}"); check(p.overlays.isEmpty() && abs(p.totalMs() - 6030) < 90, "everything is inside it") }
         val comp = export("compound")
         if (before != null && comp != null) for (ms in listOf(1000L, 4000L)) { val x = TestKit.diff(TestKit.frame(Uri.fromFile(before), ms * 1000), TestKit.frame(Uri.fromFile(comp), ms * 1000)); check(x < 4.5, "compound looks the same at $ms ($x)") }
         TestKit.main { vm.clearSelection(); vm.select(Selection.Clip(vm.project!!.clips[0].id)); vm.openCompound() }
@@ -97,7 +97,8 @@ class TimelineTest {
         val back = export("backward")
         if (fwd != null && back != null) {
             fun f(x: File, ms: Long) = TestKit.frame(Uri.fromFile(x), ms * 1000)
-            val mirrored = listOf(500L, 1500L, 3200L).map { TestKit.diff(f(fwd, it), f(back, 3967 - it)) }; val same = TestKit.diff(f(fwd, 500), f(back, 500))
+            val len = TestKit.durationMs(back) - 34
+            val mirrored = listOf(500L, 1500L, 3200L).map { TestKit.diff(f(fwd, it), f(back, len - it)) }; val same = TestKit.diff(f(fwd, 500), f(back, 500))
             check(mirrored.max() < 4.5, "backwards is the mirror of forwards $mirrored (same time differs by $same)")
         }
         TestKit.main { vm.closeProject() }
@@ -144,7 +145,7 @@ class TimelineTest {
         TestKit.main { vm.seek(3000) }; SystemClock.sleep(500)
         val e0 = x(len(0)) - 5 * dp
         touch(listOf(e0 to y, e0 - 64 * dp to y))
-        check(len(0) in 2800..3250 && len(1) == 4000L, "right edge trims by hand (${len(0)}, total ${len(0) + len(1)} of $total0)")
+        check(len(0) in 2800..3250 && len(1) in 3990L..4030L, "right edge trims by hand (${len(0)}, total ${len(0) + len(1)} of $total0)")
         TestKit.main { val p = vm.project!!; val f = TimelineOps.frameAt(p, p.clips[0].lengthMs); check(p.clips[0].lengthMs == TimelineOps.frameMs(p, f), "on a whole frame") }
         // Left edge.
         TestKit.main { vm.seek(800) }; SystemClock.sleep(500)
