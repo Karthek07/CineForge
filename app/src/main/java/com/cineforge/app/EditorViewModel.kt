@@ -637,7 +637,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun open(p0: Project, inside: Boolean = false) {
         if (!inside && outer.isNotEmpty()) { saveBlocking(); outer = emptyList() }
         gapFile = withContext(Dispatchers.IO) { Uri.fromFile(com.cineforge.app.engine.Titles.black(ctx, frameAspect(p0))).toString() }
-        draft = null; trimView = null; picked = emptySet(); picking = false; scriptOf = null
+        draft = null; trimView = null; picked = emptySet(); picking = false; scriptOf = null; soundCues = null
         // Cinema quality is the standard now; projects made before get it once (Fast can still be picked).
         val p = if (p0.quality < 1) p0.copy(cinemaFx = true, quality = 1) else p0
         CrashLog.log("open", "${p.clips.size} clips (" + p.clips.take(6).joinToString { "${it.width}x${it.height} ${it.fps.toInt()}fps ${if (it.isImage) "photo" else "${it.lengthMs / 1000}s"}${if (it.powers != null) " powers" else ""}" } + "), cinemaFx ${p.cinemaFx}")
@@ -3205,6 +3205,165 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         else updateOverlay(o.id, rebuild = true) { it.copy(plane = null, clip = it.clip.copy(transform = it.clip.transform.copy(scale = fillScale(it.clip)))) }
     }
 
+    // ---- own templates
+    class MyTemplate(val id: String, val name: String, val shots: Int, val ms: Long, val dir: File) { val thumb get() = File(dir, "thumb.jpg") }
+    var myTemplates by mutableStateOf<List<MyTemplate>>(emptyList())
+        private set
+    private val templateDir get() = File(ctx.filesDir, "mytemplates")
+    private val templateJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = false }
+
+    fun loadMyTemplates() { viewModelScope.launch { myTemplates = withContext(Dispatchers.IO) {
+        templateDir.listFiles { f -> File(f, "template.json").exists() }.orEmpty().sortedByDescending { it.lastModified() }.mapNotNull { d -> runCatching {
+            val p = templateJson.decodeFromString(Project.serializer(), File(d, "template.json").readText()); MyTemplate(d.name, p.name, TimelineOps.slots(p), p.totalMs(), d) }.getOrNull() }
+    } } }
+
+    /** Keeps this edit's timing, look, moves, transitions, titles and music as a template. Files it needs are copied. */
+    fun saveAsTemplate(name: String) {
+        val p = project ?: return
+        if (TimelineOps.slots(p) == 0) { message = "Add clips first."; return }
+        val first = p.clips.first { !it.gap }; val th = store.thumbFile(p.id)
+        viewModelScope.launch {
+            busy = "Saving the template…"
+            val ok = withContext(Dispatchers.IO) { runCatching {
+                val d = File(templateDir, com.cineforge.app.model.newId()).apply { mkdirs() }
+                fun keep(uri: String): String {
+                    val u = Uri.parse(uri); val ext = (u.lastPathSegment ?: "").substringAfterLast('.', "").takeIf { it.length in 2..4 } ?: ctx.contentResolver.getType(u)?.substringAfterLast('/')?.take(5) ?: "bin"
+                    val f = File(d, uri.hashCode().toUInt().toString(16) + "." + ext)
+                    if (!f.exists()) ctx.contentResolver.openInputStream(u)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
+                    return Uri.fromFile(f).toString()
+                }
+                val t = TimelineOps.asTemplate(p.copy(name = name.ifBlank { "My template" }))
+                // Titles, music and overlays travel with the template; the shots' own footage doesn't.
+                val o = t.overlays.mapNotNull { x -> if (x.adjust) x else runCatching { x.copy(clip = x.clip.copy(uri = keep(x.clip.uri))) }.getOrNull() }
+                val a = t.audio.mapNotNull { x -> runCatching { x.copy(uri = keep(x.uri), original = null) }.getOrNull() }
+                File(d, "template.json").writeText(templateJson.encodeToString(Project.serializer(), t.copy(overlays = o, audio = a, lutUri = t.lutUri?.let { runCatching { keep(it) }.getOrNull() })))
+                if (th.exists()) th.copyTo(File(d, "thumb.jpg"), true)
+                else com.cineforge.app.engine.Bake.FrameReader(ctx).let { r -> r.at(first.uri, first.isImage, first.startMs, 320)?.let { b -> File(d, "thumb.jpg").outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 88, it) } }; r.close() }
+            }.onFailure { CrashLog.error("template-save", it) }.isSuccess }
+            busy = null
+            if (ok) { loadMyTemplates(); note("Template saved. Find it in Templates → Mine.") } else message = "The template couldn't be saved. Is the phone's storage full?"
+        }
+    }
+
+    fun deleteTemplate(id: String) { viewModelScope.launch { withContext(Dispatchers.IO) { File(templateDir, id).deleteRecursively() }; loadMyTemplates() } }
+
+    /** A new project from a template with other footage. The project that is open stays as it is. */
+    fun useTemplate(id: String, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val d = File(templateDir, id)
+        viewModelScope.launch {
+            busy = "Building your film…"
+            val made = withContext(Dispatchers.IO) { runCatching {
+                val t = templateJson.decodeFromString(Project.serializer(), File(d, "template.json").readText())
+                val media = uris.mapNotNull { u -> persist(u); val i = MediaProbe.probe(ctx, u) ?: return@mapNotNull null
+                    if (!i.isImage && !i.hasVideo) null else VideoClip(uri = u.toString(), name = i.name, sourceDurationMs = i.durationMs, endMs = if (i.isImage) MediaProbe.IMAGE_DEFAULT_MS else i.durationMs, width = i.width, height = i.height, colorTransfer = i.colorTransfer, fps = i.fps, isImage = i.isImage, hasAudio = i.hasAudio) }
+                check(media.isNotEmpty()) { "Those files couldn't be opened as video or photos." }
+                val fa = frameAspect(t)
+                fun fill(c: VideoClip): Float { val a = if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height else fa; return if (a > fa) a / fa else fa / a }
+                val g = Uri.fromFile(com.cineforge.app.engine.Titles.black(ctx, fa)).toString()
+                TimelineOps.fillTemplate(t, media, "${t.name} ${projects.size + 1}", ::fill).let { q -> q.copy(clips = q.clips.map { if (it.gap) it.copy(uri = g) else it }) }.also { store.save(it) }
+            } }
+            busy = null
+            made.onFailure { CrashLog.error("template-use", it); message = it.message ?: "The template couldn't be used." }
+            made.getOrNull()?.let { q -> if (project != null) saveBlocking(); clearSelection(); open(q); q.clips.forEach { loadThumbs(it) }; q.clips.firstOrNull { !it.gap }?.let { saveProjectThumb(it) }; note("New project from your template.") }
+        }
+    }
+
+    // ---- movie sounds
+    var soundCues by mutableStateOf<List<com.cineforge.app.engine.MovieSounds.Cue>?>(null)
+        private set
+    var soundBusy by mutableStateOf<String?>(null)
+        private set
+    var cuePlaying by mutableStateOf<String?>(null)
+        private set
+    private val FILM_SOUND = " · film"
+    val filmSounds: Int get() = project?.audio?.count { it.name.endsWith(FILM_SOUND) } ?: 0
+
+    fun suggestSounds() {
+        val p = project ?: return
+        if (p.clips.isEmpty()) { message = "Add a clip first."; return }
+        if (soundBusy != null) return
+        if (player.isPlaying) player.pause()
+        soundBusy = "Watching your film…"
+        viewModelScope.launch {
+            try {
+                val c = withContext(Dispatchers.Default) { com.cineforge.app.engine.MovieSounds.suggest(com.cineforge.app.engine.MovieSounds.watch(ctx, p) { f -> soundBusy = "Watching your film… ${(f * 100).toInt()}%" }) }
+                soundCues = c
+            } catch (e: Throwable) { CrashLog.error("movie-sounds", e); message = "That didn't work: ${e.message ?: e.javaClass.simpleName}" }
+            finally { soundBusy = null }
+        }
+    }
+
+    fun setCue(id: String, f: (com.cineforge.app.engine.MovieSounds.Cue) -> com.cineforge.app.engine.MovieSounds.Cue) { soundCues = soundCues?.map { if (it.id == id) f(it) else it } }
+
+    private class CueFile(val file: File, val ms: Long, val gain: Float)
+    private val cueSearch = HashMap<String, List<SoundResult>>()
+
+    /** The sound of a cue: from the sound library when there is a key, else made by the app. */
+    private suspend fun cueFile(c: com.cineforge.app.engine.MovieSounds.Cue): CueFile? = withContext(Dispatchers.IO) {
+        val K = com.cineforge.app.engine.MovieSounds.Kind
+        if (c.kind != K.STEPS && freesoundKey.isNotBlank()) runCatching {
+            val all = cueSearch[c.query] ?: SoundLibrary.search(freesoundKey, c.query).also { cueSearch[c.query] = it }
+            val good = if (c.kind == K.BED) all.filter { it.durationSec >= min(12.0, c.lenMs / 1000.0) && it.durationSec <= 420 } else all.filter { it.durationSec <= 6 }
+            val s = good.ifEmpty { all }.let { it.getOrNull(c.pick % it.size.coerceAtLeast(1)) }
+            if (s != null) { val f = SoundLibrary.download(File(ctx.filesDir, "sounds"), s); return@withContext CueFile(f, (MediaProbe.probe(ctx, Uri.fromFile(f))?.durationMs ?: (s.durationSec * 1000).toLong()), 1f) }
+        }.onFailure { CrashLog.error("cue-search", it) }
+        val F = com.cineforge.app.engine.Foley; val T = com.cineforge.app.engine.TrailerSounds
+        when {
+            c.kind == K.STEPS -> CueFile(F.steps(ctx, c.times, c.lenMs, c.synth), c.lenMs, 0.8f)
+            c.synth == "door" -> CueFile(F.door(ctx), 1600L, 1f)
+            c.synth == "whoosh" -> CueFile(T.file(ctx, T.Kind.WHOOSH), 1600L, 0.9f)
+            c.synth == "impact" -> CueFile(T.file(ctx, T.Kind.IMPACT), 3000L, 0.9f)
+            c.synth.isEmpty() -> null
+            else -> CueFile(F.bed(ctx, c.synth), F.BED_SEC * 1000L, when (c.synth) { "rain" -> 0.4f; "room" -> 0.4f; "city", "river" -> 0.6f; "night" -> 0.7f; else -> 0.95f })
+        }
+    }
+
+    fun playCue(c: com.cineforge.app.engine.MovieSounds.Cue) {
+        if (cuePlaying == c.id) { stopPreview(); cuePlaying = null; return }
+        viewModelScope.launch {
+            cuePlaying = c.id
+            val f = runCatching { cueFile(c) }.getOrNull()
+            if (f == null) { cuePlaying = null; note("This one needs your free Freesound key (Settings)."); return@launch }
+            if (cuePlaying != c.id) return@launch
+            val pl = previewer(); pause(); aiPreviewing = null; pl.setMediaItem(MediaItem.fromUri(Uri.fromFile(f.file))); pl.volume = (c.volume * f.gain * 1.4f).coerceIn(0f, 1f); pl.prepare(); pl.play()
+            delay(8000); if (cuePlaying == c.id) { stopPreview(); cuePlaying = null }
+        }
+    }
+
+    /** Lays the chosen sounds under the film, each on its place, with soft joins. */
+    fun addCues() {
+        val list = soundCues?.filter { it.on } ?: return
+        if (list.isEmpty() || soundBusy != null) return
+        stopPreview(); previewPlayer?.volume = 1f; cuePlaying = null
+        viewModelScope.launch {
+            try {
+                val add = ArrayList<AudioClip>(); val miss = ArrayList<String>()
+                list.forEachIndexed { i, c ->
+                    soundBusy = "Adding sounds… ${i + 1} of ${list.size}"
+                    val f = runCatching { cueFile(c) }.getOrNull(); if (f == null) { miss += c.name; return@forEachIndexed }
+                    val vol = (c.volume * f.gain).coerceIn(0.02f, 1f); val uri = Uri.fromFile(f.file).toString()
+                    if (c.kind != com.cineforge.app.engine.MovieSounds.Kind.BED) { add += AudioClip(uri = uri, name = c.name + FILM_SOUND, kind = AudioClip.KIND_SFX, sourceDurationMs = f.ms, endMs = min(f.ms, max(300L, if (c.kind == com.cineforge.app.engine.MovieSounds.Kind.STEPS) c.lenMs else f.ms)), offsetMs = c.atMs, volume = vol, fadeOutMs = 80L); return@forEachIndexed }
+                    // A place's sound runs through the whole shot: repeated with a crossfade when it is too short.
+                    val x = 900L; var at = c.atMs; val end = c.atMs + c.lenMs
+                    while (at < end - 60 && add.size < 200) {
+                        val l = min(f.ms, end - at); val more = at + l < end - 60
+                        add += AudioClip(uri = uri, name = c.name + FILM_SOUND, kind = AudioClip.KIND_SFX, sourceDurationMs = f.ms, endMs = l, offsetMs = at, volume = vol, fadeInMs = min(if (at == c.atMs) 350L else x, l / 2), fadeOutMs = min(if (more) x else 350L, l / 2))
+                        at += if (more) max(400L, l - x) else l
+                    }
+                }
+                val p = project ?: return@launch
+                val base = p.audio.filterNot { it.name.endsWith(FILM_SOUND) }
+                val lane = (base.maxOfOrNull { it.lane } ?: -1) + 1
+                commit(p.copy(audio = base + add.map { it.copy(lane = lane) }))
+                soundCues = null
+                note("${list.size - miss.size} sound${if (list.size - miss.size == 1) "" else "s"} added under your film." + if (miss.isEmpty()) "" else " ${miss.joinToString()} needs your free Freesound key.")
+            } finally { soundBusy = null }
+        }
+    }
+
+    fun removeFilmSounds() { val p = project ?: return; commit(p.copy(audio = p.audio.filterNot { it.name.endsWith(FILM_SOUND) })) }
+
     // ---- 3D camera on a photo
     var cam3dBusy by mutableStateOf<String?>(null)
         private set
@@ -4204,6 +4363,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             finally { captionBusy = null }
         }
     }
+
+    /** Tests: these cues instead of the suggested ones. */
+    fun testCues(c: List<com.cineforge.app.engine.MovieSounds.Cue>) { soundCues = c }
 
     /** Tests: opens this tool's panel. */
     var testTool by mutableStateOf<String?>(null)

@@ -224,7 +224,7 @@ fun EditorScreen(vm: EditorViewModel) {
             // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
             val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, DOCK_H) else 0f
             Box(
-                Modifier.fillMaxWidth().height(if (tool == null) (DOCK_H - toolsCollapse).dp else if (tool == Tool.WHEELS || tool == Tool.SCRIPT || tool == Tool.VOICE) 396.dp else 288.dp)
+                Modifier.fillMaxWidth().height(if (tool == null) (DOCK_H - toolsCollapse).dp else if (tool == Tool.WHEELS || tool == Tool.SCRIPT || tool == Tool.MOVIESOUND || tool == Tool.VOICE) 396.dp else 288.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(if (tool == null) Bg else PanelBg),
             ) {
                 val t = tool
@@ -930,6 +930,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         )),
                         Sec("Audio", Glyph.MUSIC, listOf(
                             ToolItem("Music & sound", Glyph.MUSIC, enabled = hasClips, onClick = onAudio),
+                            ToolItem("Movie sounds", Glyph.WAVE, enabled = hasClips) { onTool(Tool.MOVIESOUND) },
                             ToolItem("Trailer sounds", Glyph.MUSIC, enabled = hasClips) { onTool(Tool.TRAILER_SFX) },
                             ToolItem("Clip volume", Glyph.VOLUME, enabled = hasClips) { clipTool(Tool.CLIP_VOLUME) },
                             ToolItem("AI Sound", Glyph.AI, onClick = onAi),
@@ -1161,7 +1162,8 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.SCRIPT -> PanelShell(title, null, onDone) { ScriptPanel(vm) }
         Tool.PLACE -> PanelShell(title, if (vm.placeOverlay != null) reset else null, onDone) { PlacePanel(vm) }
         Tool.PHOTO3D -> PanelShell(title, null, onDone) { Photo3DPanel(vm) }
-        Tool.MOVIESOUND, Tool.UPSCALE -> PanelShell(title, null, onDone) { }
+        Tool.MOVIESOUND -> PanelShell(title, null, onDone) { MovieSoundPanel(vm) }
+        Tool.UPSCALE -> PanelShell(title, null, onDone) { }
         Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
         Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
         Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }

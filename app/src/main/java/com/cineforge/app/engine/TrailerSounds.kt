@@ -32,7 +32,7 @@ object TrailerSounds {
         GUNSHOT("Gunshot", "gunshot", 2.0, false, "A sharp gunshot with its echo."),
     }
 
-    private const val RATE = 48_000
+    internal const val RATE = 48_000
 
     fun file(ctx: Context, k: Kind): File {
         val f = File(File(ctx.filesDir, "trailer").also { it.mkdirs() }, "${k.file}-v2.wav")
@@ -63,7 +63,7 @@ object TrailerSounds {
     private fun saw(ph: Double) = 2.0 * (ph - Math.floor(ph + 0.5))
 
     /** Simple stereo reverb (Schroeder: 4 combs + 2 allpasses per side), wet mix [mix]. */
-    private fun reverb(l: DoubleArray, r: DoubleArray, mix: Double, size: Double = 1.0) {
+    internal fun reverb(l: DoubleArray, r: DoubleArray, mix: Double, size: Double = 1.0) {
         fun side(x: DoubleArray, spread: Int): DoubleArray {
             val combs = intArrayOf(1557, 1617, 1491, 1422).map { ((it + spread) * size * RATE / 44100.0).toInt() }
             val out = DoubleArray(x.size)
@@ -276,7 +276,7 @@ object TrailerSounds {
     }
 
     // ---------------------------------------------------------------- output
-    private fun write(f: File, l: DoubleArray, r: DoubleArray) {
+    internal fun write(f: File, l: DoubleArray, r: DoubleArray) {
         var peak = 1e-9
         for (t in l.indices) peak = max(peak, max(kotlin.math.abs(l[t]), kotlin.math.abs(r[t])))
         val g = 0.89 / peak   // -1 dBFS

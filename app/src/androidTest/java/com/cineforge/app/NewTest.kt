@@ -92,6 +92,31 @@ class NewTest {
     }
 
     @Test
+    fun d_templates() {
+        TestKit.log("== Own templates ==")
+        open(TestKit.asset("take1.mp4"), TestKit.asset("person.mp4"))
+        TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.mapIndexed { i, c -> if (i == 0) c.copy(startMs = 0, endMs = 1200) else c.copy(endMs = 900) }, audio = listOf(com.cineforge.app.model.AudioClip(uri = TestKit.asset("music.m4a").toString(), name = "Score", sourceDurationMs = 4000, endMs = 2000)),
+            transitions = listOf(com.cineforge.app.model.Transition(p.clips[1].id, "dissolve")))); vm.saveAsTemplate("Mine test") }
+        check(TestKit.waitFor(60) { vm.myTemplates.any { it.name == "Mine test" } }, "template saved"); var old = ""; var id = ""; TestKit.main { old = vm.project!!.id; id = vm.myTemplates.first { it.name == "Mine test" }.id; vm.useTemplate(id, listOf(TestKit.asset("take2.mp4"), TestKit.asset("scene.png"))) }
+        check(TestKit.waitFor(60) { vm.project?.id != old && vm.project?.clips?.size == 2 }, "new project from it")
+        TestKit.main { val q = vm.project!!; check(q.totalMs() in 2080..2120 && q.clips[1].isImage && q.transitions.single().clipId == q.clips[1].id && q.audio.single().uri.contains("mytemplates"), "timing, transition and music kept: ${q.totalMs()} ${q.clips.map { it.name }} ${q.transitions.size} ${q.audio.size}") }
+        export("template")?.let { TestKit.show(f(it, 400), "template_a"); TestKit.show(f(it, 1800), "template_b") }
+        TestKit.main { vm.deleteTemplate(id) }; done()
+    }
+
+    @Test
+    fun e_sounds() {
+        TestKit.log("== Movie sounds ==")
+        open(TestKit.asset("scene.png"), TestKit.asset("take1.mp4"))
+        TestKit.main { vm.suggestSounds() }
+        check(TestKit.waitFor(200) { vm.soundCues != null }, "film watched"); TestKit.main { TestKit.log("     cues: ${vm.soundCues?.joinToString { "${it.name} ${it.atMs}+${it.lenMs} ${it.on}" }} says ${vm.message}") }
+        TestKit.main { vm.testCues(listOf(com.cineforge.app.engine.MovieSounds.Cue(kind = com.cineforge.app.engine.MovieSounds.Kind.BED, name = "Waves", query = "", synth = "ocean", atMs = 0, lenMs = 3000, volume = 0.5f),
+            com.cineforge.app.engine.MovieSounds.Cue(kind = com.cineforge.app.engine.MovieSounds.Kind.STEPS, name = "Footsteps", query = "", synth = "hard", atMs = 500, lenMs = 2000, volume = 0.5f, times = listOf(100, 600, 1100, 1600)))); vm.addCues() }
+        check(TestKit.waitFor(120) { vm.filmSounds == 2 }, "sounds added"); export("sounds")?.let { val s = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, Uri.fromFile(it).toString()); check(s != null && s.l.maxOf { v -> abs(v) } > 0.02f, "they are heard") }
+        done()
+    }
+
+    @Test
     fun z_screens() {
         TestKit.log("== Screens ==")
         val one = TestKit.asset("person.mp4")

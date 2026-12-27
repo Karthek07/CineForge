@@ -45,6 +45,51 @@ object TimelineOps {
 
     // ------------------------------------------------------------------ tracks
 
+    // ------------------------------------------------------------------ own templates
+
+    /** What an edit leaves behind as a template: timing, look, moves, transitions, titles and music, without the footage's own extras. */
+    fun asTemplate(p: Project): Project = p.copy(
+        clips = p.clips.map { it.copy(stab = null, maskTracks = emptyList(), denoise = 0f, match = null, powers = null, nest = null, cam3d = null) },
+        overlays = p.overlays.filter { it.clip.name != "Caption" && it.clip.nest == null }.map { it.copy(follow = null, plane = null, gradeLike = null) },
+        audio = p.audio.filter { it.link == null && it.kind != AudioClip.KIND_VOICE && it.kind != AudioClip.KIND_VIDEO },
+        nested = emptyList(), multicam = emptyList(), trackLock = emptyList(), trackSolo = emptyList(), script = "",
+    )
+
+    /** Shots of a template that take new footage. */
+    fun slots(t: Project): Int = t.clips.count { !it.gap }
+
+    /**
+     * Fills the shots of [t] with [media] in order (starting over when there are fewer; a file used more than once shows
+     * a later part each time). Every shot keeps its length, look, moves and transition. [fill] = scale that fills the frame.
+     */
+    fun fillTemplate(t: Project, media: List<VideoClip>, name: String, fill: (VideoClip) -> Float): Project {
+        if (media.isEmpty()) return t
+        val n = slots(t); val ids = HashMap<String, String>(); var k = 0
+        val uses = IntArray(media.size) { m -> (0 until n).count { it % media.size == m } }; val seen = IntArray(media.size)
+        val clips = t.clips.map { s ->
+            val id = newId(); ids[s.id] = id
+            if (s.gap) return@map s.copy(id = id)
+            val m = media[k % media.size]; val mi = k % media.size; k++
+            val len = s.lengthMs; val part = seen[mi]++
+            // Slow motion only as far as the footage reaches; a photo just stands that long.
+            val full = max(1L, m.sourceDurationMs)
+            val speed = if (m.isImage) 1f else if (s.isImage) min(1f, full.toFloat() / len) else min(s.speed, full.toFloat() / len)
+            val use = if (m.isImage) len else min(full, (len * speed.toDouble()).roundToLong())
+            val from = if (m.isImage) 0L else ((full - use) * (if (uses[mi] <= 1) 0.35 else part.toDouble() / (uses[mi] - 1))).toLong().coerceIn(0L, full - use)
+            val zoom = fill(m) / fill(s).coerceAtLeast(0.01f)
+            val keys = s.keyframes.map { tr -> tr.copy(keys = tr.keys.map { q -> val at = (q.tUs - s.startMs * 1000L) / (if (s.isImage) 1f else s.speed).toDouble()
+                q.copy(tUs = from * 1000L + (at * speed).toLong(), v = if (tr.id == "tx.scale") q.v * zoom else q.v) }) }
+            val tf = s.transform
+            s.copy(id = id, uri = m.uri, name = m.name, sourceDurationMs = m.sourceDurationMs, startMs = from, endMs = from + use, speed = speed, width = m.width, height = m.height, colorTransfer = m.colorTransfer,
+                fps = m.fps, isImage = m.isImage, hasAudio = m.hasAudio, rampPreset = if (m.isImage) 0 else s.rampPreset, rampCurve = if (m.isImage) null else s.rampCurve,
+                transform = tf.copy(cropL = 0f, cropT = 0f, cropR = 0f, cropB = 0f, cropX0 = 0f, cropY0 = 0f, cropX1 = 1f, cropY1 = 1f, quarter = 0, straighten = 0f, scale = if (tf.scale == 1f) 1f else tf.scale * zoom),
+                keyframes = keys)
+        }
+        val now = System.currentTimeMillis()
+        return t.copy(id = newId(), name = name, createdAt = now, updatedAt = now, clips = clips, transitions = t.transitions.mapNotNull { tr -> ids[tr.clipId]?.let { tr.copy(clipId = it) } },
+            overlays = t.overlays.map { it.copy(clip = it.clip.copy(id = newId())) }, audio = t.audio.map { it.copy(id = newId()) }, markers = emptyList())
+    }
+
     /** Track of every audio layer: the one it was put on, or the next free one below when it would overlap. */
     fun audioLanes(p: Project): Map<String, Int> {
         val out = LinkedHashMap<String, Int>()

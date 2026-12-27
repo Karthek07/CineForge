@@ -473,11 +473,12 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp)) {
         // Category tabs (one category at a time), then one row of options.
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            (TEMPLATE_CATEGORIES + "Shots").forEach { c ->
+            (listOf("Mine") + TEMPLATE_CATEGORIES + "Shots").forEach { c ->
                 Pill(c.replace(" grades", "").replace(" scenes", "").replace("Sunny & vivid", "Sunny"), cat == c) { cat = c }
             }
         }
         vm.appliedTemplate?.let { TemplateAdjust(vm, it) }
+        if (cat == "Mine") { MyTemplates(vm); return@Column }
         if (cat == "Shots") {
             ShotsSection(vm)
             return@Column
