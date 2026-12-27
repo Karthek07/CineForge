@@ -131,7 +131,7 @@ private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
         InfoRow("Resolution", "$w × $h")
         InfoRow("Frame rate", "${"%.0f".format(vm.exportFps())} fps")
         InfoRow("Processing", if (vm.exportShortSide <= 2160) "16-bit float, no banding" else "8-bit + dither")
-        InfoRow("Codec", (if (vm.exportH264) "H.264" else "HEVC (H.265)") + if (vm.anyHdr && vm.keepHdr && !vm.exportH264) " · 10-bit HDR" else "")
+        InfoRow("Codec", (if (vm.exportH264) "H.264" else "HEVC (H.265)") + if (vm.anyHdr && vm.keepHdr && (!vm.hdrIsMixed || vm.mixHdr) && !vm.exportH264) " · 10-bit HDR" else "")
         InfoRow("Audio", "${(vm.project?.audio?.size ?: 0) + 1} track${if ((vm.project?.audio?.size ?: 0) > 0) "s mixed" else ""} · AAC")
         InfoRow("Length · size", "${fmtTime(vm.durationMs)} · ~${vm.estimatedSizeMb()} MB")
         Text("Resolution", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
@@ -160,6 +160,7 @@ private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
         if (vm.anyHdr && !vm.exportH264) {
             Spacer(Modifier.height(14.dp))
             SwitchRow("Keep HDR (10-bit)", "Off = standard video, best for sharing", vm.keepHdr) { vm.keepHdr = it }
+            if (vm.hdrIsMixed && vm.keepHdr) SwitchRow("HDR with standard clips (beta)", "Your film mixes HDR with standard clips or photos. On = still HDR. Off = standard video", vm.mixHdr) { vm.mixHdr = it }
         }
         if (vm.exportShortSide >= 4320) {
             Text("8K needs a phone that can encode 8K (S25 Ultra can). Exports take longer.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 10.dp))

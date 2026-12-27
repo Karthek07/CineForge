@@ -1,0 +1,92 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package com.cineforge.app.engine
+
+import android.content.Context
+import android.opengl.GLES20
+import androidx.media3.common.VideoFrameProcessingException
+import androidx.media3.common.util.GlProgram
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
+import androidx.media3.effect.BaseGlShaderProgram
+import androidx.media3.effect.GlEffect
+import androidx.media3.effect.GlShaderProgram
+import com.cineforge.app.model.Project
+import com.cineforge.app.model.VideoClip
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * HDR films with standard clips or photos in them. The video engine refuses standard pictures in an HDR film, so for
+ * those shots a black HDR clip runs on the main track and [PictureEffect] draws the real picture onto it, lifted into
+ * HDR at normal white, before any of the clip's own effects.
+ */
+object HdrMix {
+    private const val CARRIER_MS = 599_000L
+
+    /** Tests: a carrier the emulator can decode (standard black), used even without HDR. */
+    @Volatile var testCarrier: String? = null
+
+    /** An HDR film with something in it that isn't HDR. */
+    fun mixed(p: Project): Boolean = p.clips.any { it.isHdr } && p.clips.any { !it.isHdr } && p.clips.all { it.isHdr || it.lengthMs < CARRIER_MS }
+
+    /** The black clip that stands in for [c], or null when [c] can go into the film as it is. */
+    fun carrier(p: Project, c: VideoClip): String? {
+        testCarrier?.let { return it }
+        if (c.isHdr) return null
+        val kind = if (p.clips.first { it.isHdr }.colorTransfer == 6) "pq" else "hlg"
+        val f = if (c.isImage) (p.clips.first { it.isHdr }.fps) else c.fps * c.speed.coerceIn(0.5f, 2f)
+        return "asset:///hdr/black_${kind}_${if (f < 26f) 24 else if (f < 40f) 30 else 60}.mp4"
+    }
+    fun carrierMs(): Long = if (testCarrier != null) 60_000L else 600_000L
+}
+
+/** Replaces the frame by [clip]'s own picture at that moment, at the picture's size. */
+class PictureEffect(private val holder: ParamsHolder, private val clip: VideoClip) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = PictureProgram(context.applicationContext, useHdr, holder, clip)
+}
+
+private class PictureProgram(private val ctx: Context, private val hdr: Boolean, private val holder: ParamsHolder, private val clip: VideoClip) : BaseGlShaderProgram(hdr, 1) {
+    private fun pr(oes: Boolean) = GlProgram(PlaceFx.VERTEX, (if (oes) "#extension GL_OES_EGL_image_external : require\n" else "") + FS.replace("sampler2D uTex", if (oes) "samplerExternalOES uTex" else "sampler2D uTex"))
+        .also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE) }
+    private var prog: GlProgram? = null; private var oes = false; private var w = 2; private var h = 2; private var shown = false
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        val sw = if (clip.width > 0) clip.width else 1920; val sh = if (clip.height > 0) clip.height else 1080; val k = minOf(1f, 4096f / max(sw, sh))
+        w = (sw * k).roundToInt().coerceAtLeast(2); h = (sh * k).roundToInt().coerceAtLeast(2); return Size(w, h)
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            val fb = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, fb, 0)
+            val at = holder.anim[clip.id]?.timing?.sourceUs(presentationTimeUs) ?: (clip.startMs * 1000L + presentationTimeUs)
+            val s = OverlaySources.getMedia(ctx, "main-${clip.id}", clip.uri, clip.isImage, clip.fps)
+            val ok = s != null && runCatching { s.prepare(at) }.getOrDefault(false)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fb[0]); GLES20.glViewport(0, 0, w, h)
+            if (!ok) { if (!shown) com.cineforge.app.CrashLog.log("hdr-mix", "no picture for ${clip.name} at $at"); shown = true; GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT); return }
+            if (prog == null || oes != s!!.oes) { prog?.delete(); oes = s!!.oes; prog = pr(oes) }
+            val p = prog!!; p.use(); p.setSamplerTexIdUniform("uTex", s.texId, 0); p.setFloatsUniform("uTexMatrix", s.matrix)
+            p.setFloatUniform("uHdr", if (hdr) 1f else 0f); p.setFloatUniform("uHdrWhite", holder.hdrWhite)
+            p.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4); GlUtil.checkGlError()
+        } catch (e: Exception) { throw VideoFrameProcessingException(e, presentationTimeUs) }
+    }
+
+    override fun release() { super.release(); runCatching { prog?.delete() } }
+
+    companion object {
+        /** Standard colours (gamma 2.2, Rec.709) → light in Rec.2020, the colours of an HDR film. */
+        const val FS = """
+precision highp float;
+uniform sampler2D uTex; uniform mat4 uTexMatrix; uniform float uHdr; uniform float uHdrWhite;
+varying vec2 vTexCoords;
+void main() {
+  vec3 c = clamp(texture2D(uTex, (uTexMatrix * vec4(vTexCoords, 0.0, 1.0)).xy).rgb, 0.0, 1.0);
+  if (uHdr > 0.5) {
+    c = pow(c, vec3(2.2)) * uHdrWhite;
+    c = vec3(dot(c, vec3(0.6274, 0.3293, 0.0433)), dot(c, vec3(0.0691, 0.9195, 0.0114)), dot(c, vec3(0.0164, 0.0880, 0.8956)));
+  }
+  gl_FragColor = vec4(c, 1.0);
+}
+"""
+    }
+}

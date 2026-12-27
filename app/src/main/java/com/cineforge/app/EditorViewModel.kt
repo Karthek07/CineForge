@@ -276,6 +276,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var exportShortSide by mutableIntStateOf(2160)
     var quality by mutableStateOf(ExportQuality.MAX)
     var keepHdr by mutableStateOf(true)
+    /** HDR also when standard clips or photos are in the film. */
+    var mixHdr by mutableStateOf(false)
     /** 0 = same as the footage; else 24 / 25 / 30 / 50 / 60. */
     var exportFpsChoice by mutableIntStateOf(0)
     /** false = HEVC (best quality per MB, HDR), true = H.264 (plays everywhere, SDR). */
@@ -6171,6 +6173,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         savedUri = null
     }
 
+    val hdrIsMixed: Boolean get() = project?.let { com.cineforge.app.engine.HdrMix.mixed(it) } == true
     val anyHdr: Boolean get() = project?.clips?.any { it.isHdr } == true
 
     fun exportSize(): Pair<Int, Int> =
@@ -6196,13 +6199,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val h264 = exportH264
         val hdr = keepHdr && !h264
         val fps = exportFpsChoice
-        val hdrMode = CompositionFactory.hdrMode(playable(p), hdr)
+        val hdrMode = CompositionFactory.hdrMode(playable(p), hdr, mix = mixHdr)
+        // Beta: when the phone refuses the mix, the film is still saved, as standard video.
+        val mixing = hdrMode == Composition.HDR_MODE_KEEP_HDR && com.cineforge.app.engine.HdrMix.mixed(playable(p))
         // 16-bit float processing up to 4K (SDR too): smooth skies and shadows through heavy grades.
         // 8K stays 8-bit + dither (16-bit 8K frames are too big for the GPU memory).
         val deep = exportShortSide <= 2160
         val shortSide = exportShortSide
         val comp = CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = deep) ?: return
-        val fallback = if (deep) ({ CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = false) }) else null
+        val fallback = if (mixing) ({ message = "This phone couldn't mix HDR with the standard clips. Saving as standard video instead."; CompositionFactory.build(playable(p), snapshot, shortSide, Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, targetFps = fps, deep = deep) }) else if (deep) ({ CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = false) }) else null
         val bitrate = estimatedBitrate()
         val again = { CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = deep) }
         val job = { runExport(p, comp, bitrate, h264, fallback, again) }

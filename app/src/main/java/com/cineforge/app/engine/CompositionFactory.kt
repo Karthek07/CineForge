@@ -37,10 +37,11 @@ object CompositionFactory {
         return if (r >= 1f) even(shortSide * r) to shortSide else shortSide to even(shortSide / r)
     }
 
-    fun hdrMode(project: Project, keepHdr: Boolean): Int {
+    /** [mix] = also keep HDR when standard clips or photos are in the film ([HdrMix]). */
+    fun hdrMode(project: Project, keepHdr: Boolean, mix: Boolean = false): Int {
         val clips = project.clips.filter { !it.isImage }
         val allHdr = clips.isNotEmpty() && clips.all { it.isHdr } && project.clips.none { it.isImage }
-        return if (allHdr && keepHdr) Composition.HDR_MODE_KEEP_HDR
+        return if (keepHdr && (allHdr || mix && HdrMix.mixed(project))) Composition.HDR_MODE_KEEP_HDR
         else Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
     }
 
@@ -53,10 +54,12 @@ object CompositionFactory {
         // Two-shot transitions decode the other shot themselves: the proxy in the preview, the original in the export.
         val cross = TransitionPlanner.planCross(project) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }
         val hasOverlays = project.overlays.isNotEmpty()
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24, deep) }
+        val carry = HdrMix.testCarrier != null && !preview || hdrMode == Composition.HDR_MODE_KEEP_HDR && HdrMix.mixed(project)
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24, deep, if (carry) HdrMix.carrier(project, c) else null) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
+        if (carry) carriedSound(project, plan, cross) { HdrMix.carrier(project, it) != null }?.let { sequences.add(it) }
         // Sound overlaps like the picture: the outgoing shot's sound runs on under the incoming one.
         CrossAudio.handleSequence(project, cross, total * 1000L) { c -> (if (preview) proxyOf(c) else null) ?: c.uri }?.let { sequences.add(it) }
         val act = if (project.duckMusic) SoundDesign.activity(project, total) else null
@@ -87,21 +90,55 @@ object CompositionFactory {
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false, deep: Boolean = false): EditedMediaItem {
+    /** A clip's own sound: volume, click-free ends, or the sound overlap of a two-shot transition. */
+    private fun clipSound(c: VideoClip, cross: CrossPlan): MutableList<AudioProcessor> {
+        val audio = mutableListOf<AudioProcessor>()
+        val env = CrossAudio.mainEnvelope(c, cross)
+        if (env != null) audio.add(GainProcessor(env))
+        else if (!c.isImage && c.hasAudio) {
+            // Click-free cuts: 12 ms fades at both ends of every clip.
+            val vol = c.volume.coerceIn(0f, 1f)
+            val lenUs = c.lengthMs * 1000L
+            val f = 12_000L.coerceAtMost(lenUs / 4)
+            audio.add(GainProcessor(DefaultGainProvider.Builder(vol)
+                .addFadeAt(0L, f, DefaultGainProvider.FadeProvider { i, d -> vol * i.toFloat() / d.toFloat() })
+                .addFadeAt(lenUs - f, f, DefaultGainProvider.FadeProvider { i, d -> vol * (1f - i.toFloat() / d.toFloat()) })
+                .build()))
+        }
+        return audio
+    }
+
+    /** The own sound of clips whose picture is drawn onto an HDR carrier ([HdrMix]), as a track of its own. */
+    private fun carriedSound(p: Project, plan: List<ClipTransitions>, cross: List<CrossPlan>, carried: (VideoClip) -> Boolean): EditedMediaItemSequence? {
+        if (p.clips.none { carried(it) && !it.isImage && it.hasAudio && it.volume > 0.001f }) return null
+        val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+        p.clips.forEachIndexed { i, c ->
+            if (!carried(c) || c.isImage || !c.hasAudio || c.volume <= 0.001f) { seq.addGap(c.lengthMs * 1000L); return@forEachIndexed }
+            val mi = MediaItem.Builder().setUri(c.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.startMs).setEndPositionMs(c.endMs).build()).build()
+            val b = EditedMediaItem.Builder(mi).setRemoveVideo(true).setDurationUs(c.sourceDurationMs * 1000L).setEffects(Effects(clipSound(c, cross[i]), emptyList()))
+            val ramp = TransitionPlanner.rampSpeedProvider(c, plan[i])
+            if (ramp != null) b.setSpeed(SpeedParameters(ramp, true)) else if (c.speed != 1f) b.setSpeed(SpeedParameters(constantSpeed(c.speed), true))
+            seq.addItem(b.build())
+        }
+        return seq.build()
+    }
+
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false, deep: Boolean = false, carrier: String? = null): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
         val ramp0 = TransitionPlanner.rampSpeedProvider(c, tr)
         val minSpeed = TransitionPlanner.rampSegments(c, tr)?.second?.minOrNull() ?: c.speed
-        val smooth = if (c.isImage || !c.smoothSlowMo) 1 else SmoothMotionEffect.factorFor(c.fps, minSpeed)
+        val smooth = if (c.isImage || !c.smoothSlowMo || carrier != null) 1 else SmoothMotionEffect.factorFor(c.fps, minSpeed)
         val video = buildList<Effect> {
+            if (carrier != null) add(PictureEffect(holder, c))
             // Smooth slow motion first, so everything downstream sees the new frames like real ones.
             if (smooth > 1) add(SmoothMotionEffect(smooth, fine = !preview))
             // Night denoise on the camera frames, before anything else touches them.
             if (c.denoise > 0.001f && !c.isImage) add(DenoiseEffect(c.denoise, fine = !preview, deep = deep))
             // Film motion: shutter blur and / or true 24p, on clips at normal speed.
             val out24 = if (cine24 && c.fps > 26f) 24 else 0
-            if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24, fine = !preview))
+            if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && carrier == null && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24, fine = !preview))
             // Superpowers on the camera frames (they need the picture as shot).
             if (!c.isImage && c.powers?.events?.isNotEmpty() == true) add(PowerFxEffect(holder, c.id))
             // A photo with depth: the camera really moves through it.
@@ -115,6 +152,10 @@ object CompositionFactory {
             if (overlays) add(OverlayCompositeEffect(holder, c.id, w, h, deep))
             // Preview only: the viewer's pinch zoom (never in the export).
             if (preview) add(ViewZoomEffect(holder))
+        }
+        if (carrier != null) {
+            val mi = MediaItem.Builder().setUri(carrier).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setEndPositionMs(c.lengthMs).build()).build()
+            return EditedMediaItem.Builder(mi).setRemoveAudio(true).setDurationUs(HdrMix.carrierMs() * 1000L).setEffects(Effects(emptyList(), video)).build()
         }
         if (c.isImage) {
             val len = (c.endMs - c.startMs).coerceAtLeast(100L)
@@ -131,19 +172,7 @@ object CompositionFactory {
             .build()
         // Preview plays the light editing proxy when there is one; export always reads the original.
         val mi = MediaItem.Builder().setUri(proxy ?: c.uri).setClippingConfiguration(clip).build()
-        val audio = mutableListOf<AudioProcessor>()
-        val env = CrossAudio.mainEnvelope(c, cross)
-        if (env != null) audio.add(GainProcessor(env))
-        else if (!c.isImage && c.hasAudio) {
-            // Click-free cuts: 12 ms fades at both ends of every clip.
-            val vol = c.volume.coerceIn(0f, 1f)
-            val lenUs = c.lengthMs * 1000L
-            val f = 12_000L.coerceAtMost(lenUs / 4)
-            audio.add(GainProcessor(DefaultGainProvider.Builder(vol)
-                .addFadeAt(0L, f, DefaultGainProvider.FadeProvider { i, d -> vol * i.toFloat() / d.toFloat() })
-                .addFadeAt(lenUs - f, f, DefaultGainProvider.FadeProvider { i, d -> vol * (1f - i.toFloat() / d.toFloat()) })
-                .build()))
-        }
+        val audio = clipSound(c, cross)
         val b = EditedMediaItem.Builder(mi)
             .setDurationUs(c.sourceDurationMs * 1000L)
             .setEffects(Effects(audio, video))

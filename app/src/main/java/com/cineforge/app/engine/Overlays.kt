@@ -640,6 +640,7 @@ private class OverlayCompositeProgram(
         pr.f("uPremul", if (refine) 0f else 1f)
         pr.f("uHdr", if (useHdr) 1f else 0f)
         pr.f("uHdrWhite", holder.hdrWhite)
+        pr.f("uGamut", if (useHdr && !o.clip.isHdr) 1f else 0f)
         draw(pr)
         var srcTex = srcA.tex
         if (refine && key != null) {
@@ -875,6 +876,7 @@ uniform float uSpill;
 uniform float uPremul;
 uniform float uHdr;
 uniform float uHdrWhite;
+uniform float uGamut;      // standard colours into an HDR film: Rec.709 → Rec.2020
 varying vec2 vTexCoords;
 
 const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
@@ -912,6 +914,7 @@ void main() {
     c = clamp(toRgb(vec3(p.x, x2 * kd + y * kp)), 0.0, 1.0);
   }
   if (uHdr > 0.5) c = pow(c, vec3(2.2)) * uHdrWhite;
+  if (uGamut > 0.5) c = vec3(dot(c, vec3(0.6274, 0.3293, 0.0433)), dot(c, vec3(0.0691, 0.9195, 0.0114)), dot(c, vec3(0.0164, 0.0880, 0.8956)));
   gl_FragColor = uPremul > 0.5 ? vec4(c * a, a) : vec4(c, a);
 }
 """

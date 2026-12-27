@@ -128,6 +128,23 @@ class NewTest {
         done()
     }
 
+    /** The pictures drawn onto a carrier look, move and sound like the clips themselves (in standard video: the emulator has no HDR). */
+    @Test
+    fun g_carrier() {
+        TestKit.log("== HDR mix, the carrier ==")
+        open(TestKit.asset("take1.mp4"), TestKit.asset("scene.png"), TestKit.asset("person.mp4"))
+        TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.mapIndexed { i, c -> when (i) { 0 -> c.copy(startMs = 400, endMs = 2000, speed = 0.8f, smoothSlowMo = false); 1 -> c.copy(endMs = 700); else -> c } })) }
+        val a = export("carrier_no") ?: return done()
+        com.cineforge.app.engine.HdrMix.testCarrier = TestKit.asset("black_sdr.mp4").toString()
+        val b = try { export("carrier_yes") } finally { com.cineforge.app.engine.HdrMix.testCarrier = null } ?: return done()
+        check(abs(TestKit.durationMs(a) - TestKit.durationMs(b)) < 120, "same length ${TestKit.durationMs(a)} ${TestKit.durationMs(b)}")
+        for (t in listOf(300L, 1500L, 2300L, 3300L)) { val d = TestKit.diff(f(a, t), f(b, t)); check(d < 6, "same picture at $t ms ($d)") }
+        TestKit.show(f(b, 1500), "carrier")
+        val sa = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, Uri.fromFile(a).toString()); val sb = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, Uri.fromFile(b).toString())
+        fun rms(s: com.cineforge.app.engine.AudioLab.Stereo?) = kotlin.math.sqrt((s?.l?.sumOf { (it * it).toDouble() } ?: 0.0) / (s?.size ?: 1).coerceAtLeast(1)); check(abs(rms(sa) - rms(sb)) < 0.02, "same sound ${rms(sa)} ${rms(sb)}")
+        done()
+    }
+
     @Test
     fun z_screens() {
         TestKit.log("== Screens ==")
