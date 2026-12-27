@@ -54,7 +54,8 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
     private val copy: GlProgram
     private val gray: GlProgram
     private val interp: GlProgram
-    private val dis: DISOpticalFlow = DISOpticalFlow.create(DISOpticalFlow.PRESET_MEDIUM)
+    // Without the library loaded this throws an Error, which the video engine swallows: the export then hangs.
+    private val dis: DISOpticalFlow = run { check(org.opencv.android.OpenCVLoader.initLocal()); DISOpticalFlow.create(DISOpticalFlow.PRESET_MEDIUM) }
 
     private var w = 0
     private var h = 0

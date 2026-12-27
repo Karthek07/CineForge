@@ -125,8 +125,8 @@ object Photo3D {
         val d = dm.floats()
         // Outlines: near side (jump) and the far side right next to them, whose pixels still hold a bit of the near thing.
         val lo3 = dm.er(3).floats(); val hi2 = dm.di(2).floats(); val hi5 = dm.di(5).floats(); val lo1 = dm.er(1).floats()
-        val far = mat(FloatArray(n) { if (hi5[it] - d[it] > 0.08f || hi2[it] - lo1[it] > 0.08f) 1f else 0f }, w, h).box(3).floats()
-        var f = mat(FloatArray(n) { if (d[it] - lo3[it] > 0.08f) lo3[it] else 2f }, w, h)
+        val far = mat(FloatArray(n) { if (hi5[it] - d[it] > 0.14f || hi2[it] - lo1[it] > 0.14f) 1f else 0f }, w, h).box(3).floats()
+        var f = mat(FloatArray(n) { if (d[it] - lo3[it] > 0.14f) lo3[it] else 2f }, w, h)
         repeat(4) { f = f.er((LONG * 0.02f).toInt()) }
         val fa = f.floats(); val hole = Mat(h, w, CvType.CV_8U); hole.put(0, 0, ByteArray(n) { if (fa[it] < 1.5f && d[it] - fa[it] > 0.07f) -1 else 0 })
         val hb = ByteArray(n); hole.di(7).get(0, 0, hb)
@@ -216,7 +216,7 @@ vec3 look(vec2 p) {
     float z = 1.0 - float(i) * st;
     if (z < -st) break;
     vec3 d = dm(at(p, z));
-    if (d.r >= z && d.r - z < st * 1.5 + 0.03) {
+    if (d.r >= z && d.r - z < st * 1.5 + 0.06) {
       float a = z; float b = last;
       for (int k = 0; k < 5; k++) { float m = 0.5 * (a + b); if (dm(at(p, m)).r >= m) a = m; else b = m; }
       vec2 q = at(p, a);

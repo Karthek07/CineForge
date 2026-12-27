@@ -75,6 +75,7 @@ private class CinemaMotionProgram(private val useHdr: Boolean, private val shutt
     init {
         try {
             check(OpenCVLoader.initLocal())
+            check(org.opencv.android.OpenCVLoader.initLocal())
             dis = DISOpticalFlow.create(DISOpticalFlow.PRESET_FAST)
             copy = GlProgram(SmoothShaders.VERTEX, SmoothShaders.COPY)
             gray = GlProgram(SmoothShaders.VERTEX, SmoothShaders.GRAY)

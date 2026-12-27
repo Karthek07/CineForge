@@ -47,7 +47,7 @@ object AudioLab {
                     if (i >= 0) {
                         val b = dec.getInputBuffer(i)!!
                         val sz = ex.readSampleData(b, 0)
-                        if (sz < 0 || ex.sampleTime > toUs + 100_000) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
+                        if (sz < 0 || ex.sampleTime - 100_000 > toUs) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
                         else { dec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
                     }
                 }
