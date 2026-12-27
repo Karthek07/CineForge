@@ -67,6 +67,7 @@ object PhotoExport {
         // ---- 1. colour LUT from the real shader (no spatial effects)
         progress("Measuring the colour grade…")
         val colour = g.copy(
+            skinPeople = false, skinLine = if (g.skinPeople) 0f else g.skinLine, skinHue = if (g.skinPeople) 0f else g.skinHue, skinSat = if (g.skinPeople) 0f else g.skinSat, skinLum = if (g.skinPeople) 0f else g.skinLum,
             grain = 0f, halation = 0f, bloom = 0f, anamorphic = 0f, lightStreaks = 0f, weave = 0f, flicker = 0f, mist = 0f, vignette = 0f,
             sharpen = 0f, clarity = 0f, chromatic = 0f, bars = 0f, masks = emptyList(), rain = 0f, snow = 0f, dust = 0f, embers = 0f, fog = 0f,
             leak = 0f, skyType = 0, depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f, relight = 0f, rimLight = 0f, skinSmooth = 0f,

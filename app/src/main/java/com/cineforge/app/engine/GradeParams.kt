@@ -135,6 +135,20 @@ data class GradeParams(
     /** Skin: smoothing (blemishes, texture) and evening the tone (blotches, redness), 0..1. */
     val skinSmooth: Float = 0f,
     val skinEven: Float = 0f,
+    /** Skin-tone correction: pull toward the skin line 0..1, hue (−1 redder .. 1 yellower), saturation, brightness (−1..1). */
+    val skinLine: Float = 0f,
+    val skinHue: Float = 0f,
+    val skinSat: Float = 0f,
+    val skinLum: Float = 0f,
+    /** The tapped skin colour (Cb, Cr of the footage); empty = skin in general. [skinRange] = how much around it counts. */
+    val skinKey: List<Float> = emptyList(),
+    val skinRange: Float = 0.5f,
+    /** Only on people (AI, follows them), so sand, wood and brick stay as they are. */
+    val skinPeople: Boolean = false,
+    /** HDR zones, dark to bright (Black, Shadow, Mid, Light, Specular): exposure in stops, saturation, warmth. */
+    val zoneExp: List<Float> = List(5) { 0f },
+    val zoneSat: List<Float> = List(5) { 0f },
+    val zoneWarm: List<Float> = List(5) { 0f },
     val hslHue: List<Float> = List(8) { 0f },
     val hslSat: List<Float> = List(8) { 0f },
     val hslLum: List<Float> = List(8) { 0f },
@@ -143,6 +157,27 @@ data class GradeParams(
     // Local adjustments, up to MAX_MASKS
     val masks: List<Mask> = emptyList(),
 )
+
+/** The five HDR zones: where they sit (stops from mid grey), and their exposures made safe. */
+object Zones {
+    val NAMES = listOf("Black", "Shadow", "Mid", "Light", "Specular")
+    val AT = floatArrayOf(-5.5f, -2.8f, -0.3f, 1.4f, 2.6f)
+
+    /** Exposures whose curve never turns over (a brighter tone always stays brighter): too steep steps are shared out. */
+    fun safe(e: List<Float>): FloatArray {
+        val v = FloatArray(5) { e.getOrElse(it) { 0f } }
+        repeat(40) {
+            var ok = true
+            for (i in 0 until 4) {
+                val most = (AT[i + 1] - AT[i]) * 0.6f
+                val over = v[i] - v[i + 1] - most
+                if (over > 0.001f) { v[i] -= over / 2; v[i + 1] += over / 2; ok = false }
+            }
+            if (ok) return v
+        }
+        return v
+    }
+}
 
 val HSL_BANDS = listOf(
     "Red" to 0xFFE5484D, "Orange" to 0xFFF76B15, "Yellow" to 0xFFFFD60A, "Green" to 0xFF30A46C,

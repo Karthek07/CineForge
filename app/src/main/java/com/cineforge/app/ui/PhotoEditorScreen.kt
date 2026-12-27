@@ -207,7 +207,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Tool.PRESETS -> PanelShell("Presets", reset, done) { PresetsPanel(vm, thumb) }
                         Tool.ADJUST -> PanelShell("Light", reset, done) { ParamStrip(vm, ADJUST_PARAMS) }
                         Tool.CURVES -> PanelShell("Curves", reset, done) { CurvesPanel(vm) }
-                        Tool.WHEELS -> PanelShell("Colour wheels", reset, done) { WheelsPanel(vm) }
+                        Tool.WHEELS -> PanelShell("Colour wheels", reset, done) { GradeRoom(vm) }
                         Tool.HSL -> PanelShell("HSL", reset, done) { HslPanel(vm) }
                         Tool.EFFECTS -> PanelShell("Effects", reset, done) { ParamStrip(vm, EFFECT_PARAMS) }
                         Tool.LENS -> PanelShell("Lens", reset, done) { ParamStrip(vm, LENS_PARAMS) }

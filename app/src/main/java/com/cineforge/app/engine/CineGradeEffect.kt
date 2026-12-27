@@ -238,6 +238,20 @@ internal class CineGradeShaderProgram(
         return skyTex
     }
 
+    // The people in the shot, for skin correction that leaves skin-coloured things alone.
+    private var skinLive: LiveMasks? = null
+    private var skinTex = 0
+    private var skinUploaded = -1
+    private val skinMasks = listOf(Mask(id = "skin-people", type = MaskType.PEOPLE.id))
+    private fun ensureSkinPeople(inputTexId: Int, ptsUs: Long): Int {
+        val ctx = holder.appContext ?: return 0
+        val l = skinLive ?: LiveMasks(ctx).also { skinLive = it }
+        val m = runCatching { l.frame(skinMasks, ptsUs, emptyList(), { grabThumb(inputTexId, it) }, holder.realtime) { holder.onLiveMask?.invoke() } }
+            .onFailure { com.cineforge.app.CrashLog.error("skin", it) }.getOrNull()?.getOrNull(0) ?: return if (skinUploaded >= 0) skinTex else 0
+        if (skinUploaded != l.version || skinTex == 0) { skinTex = greyTex(skinTex, m, l.size); skinUploaded = l.version }
+        return skinTex
+    }
+
     private fun ensureSkyImage(uri: String?): Int {
         if (uri == null) return 0
         if (skyImgTex != 0 && skyImgKey == uri) return skyImgTex
@@ -498,6 +512,8 @@ internal class CineGradeShaderProgram(
             } else p.depthFocus
             val rackBlur = if (racking) maxOf(p.depthBlur, 0.45f) else p.depthBlur
             val skyTex = if (p.skyType > 0 || p.night > 0.001f || p.storm > 0.001f || p.lightning > 0.001f) aiGuard("sky") { ensureSky(inputTexId, presentationTimeUs) } else 0
+            val skinOn = p.skinSmooth + p.skinEven + p.skinLine > 0.001f || p.skinHue != 0f || p.skinSat != 0f || p.skinLum != 0f
+            val skinPpl = if (skinOn && p.skinPeople) aiGuard("skin") { ensureSkinPeople(inputTexId, presentationTimeUs) } else 0
             val skyImg = if (p.skyType == 6) ensureSkyImage(p.skyImage) else 0
             val dBlur = if (depthTex != 0) rackBlur.coerceIn(0f, 1f) else 0f
             val soft = lens.soft * 0.3f
@@ -689,6 +705,12 @@ internal class CineGradeShaderProgram(
             vec("uRelight", p.relight, p.relightAz * (Math.PI.toFloat() / 180f), p.relightEl, p.rimLight)
             f("uRelightWarm", p.relightWarm)
             vec2("uSkin", p.skinSmooth, p.skinEven)
+            vec("uSkinA", p.skinLine, p.skinHue, p.skinSat, p.skinLum)
+            vec("uSkinK", p.skinKey.getOrElse(0) { 0f }, p.skinKey.getOrElse(1) { 0f }, if (p.skinKey.size >= 2) 0.15f + 0.85f * p.skinRange.coerceIn(0f, 1f) else 0f, if (skinPpl != 0) 1f else 0f)
+            samp("uSkinPpl", if (skinPpl != 0) skinPpl else curveTex, 15)
+            val zoneOn = (p.zoneExp + p.zoneSat + p.zoneWarm).any { it != 0f }
+            f("uZoneOn", if (zoneOn) 1f else 0f)
+            if (zoneOn) { val ze = Zones.safe(p.zoneExp); for (i in 0 until 5) vec("uZ$i", ze[i], p.zoneSat.getOrElse(i) { 0f }, p.zoneWarm.getOrElse(i) { 0f }, Zones.AT[i]) }
             val lm = p.lookMatch
             if (lm != null && lm.size >= 6 && p.lookMatchAmt > 0.001f) {
                 fl("uLmMul", floatArrayOf(lm[0], lm[1], lm[2]))
@@ -768,7 +790,8 @@ internal class CineGradeShaderProgram(
         set("F_CLARITY", kotlin.math.abs(u("uClarity")) > 0.001f)
         set("F_GLOW", u("uHalation") + u("uBloom") + u("uMist") > 0.001f)
         set("F_STREAK", u("uStreakAmt") > 0.001f)
-        set("F_SKIN", u("uSkin", 0) + u("uSkin", 1) > 0.001f)
+        set("F_SKIN", u("uSkin", 0) + u("uSkin", 1) + (0..3).sumOf { kotlin.math.abs(u("uSkinA", it)).toDouble() } > 0.001)
+        set("F_ZONE", u("uZoneOn") > 0.5f)
         set("F_SKY", u("uSkyOn") > 0.5f)
         set("F_RELIGHT", depth && u("uRelight", 0) + u("uRelight", 3) > 0.001f)
         set("F_FOG", depth && u("uDepthP", 0) > 0.001f)
@@ -1170,10 +1193,10 @@ internal class CineGradeShaderProgram(
 
     override fun release() {
         super.release()
-        live?.close(); skyLive?.close()
+        live?.close(); skyLive?.close(); skinLive?.close()
         runCatching { for (t in rasterTex) if (t != 0) GlUtil.deleteTexture(t) }
         runCatching { if (liveTex2 != 0) GlUtil.deleteTexture(liveTex2) }
-        runCatching { for (t in intArrayOf(depthTex, skyTex, skyImgTex)) if (t != 0) GlUtil.deleteTexture(t) }
+        runCatching { for (t in intArrayOf(depthTex, skyTex, skyImgTex, skinTex)) if (t != 0) GlUtil.deleteTexture(t) }
         runCatching { if (refTex != 0) GlUtil.deleteTexture(refTex); if (scTex != 0) { GlUtil.deleteFbo(scFbo); GlUtil.deleteTexture(scTex) } }
         runCatching { raysExtract.delete(); raysRadial.delete(); raysCopy.delete(); for (i in 0..2) if (rayTex[i] != 0) { GlUtil.deleteFbo(rayFbo[i]); GlUtil.deleteTexture(rayTex[i]) } }
         runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
@@ -1398,7 +1421,7 @@ void main() {
         private val FLAGS = listOf(
             "F_SHAKE", "F_LENS", "F_RAIN", "F_DEPTH", "F_NIGHT", "F_STORM", "F_MATCH", "F_MASK", "F_BLUR", "F_CLARITY", "F_GLOW",
             "F_STREAK", "F_SKIN", "F_SKY", "F_RELIGHT", "F_FOG", "F_ATMO", "F_PRIM", "F_LUMSAT", "F_HSL", "F_CURVE", "F_LOOK", "F_LM",
-            "F_RAYS", "F_HAZE", "F_FLARE", "F_GRAIN", "F_POV", "F_FILM", "F_VFX", "F_PREVIEW",
+            "F_RAYS", "F_HAZE", "F_FLARE", "F_GRAIN", "F_POV", "F_FILM", "F_VFX", "F_PREVIEW", "F_ZONE",
         )
         private val ALL_DEFINES get() = FLAGS.joinToString("") { "#define $it 1\n" }
         // Split in two: one JVM string constant can hold at most 64 KB.
@@ -1518,6 +1541,15 @@ uniform float uToneMap;
 uniform vec4 uRelight;      // key strength, azimuth (rad), height, rim strength
 uniform float uRelightWarm;
 uniform vec2 uSkin;         // smoothing, evening
+uniform vec4 uSkinA;        // toward the skin line, hue, saturation, brightness
+uniform vec4 uSkinK;        // tapped skin colour (Cb, Cr), range (0 = any skin), only on people
+uniform sampler2D uSkinPpl; // people (top-down rows)
+uniform float uZoneOn;
+uniform vec4 uZ0;           // per zone: stops, saturation, warmth, where it sits (stops from mid grey)
+uniform vec4 uZ1;
+uniform vec4 uZ2;
+uniform vec4 uZ3;
+uniform vec4 uZ4;
 uniform vec3 uLmMul;   // look from a movie still (OKLab gain / offset after the look)
 uniform vec3 uLmAdd;
 uniform float uLmAmt;
@@ -2469,11 +2501,23 @@ void main() {
 
   // Skin: edge-aware smoothing of blemishes / texture and evening of blotchy tone, only on skin colours.
 #ifdef F_SKIN
-  if (uSkin.x + uSkin.y > 0.001) {
+  if (uSkin.x + uSkin.y + dot(abs(uSkinA), vec4(1.0)) > 0.001) {
     float Y = luma(d);
     float cb = (d.b - Y) * 0.564; float cr = (d.r - Y) * 0.713;
     float skin = smoothstep(0.012, 0.04, cr) * (1.0 - smoothstep(0.13, 0.2, cr))
                * smoothstep(-0.17, -0.08, cb) * (1.0 - smoothstep(-0.01, 0.03, cb)) * smoothstep(0.06, 0.2, Y);
+    if (uSkinK.z > 0.0) {
+      // Around the tapped tone, read from the footage before the grade: hue within a few degrees, saturation loosely.
+      vec3 k = toDisp(samp(uv), vec3(1.0));
+      float ky = luma(k);
+      vec2 kc = vec2((k.b - ky) * 0.564, (k.r - ky) * 0.713);
+      float km = length(kc); float sm0 = length(uSkinK.xy);
+      float ca = dot(kc, uSkinK.xy) / max(km * sm0, 1e-6);
+      float da = acos(clamp(ca, -1.0, 1.0)) / (0.6 * uSkinK.z);
+      float dm = abs(log2(max(km, 1e-4) / max(sm0, 1e-4))) / (2.4 * uSkinK.z);
+      skin = (1.0 - smoothstep(0.55, 1.0, da)) * (1.0 - smoothstep(0.55, 1.0, dm)) * smoothstep(0.03, 0.12, ky);
+    }
+    if (uSkinK.w > 0.5) skin *= smoothstep(0.25, 0.7, texture2D(uSkinPpl, vec2(uv.x, 1.0 - uv.y)).r);
     if (skin > 0.01) {
       if (uSkin.x > 0.001) {
         vec3 c0 = toDisp(samp(uv), gain);
@@ -2498,6 +2542,21 @@ void main() {
         ch = dir * mag;
         float rr = Y + ch.y / 0.713; float bb = Y + ch.x / 0.564;
         d = vec3(rr, (Y - 0.2126 * rr - 0.0722 * bb) / 0.7152, bb);
+      }
+      if (dot(abs(uSkinA), vec4(1.0)) > 0.001) {
+        // Correction on the vectorscope: turn toward the skin line, turn by hand, more or less colour, then light.
+        Y = luma(d); vec2 ch = vec2((d.b - Y) * 0.564, (d.r - Y) * 0.713);
+        float mag = length(ch);
+        if (mag > 1e-5) {
+          vec2 dir = ch / mag; vec2 tgt = normalize(vec2(-0.55, 0.83));
+          dir = normalize(mix(dir, tgt, uSkinA.x * skin * 0.95) + 1e-6);
+          float a = uSkinA.y * 0.45 * skin; float ca = cos(a); float sa = sin(a);
+          dir = vec2(dir.x * ca - dir.y * sa, dir.x * sa + dir.y * ca);
+          ch = dir * mag * (1.0 + uSkinA.z * (uSkinA.z > 0.0 ? 0.8 : 1.0) * skin);
+        }
+        float yk = exp2(uSkinA.w * 0.45 * skin);
+        float rr = Y + ch.y / 0.713; float bb = Y + ch.x / 0.564;
+        d = vec3(rr, (Y - 0.2126 * rr - 0.0722 * bb) / 0.7152, bb) * yk;
       }
     }
   }
@@ -2546,6 +2605,23 @@ void main() {
 #endif
 #ifdef F_ATMO
   if (dot(uAtmo, vec4(1.0)) + uAtmo2.x + uAtmo2.y > 0.001) d = atmosphere(d, uv, uTime);
+#endif
+
+  // HDR zones: each works on its own range of light (stops from mid grey), blending smoothly into the next.
+#ifdef F_ZONE
+  if (uZoneOn > 0.5) {
+    float s = clamp(2.2 * log2(max(luma(d), 1e-3)) + 2.474, -12.0, 8.0);
+    vec3 z = uZ0.xyz;
+    z = mix(z, uZ1.xyz, smoothstep(uZ0.w, uZ1.w, s));
+    z = mix(z, uZ2.xyz, smoothstep(uZ1.w, uZ2.w, s));
+    z = mix(z, uZ3.xyz, smoothstep(uZ2.w, uZ3.w, s));
+    z = mix(z, uZ4.xyz, smoothstep(uZ3.w, uZ4.w, s));
+    d = max(d, 0.0) * exp2(z.x / 2.2);
+    float zl = luma(d);
+    d = mix(vec3(zl), d, max(1.0 + z.y, 0.0));
+    vec3 wm = vec3(1.0 + 0.16 * z.z, 1.0, 1.0 - 0.2 * z.z);
+    d *= wm; d *= zl / max(luma(d), 1e-4);
+  }
 #endif
 
   // Tone

@@ -111,69 +111,18 @@ fun ScopesPanel(vm: EditorViewModel) {
 private const val K = 0.5f
 
 /** (r, g, b) offsets that add up to zero, from a puck position in the unit disk (red at the top). */
-private fun puckToRgb(px: Float, py: Float): Triple<Float, Float, Float> {
+internal fun puckToRgb(px: Float, py: Float): Triple<Float, Float, Float> {
     val rho = hypot(px, py).coerceAtMost(1f)
     val th = atan2(py, px) - (Math.PI / 2).toFloat()
     return Triple(K * rho * cos(th), K * rho * cos(th - 2.0944f), K * rho * cos(th + 2.0944f))
 }
 
-private fun rgbToPuck(r: Float, g: Float, b: Float): Offset {
+internal fun rgbToPuck(r: Float, g: Float, b: Float): Offset {
     val c = (r - (g + b) / 2) / (1.5f * K)
     val s = (g - b) / (sqrt(3f) * K)
     val th = atan2(s, c) + (Math.PI / 2).toFloat()
     val rho = hypot(c, s).coerceAtMost(1f)
     return Offset(rho * cos(th), rho * sin(th))
-}
-
-/** One colour wheel: drag the puck for colour, drag the bar under it for the master value. Double-tap resets. */
-@Composable
-private fun PrimaryWheel(name: String, v: List<Float>, onChange: (List<Float>) -> Unit) {
-    val cur by rememberUpdatedState(v)
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(84.dp)) {
-        Text(name, fontSize = 11.sp, color = White, fontWeight = FontWeight.Bold)
-        Box(Modifier.padding(top = 4.dp).size(76.dp)) {
-            Canvas(Modifier.fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onChange(listOf(0f, 0f, 0f, cur[3])) }) }
-                .pointerInput(Unit) {
-                    fun set(o: Offset) {
-                        val r = size.width / 2f
-                        // Fine control: the wheel's full radius = a strong correction; most grades live near the centre.
-                        val px = ((o.x - r) / r).coerceIn(-1f, 1f); val py = ((r - o.y) / r).coerceIn(-1f, 1f)
-                        val (a, b, c) = puckToRgb(px, py)
-                        onChange(listOf(a, b, c, cur[3]))
-                    }
-                    detectDragGestures(onDragStart = { set(it) }) { ch, _ -> set(ch.position) }
-                }) {
-                val r = size.width / 2
-                val c = Offset(r, r)
-                // Hues placed where the puck pushes them: red at the top, green lower-left, blue lower-right.
-                drawCircle(Brush.sweepGradient(
-                    0f to Color(0xFF7A4AC0), 30f / 360 to Color(0xFF4A5AC0), 90f / 360 to Color(0xFF4AB0B0), 150f / 360 to Color(0xFF4AB04A),
-                    210f / 360 to Color(0xFFB0B04A), 270f / 360 to Color(0xFFC04A4A), 330f / 360 to Color(0xFFB04AB0), 1f to Color(0xFF7A4AC0), center = c,
-                ), r, c, alpha = 0.55f)
-                drawCircle(Brush.radialGradient(listOf(Color(0xFF1A1A1A), Color(0x001A1A1A)), c, r), r, c)
-                drawCircle(Color(0x55FFFFFF), r, c, style = Stroke(1f))
-                drawLine(Color(0x33FFFFFF), Offset(c.x - 6, c.y), Offset(c.x + 6, c.y)); drawLine(Color(0x33FFFFFF), Offset(c.x, c.y - 6), Offset(c.x, c.y + 6))
-                val p = rgbToPuck(v[0], v[1], v[2])
-                val o = Offset(c.x + p.x * r, c.y - p.y * r)
-                drawCircle(Color.White, 6f, o, style = Stroke(2.5f))
-            }
-        }
-        // Master
-        Box(Modifier.padding(top = 6.dp).width(76.dp).height(18.dp)
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onChange(cur.take(3) + 0f) }) }
-            .pointerInput(Unit) {
-                detectDragGestures { ch, d -> onChange(cur.take(3) + (cur[3] + d.x / size.width * 0.6f).coerceIn(-1f, 1f)) }
-            }) {
-            Canvas(Modifier.fillMaxSize()) {
-                val y = size.height / 2
-                drawLine(Color(0x44FFFFFF), Offset(0f, y), Offset(size.width, y), 2f)
-                drawLine(Color(0x66FFFFFF), Offset(size.width / 2, y - 4), Offset(size.width / 2, y + 4), 1f)
-                drawCircle(Color.White, 5f, Offset(size.width / 2 + v[3] * size.width / 2, y))
-            }
-        }
-        Text("%+.2f".format(v[3]), fontSize = 9.sp, color = Muted)
-    }
 }
 
 /** Generic point curve: evenly spaced points, live edits. */
@@ -229,14 +178,9 @@ fun PrimariesPanel(vm: EditorViewModel) {
             2 -> "Mids untouched; only highlights get a soft film shoulder. Rescues bright skies without changing the look."
             else -> "Plain Rec.709. Grade by eye; highlights can clip."
         }, fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            PrimaryWheel("Lift", p.lift) { vm.update(vm.params.copy(lift = it)) }
-            PrimaryWheel("Gamma", p.gamma) { vm.update(vm.params.copy(gamma = it)) }
-            PrimaryWheel("Gain", p.gain) { vm.update(vm.params.copy(gain = it)) }
-            PrimaryWheel("Offset", p.offset) { vm.update(vm.params.copy(offset = it)) }
-        }
-        Text("Lift = shadows, Gamma = mids, Gain = highlights, Offset = everything. Bar under a wheel = brightness. Double-tap to reset.",
-            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
+        Text("Split toning", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp))
+        WheelsPanel(vm)
+        Text("A tint in the shadows, mids and highlights, on top of the four wheels.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
 
         Text("Printer lights", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {

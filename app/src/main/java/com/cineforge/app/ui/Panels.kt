@@ -175,7 +175,8 @@ fun toolKeyIds(tool: Tool): List<String> = when (tool) {
     Tool.EFFECTS -> EFFECT_PARAMS.map { it.key }
     Tool.LENS -> LENS_PARAMS.map { it.key }
     Tool.HSL -> GRADE_CHANNELS.keys.filter { it.startsWith("hsl") }
-    Tool.WHEELS -> listOf("shadowHue", "shadowAmt", "midHue", "midAmt", "highHue", "highAmt")
+    Tool.PRIMARIES -> listOf("shadowHue", "shadowAmt", "midHue", "midAmt", "highHue", "highAmt")
+    Tool.WHEELS -> listOf("skinLine", "skinHue", "skinSat", "skinLum")
     Tool.FILTERS -> listOf("lookAmount", "lutAmount")
     Tool.PRESETS -> GRADE_CHANNELS.keys.toList()
     else -> emptyList()
@@ -212,7 +213,8 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.LENS -> vm.update(LENS_PARAMS.fold(p) { acc, def -> def.set(acc, def.default) })
         Tool.HSL -> vm.update(p.copy(hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))
         Tool.WHEELS -> vm.update(
-            p.copy(shadowHue = d.shadowHue, shadowAmt = 0f, midHue = d.midHue, midAmt = 0f, highHue = d.highHue, highAmt = 0f)
+            p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, zoneExp = d.zoneExp, zoneSat = d.zoneSat, zoneWarm = d.zoneWarm,
+                skinLine = 0f, skinHue = 0f, skinSat = 0f, skinLum = 0f, skinKey = emptyList(), skinRange = d.skinRange, skinPeople = false, curves = d.curves)
         )
         Tool.CINEMA -> vm.update(p.copy(bars = 0f))
         Tool.FOCUS -> vm.clearCinematicFocus()
@@ -243,7 +245,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.VFX -> vm.update(p.copy(vfxType = 0, vfx2Type = 0))
         Tool.FLARES -> vm.update(p.copy(anamorphic = 0f, flareType = 0, flareFollow = false))
         Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
-        Tool.PRIMARIES -> vm.update(p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, printer = d.printer, lumSat = d.lumSat,
+        Tool.PRIMARIES -> vm.update(p.copy(shadowHue = d.shadowHue, shadowAmt = 0f, midHue = d.midHue, midAmt = 0f, highHue = d.highHue, highAmt = 0f, printer = d.printer, lumSat = d.lumSat,
             hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))
         Tool.FILM -> vm.update(p.copy(lutId = d.lutId, lutAmount = d.lutAmount, grain = 0f, grainSize = d.grainSize, halation = 0f, bloom = 0f,
             fade = 0f, mist = 0f, weave = 0f, flicker = 0f, lightStreaks = 0f, anamorphic = 0f, bars = 0f))
@@ -601,7 +603,7 @@ fun HslPanel(vm: EditorViewModel) {
 @Composable
 fun WheelsPanel(vm: EditorViewModel) {
     val p = vm.params
-    Row(Modifier.fillMaxSize().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             ColorWheel("Shadows", p.shadowHue, p.shadowAmt) { h, a -> vm.update(vm.params.copy(shadowHue = h, shadowAmt = a)) }
             KeyControls(vm, "shadowAmt", "shadowHue")

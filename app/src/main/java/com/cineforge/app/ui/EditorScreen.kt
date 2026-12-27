@@ -222,7 +222,7 @@ fun EditorScreen(vm: EditorViewModel) {
             // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
             val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, DOCK_H) else 0f
             Box(
-                Modifier.fillMaxWidth().height(if (tool == null) (DOCK_H - toolsCollapse).dp else 288.dp)
+                Modifier.fillMaxWidth().height(if (tool == null) (DOCK_H - toolsCollapse).dp else if (tool == Tool.WHEELS) 396.dp else 288.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(if (tool == null) Bg else PanelBg),
             ) {
                 val t = tool
@@ -483,7 +483,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
             if (tool == Tool.FOCUS && vm.pickingObject) PhotoTouchLayer(vm, frameAspect, false)
             if (tool == Tool.REMOVE || tool == Tool.CINEMAGRAPH || tool == Tool.TWINS) RemovePaintLayer(vm, frameAspect)
             if (tool == Tool.POWERS && vm.fixPainting) FixPaintLayer(vm, frameAspect)
-            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS || tool == Tool.DIOPTER || tool == Tool.VFX || tool == Tool.FLARES || tool == Tool.EXPLOSION || tool == Tool.POWERS)) PointPickLayer(vm, frameAspect)
+            if (vm.pickPoint != null && (tool == Tool.RACK || tool == Tool.VERTIGO || tool == Tool.RAYS || tool == Tool.DIOPTER || tool == Tool.VFX || tool == Tool.FLARES || tool == Tool.EXPLOSION || tool == Tool.POWERS || tool == Tool.WHEELS)) PointPickLayer(vm, frameAspect)
             if (tool == Tool.MASKS) {
                 val sel = vm.selectedMask
                 val painting = sel != null && (sel.kind == com.cineforge.app.engine.MaskType.BRUSH ||
@@ -1065,7 +1065,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.FILTERS -> PanelShell(title, reset, onDone) { FiltersPanel(vm, thumb) }
         Tool.ADJUST -> PanelShell(title, reset, onDone) { ParamStrip(vm, ADJUST_PARAMS) }
         Tool.HSL -> PanelShell(title, reset, onDone) { HslPanel(vm) }
-        Tool.WHEELS -> PanelShell(title, reset, onDone) { WheelsPanel(vm) }
+        Tool.WHEELS -> PanelShell(title, reset, onDone) { GradeRoom(vm) }
         Tool.EFFECTS -> PanelShell(title, reset, onDone) {
             Column {
                 Row(Modifier.padding(start = 12.dp, top = 8.dp)) {

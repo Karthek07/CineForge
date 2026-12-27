@@ -238,6 +238,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var scopeMode by mutableStateOf(ScopeMode.OFF)
         private set
+    /** The skin panel shows the vectorscope itself; the one over the picture steps aside. */
+    var scopeInPanel by mutableStateOf(false)
     var scopeImage by mutableStateOf<ImageBitmap?>(null)
         private set
     private var previewSurface: WeakReference<SurfaceView>? = null
@@ -3246,50 +3248,71 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun pickKeyColor(fx: Float, fy: Float) {
         val o = selectedOverlay ?: return
         eyedropper = false
-        val compUs = playheadCompUs(o.clip)
-        val a = holder.anim[o.id] ?: return
-        val map = holder.mappingAt(o.id, compUs) ?: return
-        val s = map.toSource((fx * a.canvasW).toDouble(), (fy * a.canvasH).toDouble())
-        val u = (s[0] / a.srcW).toFloat()
-        val v = (s[1] / a.srcH).toFloat()
-        if (u !in 0f..1f || v !in 0f..1f) { message = "Tap on the overlay to pick its screen colour"; return }
-        val srcUs = a.timing.sourceUs(compUs)
         viewModelScope.launch {
-            val color = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bmp = if (o.clip.isImage) {
-                        android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(ctx.contentResolver, Uri.parse(o.clip.uri))) { d, info, _ ->
-                            val k = 1280f / kotlin.math.max(info.size.width, info.size.height)
-                            if (k < 1f) d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
-                            d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                        }
-                    } else {
-                        val r = com.cineforge.app.engine.SafeRetriever()
-                        try {
-                            r.setDataSource(ctx, Uri.parse(o.clip.uri))
-                            r.getScaledFrameAtTime(srcUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 1280, 1280)
-                        } finally { r.release() }
-                    } ?: return@runCatching null
-                    // If the frame came back unrotated, read it in display orientation.
-                    val swapped = (bmp.width > bmp.height) != (a.srcW > a.srcH) && kotlin.math.abs(a.srcW - a.srcH) > 1f
-                    val bx = if (swapped) v else u
-                    val by = if (swapped) 1f - u else v
-                    val cx = (bx * (bmp.width - 1)).toInt()
-                    val cy = (by * (bmp.height - 1)).toInt()
-                    var r = 0; var g = 0; var b = 0; var n = 0
-                    for (dy in -3..3) for (dx in -3..3) {
-                        val x = (cx + dx).coerceIn(0, bmp.width - 1)
-                        val y = (cy + dy).coerceIn(0, bmp.height - 1)
-                        val px = bmp.getPixel(x, y)
-                        r += (px shr 16) and 255; g += (px shr 8) and 255; b += px and 255; n++
-                    }
-                    ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
-                }.getOrNull()
-            }
-            if (color == null) { message = "Couldn't read that frame"; return@launch }
+            val color = sourceColor(o.clip, fx, fy, "Tap on the overlay to pick its screen colour") ?: return@launch
             lastGradeUndoAt = 0L
             updateOverlay(o.id) { it.copy(key = (it.key ?: com.cineforge.app.model.ChromaKey()).copy(enabled = true, color = color)) }
         }
+    }
+
+    /** Skin correction works around the skin tone under frame point (fx, fy). */
+    private fun pickSkin(fx: Float, fy: Float) {
+        val c = shotClip() ?: return
+        viewModelScope.launch {
+            val q = sourceColor(c, fx, fy, "Tap on the picture") ?: return@launch
+            val r = ((q shr 16) and 255) / 255f; val g = ((q shr 8) and 255) / 255f; val b = (q and 255) / 255f
+            val y = 0.2126f * r + 0.7152f * g + 0.0722f * b
+            val cb = (b - y) * 0.564f; val cr = (r - y) * 0.713f
+            if (kotlin.math.hypot(cb, cr) < 0.012f) { message = "That spot has almost no colour. Tap a cheek or the forehead."; return@launch }
+            lastGradeUndoAt = 0L
+            update(params.copy(skinKey = listOf(cb, cr)))
+            message = "Skin tone picked. The sliders now work on this skin."
+        }
+    }
+
+    /** The clip's own (ungraded) colour under frame point (fx, fy) at the playhead, averaged over a small patch; tells the user when it can't. */
+    private suspend fun sourceColor(clip: VideoClip, fx: Float, fy: Float, outside: String): Int? {
+        val compUs = playheadCompUs(clip)
+        val a = holder.anim[clip.id] ?: return null
+        val map = holder.mappingAt(clip.id, compUs) ?: return null
+        val s = map.toSource((fx * a.canvasW).toDouble(), (fy * a.canvasH).toDouble())
+        val u = (s[0] / a.srcW).toFloat()
+        val v = (s[1] / a.srcH).toFloat()
+        if (u !in 0f..1f || v !in 0f..1f) { message = outside; return null }
+        val srcUs = a.timing.sourceUs(compUs)
+        val color = withContext(Dispatchers.IO) {
+            runCatching {
+                val bmp = if (clip.isImage) {
+                    android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(ctx.contentResolver, Uri.parse(clip.uri))) { d, info, _ ->
+                        val k = 1280f / kotlin.math.max(info.size.width, info.size.height)
+                        if (k < 1f) d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
+                        d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                } else {
+                    val r = com.cineforge.app.engine.SafeRetriever()
+                    try {
+                        r.setDataSource(ctx, Uri.parse(clip.uri))
+                        r.getScaledFrameAtTime(srcUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 1280, 1280)
+                    } finally { r.release() }
+                } ?: return@runCatching null
+                // If the frame came back unrotated, read it in display orientation.
+                val swapped = (bmp.width > bmp.height) != (a.srcW > a.srcH) && kotlin.math.abs(a.srcW - a.srcH) > 1f
+                val bx = if (swapped) v else u
+                val by = if (swapped) 1f - u else v
+                val cx = (bx * (bmp.width - 1)).toInt()
+                val cy = (by * (bmp.height - 1)).toInt()
+                var r = 0; var g = 0; var b = 0; var n = 0
+                for (dy in -3..3) for (dx in -3..3) {
+                    val x = (cx + dx).coerceIn(0, bmp.width - 1)
+                    val y = (cy + dy).coerceIn(0, bmp.height - 1)
+                    val px = bmp.getPixel(x, y)
+                    r += (px shr 16) and 255; g += (px shr 8) and 255; b += px and 255; n++
+                }
+                ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
+            }.getOrNull()
+        }
+        if (color == null) message = "Couldn't read that frame"
+        return color
     }
 
     fun cancelOverlayTrack() { selectedOverlay?.let { trackJobs["ov_" + it.id]?.cancel() } }
@@ -5167,7 +5190,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val res = runCatching {
                 val src = holder.snapshot()
-                val g = src.paramsFor(clip?.id).copy(
+                val g0 = src.paramsFor(clip?.id)
+                val g = g0.copy(
+            skinPeople = false, skinLine = if (g0.skinPeople) 0f else g0.skinLine, skinHue = if (g0.skinPeople) 0f else g0.skinHue, skinSat = if (g0.skinPeople) 0f else g0.skinSat, skinLum = if (g0.skinPeople) 0f else g0.skinLum,
                     grain = 0f, halation = 0f, bloom = 0f, anamorphic = 0f, lightStreaks = 0f, weave = 0f, flicker = 0f,
                     mist = 0f, vignette = 0f, sharpen = 0f, clarity = 0f, chromatic = 0f, bars = 0f, masks = emptyList(),
                     // Spatial / AI effects can't live in a LUT either.
@@ -5936,6 +5961,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             "vfx2" -> update(g.copy(vfx2X = x, vfx2Y = y))
             "flare" -> update(g.copy(flareX = x, flareY = y, flareFollow = false))
             "power" -> { powerTap = floatArrayOf(x, y); powerTapNew = true; message = if (powerTarget == 2) "Object picked. Now choose a power." else "Person picked. Now choose a power." }
+            "skin" -> pickSkin(x, y)
             "portal" -> portalPos = floatArrayOf(x, y)
         }
         pickPoint = null

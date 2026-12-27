@@ -847,7 +847,7 @@ fun ScopeButton(vm: EditorViewModel, modifier: Modifier) {
 @Composable
 fun ScopeOverlay(vm: EditorViewModel, modifier: Modifier) {
     val mode = vm.scopeMode
-    if (mode == ScopeMode.OFF) return
+    if (mode == ScopeMode.OFF || vm.scopeInPanel) return
     val img = vm.scopeImage
     val vec = mode == ScopeMode.VECTORSCOPE
     Box(
