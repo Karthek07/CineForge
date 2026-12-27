@@ -691,7 +691,10 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - FIXED: GainProcessor asks `isUnityUntil` when a gain is exactly 1 and needs an end after the position. DuckGain returned the position
   itself, which froze playback and exports whenever "Duck" was on with music at 100 %. DuckGain now never returns exactly 1.
 - FIXED: background sound reading (waveforms, beats, speech) used several decoders at once and never gave up; a starved decoder could
-  hold an export still for ever (the old "time" / "music fit" stalls in the tests). Now one at a time (Waveform.ONE_AT_A_TIME), 5 s limit.
+  hold an export still for ever. Now one at a time (Waveform.ONE_AT_A_TIME), 5 s limit.
+- STILL OPEN: WorkflowTest exports (plain / grade / time) sometimes stall on the emulator with every thread idle, in v9.3.2 as well as
+  v9.5.0 (4 of 5 runs on 27 Dec; which export differs). Cause not found. In the app a stalled export stops after 3 minutes and is tried
+  once more. "music fit" fails on the test song in both versions.
 - FIXED: VideoSource (second shot of a transition, overlay videos) flushed its decoder right after starting it, which loses the set-up
   data on some decoders, and gave no picture past the last frame. It now holds the last frame.
 - Transition "Passing Person" (shader 30): the seam hides behind whoever crosses the first shot (LiveMasks PEOPLE).
