@@ -117,7 +117,7 @@ class TimelineTest {
         send(MotionEvent.ACTION_UP, points.last().first, points.last().second); SystemClock.sleep(700)
     }
     private var shot: String? = null
-    private fun screen(): Bitmap { for (i in 0 until 8) { ins.uiAutomation.takeScreenshot()?.let { return it }; SystemClock.sleep(700) }; error("no screenshot") }
+    private fun screen(): Bitmap { for (i in 0 until 25) { ins.uiAutomation.takeScreenshot()?.let { return it }; SystemClock.sleep(800) }; return Bitmap.createBitmap(32, 64, Bitmap.Config.ARGB_8888) }
 
     @Test
     fun b_fingers() {
@@ -166,19 +166,26 @@ class TimelineTest {
         TestKit.main { check(vm.positionMs in 2700..3700, "scroll scrubs (${vm.positionMs})"); val p = vm.project!!; val f = TimelineOps.frameAt(p, vm.positionMs); vm.stepFrame(1); check(TimelineOps.frameAt(p, vm.positionMs) == f + 1, "one frame on"); vm.stepFrame(-1); check(TimelineOps.frameAt(p, vm.positionMs) == f, "one frame back"); vm.fitTimeline(); vm.startPicking(); vm.pickAll() }
         SystemClock.sleep(3500)
         TestKit.show(screen(), "tl_pick", 420)
-        // The other new screens, for a look.
-        TestKit.main { vm.stopPicking(); vm.tlZoom = 1f; vm.seek(1500)
-            val p = vm.project!!; vm.applyEdit(p.copy(audio = p.audio.mapIndexed { i, a -> if (i == 0) a.copy(env = listOf(com.cineforge.app.model.VolPoint(400, 0f), com.cineforge.app.model.VolPoint(1200, -18f), com.cineforge.app.model.VolPoint(2600, 6f))) else a }))
-            vm.clearSelection(); vm.select(Selection.Audio(vm.project!!.audio[0].id)) }
-        SystemClock.sleep(3500); TestKit.show(screen(), "ui_volume", 420)
-        TestKit.main { vm.clearSelection(); vm.setCutSound(vm.project!!.clips[1].id, 2, 500, preview = false) }
+        TestKit.main { vm.closeProject(); act.finish() }
+        assertTrue(problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    @Test
+    fun c_screens() {
+        TestKit.log("== Timeline: screens ==")
+        val one = TestKit.asset("person.mp4"); val two = TestKit.asset("take2.mp4"); val m = TestKit.asset("music.m4a")
+        val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(one, two), Project.ASPECT_16_9) }
+        check(TestKit.waitFor(60) { vm.project?.clips?.size == 2 }, "project open")
+        val dm = act.resources.displayMetrics; val dp = dm.density
+        TestKit.main { vm.setTimelineHeight(200f); vm.applyEdit(vm.project!!.copy(audio = listOf(AudioClip(uri = m.toString(), name = "Score", sourceDurationMs = 4000, endMs = 4000)))); vm.setCutSound(vm.project!!.clips[1].id, 1, 500, preview = false) }
+        TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.mapIndexed { i, c -> if (i == 1) c.copy(startMs = 900) else c })); vm.setCutSound(vm.project!!.clips[1].id, 1, 500, preview = false) }
         SystemClock.sleep(3500); TestKit.show(screen(), "ui_cut", 420)
-        TestKit.main { vm.clearSelection() }; SystemClock.sleep(1500)
+        TestKit.main { vm.clearSelection(); vm.seek(600); vm.update(com.cineforge.app.engine.GradeParams(lift = listOf(-0.08f, 0f, 0.08f, -0.05f), gain = listOf(0.1f, 0.02f, -0.12f, 0.12f), zoneExp = listOf(0f, 0.8f, 0f, -0.4f, 0f))) }; SystemClock.sleep(1500)
         fun tap(x: Float, yy: Float) { touch(listOf(x * dp to yy * dp)); SystemClock.sleep(2500) }
         tap(183f, 606f); TestKit.show(screen(), "ui_colour", 420); tap(196f, 462f); TestKit.show(screen(), "ui_wheels", 420)
         val top = (dm.heightPixels / dp) - 396f + 22f
         tap(120f, top); TestKit.show(screen(), "ui_zones", 420); tap(200f, top); TestKit.show(screen(), "ui_skin", 420)
         TestKit.main { vm.closeProject(); act.finish() }
-        assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
 }

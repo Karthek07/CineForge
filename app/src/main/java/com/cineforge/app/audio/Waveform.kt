@@ -70,7 +70,7 @@ object Waveform {
             var inputDone = false
             var frameIndex = 0L
             val deadline = System.currentTimeMillis() + 60_000
-            var alive = System.currentTimeMillis()
+            var alive = System.currentTimeMillis(); var whole = false
             while (System.currentTimeMillis() < deadline && System.currentTimeMillis() - alive < 5_000) {
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(5_000)
@@ -103,9 +103,10 @@ object Waveform {
                         }
                     }
                     codec.releaseOutputBuffer(outIdx, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { whole = true; break }
                 }
             }
+            if (!whole) return null   // cut short: never keep half a waveform, try again next time
             // Normalise so quiet tracks still show shape.
             val maxPeak = peaks.maxOrNull()?.coerceAtLeast(0.05f) ?: 1f
             for (i in peaks.indices) peaks[i] = (peaks[i] / maxPeak).coerceIn(0f, 1f)

@@ -70,6 +70,7 @@ private class CrossTransitionProgram(
     private var warmedOther = false
     private var warmedSelf = false
     private var otherBroken = false
+    private var told = false
 
     init {
         try {
@@ -152,6 +153,7 @@ private class CrossTransitionProgram(
                     com.cineforge.app.CrashLog.log("cross", e)
                     -1
                 }
+                if (otherTex < 0 && !told) { told = true; com.cineforge.app.CrashLog.log("cross", "the other shot (${o.clipId}) gave no picture at ${srcUs / 1000} ms") }
                 if (otherTex < 0) otherTex = inputTexId // no frame: hold this shot rather than flash black
             }
 

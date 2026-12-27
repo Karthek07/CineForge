@@ -302,6 +302,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
 /** Overlay sources per GL context (preview and export each have their own), released when unused. */
 internal object OverlaySources {
     private val map = HashMap<String, OverlaySource>()
+    private val failed = HashSet<String>()   // reported once per file
 
     /**
      * Who owns the textures made now: the GL thread together with its context. The context's address alone is
@@ -332,7 +333,7 @@ internal object OverlaySources {
         map[key]?.let { it.lastUsed = now; return it }
         val src = runCatching {
             if (isImage) ImageSource(context, Uri.parse(uri)) else VideoSource(context, Uri.parse(uri), fps)
-        }.getOrNull() ?: return null
+        }.onFailure { if (failed.add(uri)) com.cineforge.app.CrashLog.error("second-picture", it) }.getOrNull() ?: return null
         map[key] = src
         return src
     }

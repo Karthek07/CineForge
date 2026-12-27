@@ -69,12 +69,25 @@ class LookTest {
         TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(audio = emptyList(), clips = p.clips.mapIndexed { i, c -> if (i == 0) c else c.copy(volume = 1f, startMs = 1500) })) ; vm.setCutSound(vm.project!!.clips[1].id, 1, 1000, preview = false)
             check(TimelineOps.cutSound(vm.project!!, vm.project!!.clips[1].id) == (1 to 1000L), "J cut set") }
         export("l_jcut")?.let { f -> val a = db(f, 2.0f, 2.8f); val b = db(f, 3.4f, 3.9f); check(b > a + 12, "heard early (${a.toInt()} → ${b.toInt()} dB)") }
-        // Passing Person: the next shot shows on one side of her while she is still there.
-        TestKit.main { vm.createProject(listOf(u, one), Project.ASPECT_16_9) }
-        TestKit.waitFor(60) { vm.project?.clips?.size == 2 && vm.project!!.clips[1].uri == one.toString() }
-        TestKit.main { val b = vm.project!!.clips[1]; vm.applyEdit(vm.project!!.copy(transitions = listOf(com.cineforge.app.model.Transition(b.id, "passing", 1200L, direction = 1)))) }
-        export("l_pass")?.let { f -> TestKit.show(at(f, 1420), "pass"); if (bare != null) check(TestKit.diff(at(bare, 1420), at(f, 1420)) > 8, "passing person shows the next shot (${TestKit.diff(at(bare, 1420), at(f, 1420))})"); for (ms in listOf(1000L, 1250L, 1700L)) TestKit.show(at(f, ms), "pass_$ms", 420)
-            CrashLog.snapshot().lines().filter { it.contains("cross") || it.contains("passing") || it.contains("decoder") }.takeLast(12).forEach { TestKit.log("     $it") } }
+        TestKit.main { vm.closeProject() }
+        assertTrue(problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    /** Two-shot transitions: both shots are on screen at the cut. */
+    @Test
+    fun twoShots() {
+        TestKit.log("== Two shots ==")
+        val u = TestKit.asset("person.mp4"); val one = TestKit.asset("take1.mp4")
+        TestKit.main { vm = EditorViewModel(TestKit.ctx.applicationContext as Application); vm.createProject(listOf(u, one), Project.ASPECT_16_9) }
+        assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 2 })
+        val bare = export("t_bare")
+        for (ty in listOf("softwipe", "passing")) {
+            TestKit.main { val b = vm.project!!.clips[1]; vm.applyEdit(vm.project!!.copy(transitions = listOf(com.cineforge.app.model.Transition(b.id, ty, 1200L, direction = 1)))) }
+            val f = export("t_$ty") ?: continue
+            if (bare != null) check(TestKit.diff(at(bare, 1420), at(f, 1420)) > 8, "$ty shows both shots (${TestKit.diff(at(bare, 1420), at(f, 1420))})")
+            for (ms in listOf(1150L, 1420L, 1700L)) TestKit.show(at(f, ms), "${ty}_$ms", 420)
+        }
+        CrashLog.snapshot().lines().filter { it.contains("cross") || it.contains("passing") || it.contains("second-picture") || it.contains("xception") }.takeLast(16).forEach { TestKit.log("     $it") }
         TestKit.main { vm.closeProject() }
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
