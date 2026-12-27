@@ -601,3 +601,14 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   clips. engine/SafeRetriever (drop-in subclass, used at all 18 call sites) falls back to VideoFrames.frameAt (own
   MediaCodec decoder) when the system reader returns null or is switched off by NativeGuard.
 - Auto grade reports clips it couldn't read instead of silently changing nothing.
+
+## v9.1.5 / v9.1.6
+- Auto grade styles apply on tap. Every slider resets on its own (↺ when changed, or double-tap).
+
+## v9.1.7 — starts on Home, saves like VN
+- The app never reopens the last project by itself; "open_project" is only used for the message after a crash.
+- Autosave is throttled, not debounced: on disk about 400 ms after a change, also during a long drag.
+- MainActivity.onPause / onStop, closeProject and onCleared use vm.saveBlocking() (written and synced before the app
+  leaves the screen), so swiping it away from Recents loses nothing. Saves carry a sequence number (no stale overwrite);
+  a failed save is logged and shown.
+- Device tests (test.yml) now run only on request, never on push. New class: SaveTest.

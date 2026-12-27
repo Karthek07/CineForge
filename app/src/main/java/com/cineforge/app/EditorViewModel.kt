@@ -431,14 +431,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshProjects()
-        // After a crash, start on Home (reopening the same project could crash again); it opens from the list.
-        if (CrashLog.lastExitWasCrash) prefs.getString("open_project", null)?.let {
+        // The app always starts on Home; a project opens only when the user picks it. "open_project" only
+        // tells whether a project was open when the last run crashed.
+        val wasOpen = prefs.getString("open_project", null)
+        prefs.edit().remove("open_project").apply()
+        if (CrashLog.lastExitWasCrash && wasOpen != null) {
             val off = NativeGuard.disabledList()
             message = "Amarudu closed last time while a project was open. " +
                 (if (off.isNotEmpty()) "The part that crashed (" + off.joinToString { n -> NativeGuard.names[n] ?: n } + ") is now replaced by a safe fallback. " else "") +
                 "Open the project again from the list."
         }
-        else prefs.getString("open_project", null)?.let { openProject(it) }
         loadAiHistory()
         loadPresets()
         gradeClipboard = prefs.getString("grade_clipboard", null)?.let {
@@ -657,7 +659,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeProject() {
-        saveNow()
+        saveBlocking()  // on disk before Home reads the list
         player.pause()
         player.stop()
         compositionSet = false
@@ -759,8 +761,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         rebuild()
     }
 
+    /** Autosave: at most 400 ms after a change, also in the middle of a long slider drag (never postponed). */
     private fun scheduleSave() {
-        saveJob?.cancel()
+        if (saveJob?.isActive == true) return
         saveJob = viewModelScope.launch {
             delay(400)
             saveNow()
@@ -769,8 +772,38 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveNow() {
         val p = project ?: return
-        // One save at a time, in order, so an older snapshot can never land after a newer one.
-        viewModelScope.launch(saveDispatcher) { runCatching { store.save(p) } }
+        val seq = ++saveSeq
+        viewModelScope.launch(saveDispatcher) { writeProject(p, seq) }
+    }
+
+    /**
+     * Saves and returns only when the project is on disk. Used when leaving the app or the project: once the
+     * app is in the background it can be swiped away and killed at any moment, so a background save may be lost.
+     */
+    fun saveBlocking() {
+        val p = project ?: return
+        writeProject(p, ++saveSeq)
+    }
+
+    private var saveSeq = 0L             // main thread
+    private val saveLock = Any()
+    private var writtenSeq = 0L          // guarded by saveLock
+    private var writtenProject: Project? = null
+    private var saveFailed = false
+
+    /** One save at a time; an older snapshot can never land after a newer one. */
+    private fun writeProject(p: Project, seq: Long) = synchronized(saveLock) {
+        if (seq <= writtenSeq || p === writtenProject) return@synchronized
+        runCatching { store.save(p) }
+            .onSuccess { writtenSeq = seq; writtenProject = p; saveFailed = false }
+            .onFailure { e ->
+                CrashLog.log("save", e)
+                if (!saveFailed) {
+                    saveFailed = true
+                    viewModelScope.launch(Dispatchers.Main) { message = "Couldn't save the project. Check that your phone has free storage." }
+                }
+            }
+        Unit
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -5704,7 +5737,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         releasing = true
         if (isRecording) runCatching { recorder.stop() }
-        project?.let { p -> Thread { runCatching { store.save(p) } }.start() }
+        saveBlocking()
         runCatching { previewPlayer?.release() }
         // A slow shutdown of the preview (Media3 "release timeout") is harmless when leaving the app.
         runCatching { player.stop(); player.release() }

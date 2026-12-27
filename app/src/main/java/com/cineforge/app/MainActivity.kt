@@ -60,9 +60,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Saved before the app leaves the screen (opening Recents already pauses it), so swiping it away loses nothing.
+    override fun onPause() {
+        if (vmUsed) vm.saveBlocking()
+        super.onPause()
+    }
+
     override fun onStop() {
+        if (vmUsed) vm.saveBlocking()  // no-op when nothing changed since onPause
         super.onStop()
-        if (vmUsed) vm.saveNow()
     }
 }
 

@@ -25,7 +25,10 @@ class ProjectStore(context: Context) {
     @Synchronized
     fun save(project: Project) {
         val tmp = File(dir, "${project.id}.json.tmp")
-        tmp.writeText(json.encodeToString(Project.serializer(), project))
+        tmp.outputStream().use { o ->
+            o.write(json.encodeToString(Project.serializer(), project).toByteArray())
+            o.fd.sync()  // really on disk before it replaces the last good save
+        }
         val target = File(dir, "${project.id}.json")
         if (!tmp.renameTo(target)) {
             target.writeText(tmp.readText())
