@@ -31,7 +31,7 @@ class NewTest {
 
     private fun open(vararg u: Uri, aspect: String = Project.ASPECT_16_9) {
         TestKit.main { if (!::vm.isInitialized) vm = EditorViewModel(TestKit.ctx.applicationContext as Application); vm.createProject(u.toList(), aspect) }
-        check(TestKit.waitFor(60) { vm.project?.clips?.size == u.size }, "project open")
+        check(TestKit.waitFor(60) { vm.project?.clips?.map { it.uri } == u.map { it.toString() } }, "project open")
     }
 
     private fun export(name: String): File? = try {

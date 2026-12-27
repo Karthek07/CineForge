@@ -77,7 +77,7 @@ fun MyTemplates(vm: EditorViewModel) {
 /** Sounds suggested from the picture. */
 @Composable
 fun MovieSoundPanel(vm: EditorViewModel) {
-    val cues = vm.soundCues; val busy = vm.soundBusy
+    val cues = vm.soundCues; val busy = vm.filmBusy
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
             if (cues == null) {

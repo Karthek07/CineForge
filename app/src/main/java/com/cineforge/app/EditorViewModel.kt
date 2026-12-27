@@ -3272,7 +3272,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ---- movie sounds
     var soundCues by mutableStateOf<List<com.cineforge.app.engine.MovieSounds.Cue>?>(null)
         private set
-    var soundBusy by mutableStateOf<String?>(null)
+    var filmBusy by mutableStateOf<String?>(null)
         private set
     var cuePlaying by mutableStateOf<String?>(null)
         private set
@@ -3282,15 +3282,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun suggestSounds() {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add a clip first."; return }
-        if (soundBusy != null) return
+        if (filmBusy != null) return
         if (player.isPlaying) player.pause()
-        soundBusy = "Watching your film…"
+        filmBusy = "Watching your film…"
         viewModelScope.launch {
             try {
-                val c = withContext(Dispatchers.Default) { com.cineforge.app.engine.MovieSounds.suggest(com.cineforge.app.engine.MovieSounds.watch(ctx, p) { f -> soundBusy = "Watching your film… ${(f * 100).toInt()}%" }) }
+                val c = withContext(Dispatchers.Default) { com.cineforge.app.engine.MovieSounds.suggest(com.cineforge.app.engine.MovieSounds.watch(ctx, p) { f -> filmBusy = "Watching your film… ${(f * 100).toInt()}%" }) }
                 soundCues = c
             } catch (e: Throwable) { CrashLog.error("movie-sounds", e); message = "That didn't work: ${e.message ?: e.javaClass.simpleName}" }
-            finally { soundBusy = null }
+            finally { filmBusy = null }
         }
     }
 
@@ -3301,19 +3301,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The sound of a cue: from the sound library when there is a key, else made by the app. */
     private suspend fun cueFile(c: com.cineforge.app.engine.MovieSounds.Cue): CueFile? = withContext(Dispatchers.IO) {
-        val K = com.cineforge.app.engine.MovieSounds.Kind
-        if (c.kind != K.STEPS && freesoundKey.isNotBlank()) runCatching {
+        if (c.kind != com.cineforge.app.engine.MovieSounds.Kind.STEPS && freesoundKey.isNotBlank()) runCatching {
             val all = cueSearch[c.query] ?: SoundLibrary.search(freesoundKey, c.query).also { cueSearch[c.query] = it }
-            val good = if (c.kind == K.BED) all.filter { it.durationSec >= min(12.0, c.lenMs / 1000.0) && it.durationSec <= 420 } else all.filter { it.durationSec <= 6 }
+            val good = if (c.kind == com.cineforge.app.engine.MovieSounds.Kind.BED) all.filter { it.durationSec >= min(12.0, c.lenMs / 1000.0) && it.durationSec <= 420 } else all.filter { it.durationSec <= 6 }
             val s = good.ifEmpty { all }.let { it.getOrNull(c.pick % it.size.coerceAtLeast(1)) }
             if (s != null) { val f = SoundLibrary.download(File(ctx.filesDir, "sounds"), s); return@withContext CueFile(f, (MediaProbe.probe(ctx, Uri.fromFile(f))?.durationMs ?: (s.durationSec * 1000).toLong()), 1f) }
         }.onFailure { CrashLog.error("cue-search", it) }
-        val F = com.cineforge.app.engine.Foley; val T = com.cineforge.app.engine.TrailerSounds
+        val F = com.cineforge.app.engine.Foley
         when {
-            c.kind == K.STEPS -> CueFile(F.steps(ctx, c.times, c.lenMs, c.synth), c.lenMs, 0.8f)
+            c.kind == com.cineforge.app.engine.MovieSounds.Kind.STEPS -> CueFile(F.steps(ctx, c.times, c.lenMs, c.synth), c.lenMs, 0.8f)
             c.synth == "door" -> CueFile(F.door(ctx), 1600L, 1f)
-            c.synth == "whoosh" -> CueFile(T.file(ctx, T.Kind.WHOOSH), 1600L, 0.9f)
-            c.synth == "impact" -> CueFile(T.file(ctx, T.Kind.IMPACT), 3000L, 0.9f)
+            c.synth == "whoosh" -> CueFile(com.cineforge.app.engine.TrailerSounds.file(ctx, com.cineforge.app.engine.TrailerSounds.Kind.WHOOSH), 1600L, 0.9f)
+            c.synth == "impact" -> CueFile(com.cineforge.app.engine.TrailerSounds.file(ctx, com.cineforge.app.engine.TrailerSounds.Kind.IMPACT), 3000L, 0.9f)
             c.synth.isEmpty() -> null
             else -> CueFile(F.bed(ctx, c.synth), F.BED_SEC * 1000L, when (c.synth) { "rain" -> 0.4f; "room" -> 0.4f; "city", "river" -> 0.6f; "night" -> 0.7f; else -> 0.95f })
         }
@@ -3334,13 +3333,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Lays the chosen sounds under the film, each on its place, with soft joins. */
     fun addCues() {
         val list = soundCues?.filter { it.on } ?: return
-        if (list.isEmpty() || soundBusy != null) return
+        if (list.isEmpty() || filmBusy != null) return
         stopPreview(); previewPlayer?.volume = 1f; cuePlaying = null
         viewModelScope.launch {
             try {
                 val add = ArrayList<AudioClip>(); val miss = ArrayList<String>()
                 list.forEachIndexed { i, c ->
-                    soundBusy = "Adding sounds… ${i + 1} of ${list.size}"
+                    filmBusy = "Adding sounds… ${i + 1} of ${list.size}"
                     val f = runCatching { cueFile(c) }.getOrNull(); if (f == null) { miss += c.name; return@forEachIndexed }
                     val vol = (c.volume * f.gain).coerceIn(0.02f, 1f); val uri = Uri.fromFile(f.file).toString()
                     if (c.kind != com.cineforge.app.engine.MovieSounds.Kind.BED) { add += AudioClip(uri = uri, name = c.name + FILM_SOUND, kind = AudioClip.KIND_SFX, sourceDurationMs = f.ms, endMs = min(f.ms, max(300L, if (c.kind == com.cineforge.app.engine.MovieSounds.Kind.STEPS) c.lenMs else f.ms)), offsetMs = c.atMs, volume = vol, fadeOutMs = 80L); return@forEachIndexed }
@@ -3358,7 +3357,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 commit(p.copy(audio = base + add.map { it.copy(lane = lane) }))
                 soundCues = null
                 note("${list.size - miss.size} sound${if (list.size - miss.size == 1) "" else "s"} added under your film." + if (miss.isEmpty()) "" else " ${miss.joinToString()} needs your free Freesound key.")
-            } finally { soundBusy = null }
+            } finally { filmBusy = null }
         }
     }
 
