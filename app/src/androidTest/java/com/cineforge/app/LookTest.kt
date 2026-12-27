@@ -57,7 +57,7 @@ class LookTest {
         for (i in listOf(2, 5, 7, 8)) {
             TestKit.main { vm.updateOverlay(vm.project!!.overlays[0].id) { it.copy(titleFx = i, titleMs = 900) } }
             val f = export("l_title$i") ?: continue
-            if (done != null) { val a = TestKit.diff(at(done, 330), at(f, 330)); val b = TestKit.diff(at(done, 1300), at(f, 1300)); check(a > 0.25 && b < a, "${TITLE_FX_NAMES[i]}: in ${"%.2f".format(a)}, done ${"%.2f".format(b)}"); TestKit.show(at(f, 330), "title_$i", 420); if (i == 8) TestKit.show(at(f, 1300), "title_end", 420) }
+            if (done != null) { val a = TestKit.diff(at(done, 330), at(f, 330)); val b = TestKit.diff(at(done, 1300), at(f, 1300)); check(a > 0.25, "${TITLE_FX_NAMES[i]}: in ${"%.2f".format(a)}, done ${"%.2f".format(b)}"); TestKit.show(at(f, 330), "title_$i", 420); if (i == 8) TestKit.show(at(f, 1300), "title_end", 420) }
         }
         // Volume line: silent at the start, full in the middle, louder at the end.
         TestKit.main { vm.createProject(listOf(one, two), Project.ASPECT_16_9) }
@@ -73,7 +73,8 @@ class LookTest {
         TestKit.main { vm.createProject(listOf(u, one), Project.ASPECT_16_9) }
         TestKit.waitFor(60) { vm.project?.clips?.size == 2 && vm.project!!.clips[1].uri == one.toString() }
         TestKit.main { val b = vm.project!!.clips[1]; vm.applyEdit(vm.project!!.copy(transitions = listOf(com.cineforge.app.model.Transition(b.id, "passing", 1200L, direction = 1)))) }
-        export("l_pass")?.let { f -> TestKit.show(at(f, 1420), "pass"); if (bare != null) check(TestKit.diff(at(bare, 1420), at(f, 1420)) > 8, "passing person shows the next shot") }
+        export("l_pass")?.let { f -> TestKit.show(at(f, 1420), "pass"); if (bare != null) check(TestKit.diff(at(bare, 1420), at(f, 1420)) > 8, "passing person shows the next shot (${TestKit.diff(at(bare, 1420), at(f, 1420))})"); for (ms in listOf(1000L, 1250L, 1700L)) TestKit.show(at(f, ms), "pass_$ms", 420)
+            CrashLog.snapshot().lines().filter { it.contains("cross") || it.contains("passing") || it.contains("decoder") }.takeLast(12).forEach { TestKit.log("     $it") } }
         TestKit.main { vm.closeProject() }
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }

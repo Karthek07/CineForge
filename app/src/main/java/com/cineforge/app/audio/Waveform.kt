@@ -35,7 +35,12 @@ object Waveform {
         return peaks
     }
 
-    private fun decode(context: Context, uri: Uri): FloatArray? {
+    /** Background sound reading takes turns: phones only have so many decoders, and playback and exports need them. */
+    val ONE_AT_A_TIME = Any()
+
+    private fun decode(context: Context, uri: Uri): FloatArray? = synchronized(ONE_AT_A_TIME) { decodeNow(context, uri) }
+
+    private fun decodeNow(context: Context, uri: Uri): FloatArray? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -64,8 +69,9 @@ object Waveform {
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var frameIndex = 0L
-            val deadline = System.currentTimeMillis() + 20_000
-            while (System.currentTimeMillis() < deadline) {
+            val deadline = System.currentTimeMillis() + 60_000
+            var alive = System.currentTimeMillis()
+            while (System.currentTimeMillis() < deadline && System.currentTimeMillis() - alive < 5_000) {
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(5_000)
                     if (inIdx >= 0) {
@@ -82,6 +88,7 @@ object Waveform {
                 }
                 val outIdx = codec.dequeueOutputBuffer(info, 5_000)
                 if (outIdx >= 0) {
+                    alive = System.currentTimeMillis()
                     val out = codec.getOutputBuffer(outIdx)
                     if (out != null && info.size > 0) {
                         out.position(info.offset)

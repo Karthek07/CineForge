@@ -39,7 +39,12 @@ object SoundDesign {
     /** Decodes [uri]'s audio once and measures it (call off the main thread). */
     fun analyze(ctx: Context, uri: String): FloatArray? {
         levels[uri]?.let { return it }
+        return synchronized(com.cineforge.app.audio.Waveform.ONE_AT_A_TIME) { analyzeNow(ctx, uri) }
+    }
+
+    private fun analyzeNow(ctx: Context, uri: String): FloatArray? {
         val ex = MediaExtractor()
+        var codec: MediaCodec? = null
         try {
             ex.setDataSource(ctx, Uri.parse(uri), null)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
@@ -48,7 +53,8 @@ object SoundDesign {
             val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
             val n = ((durUs / STEP_US) + 2).toInt().coerceIn(1, 200_000)
             val sum = DoubleArray(n); val cnt = IntArray(n)
-            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            var alive = System.currentTimeMillis()
             dec.configure(fmt, null, null, 0)
             dec.start()
             val info = MediaCodec.BufferInfo()
@@ -65,6 +71,8 @@ object SoundDesign {
                     }
                 }
                 val o = dec.dequeueOutputBuffer(info, 5_000)
+                // A decoder that got nothing out for this long is starved: let go of it, or it can hold up a running export.
+                if (o >= 0) alive = System.currentTimeMillis() else check(System.currentTimeMillis() - alive < 5_000) { "the sound decoder stopped answering" }
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 } else if (o >= 0) {
@@ -84,7 +92,6 @@ object SoundDesign {
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
                 }
             }
-            dec.stop(); dec.release()
             val out = FloatArray(n) { if (cnt[it] > 0) sqrt(sum[it] / cnt[it]).toFloat() else 0f }
             levels[uri] = out
             return out
@@ -92,6 +99,7 @@ object SoundDesign {
             com.cineforge.app.CrashLog.log("sound", e)
             return null
         } finally {
+            runCatching { codec?.stop() }; runCatching { codec?.release() }
             ex.release()
         }
     }
@@ -201,15 +209,19 @@ object SoundDesign {
     private val beatCache = ConcurrentHashMap<String, Beats>()
 
     /** Mono samples of [uri] at ~11 kHz (first [maxSec] seconds). */
-    fun decodeMono(ctx: Context, uri: String, maxSec: Int = 600): Pair<FloatArray, Int>? {
+    fun decodeMono(ctx: Context, uri: String, maxSec: Int = 600): Pair<FloatArray, Int>? = synchronized(com.cineforge.app.audio.Waveform.ONE_AT_A_TIME) { decodeMonoNow(ctx, uri, maxSec) }
+
+    private fun decodeMonoNow(ctx: Context, uri: String, maxSec: Int): Pair<FloatArray, Int>? {
         val ex = MediaExtractor()
+        var codec: MediaCodec? = null
         try {
             ex.setDataSource(ctx, Uri.parse(uri), null)
             val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
             val fmt = ex.getTrackFormat(track)
             ex.selectTrack(track)
             var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+            val dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            var alive = System.currentTimeMillis()
             dec.configure(fmt, null, null, 0); dec.start()
             val outRate = 11025
             var buf = FloatArray(outRate * 60); var n = 0
@@ -227,6 +239,8 @@ object SoundDesign {
                     }
                 }
                 val o = dec.dequeueOutputBuffer(info, 5_000)
+                // A decoder that got nothing out for this long is starved: let go of it, or it can hold up a running export.
+                if (o >= 0) alive = System.currentTimeMillis() else check(System.currentTimeMillis() - alive < 5_000) { "the sound decoder stopped answering" }
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     rate = dec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = dec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 } else if (o >= 0) {
@@ -250,12 +264,12 @@ object SoundDesign {
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
                 }
             }
-            dec.stop(); dec.release()
             return buf.copyOf(n) to outRate
         } catch (e: Exception) {
             com.cineforge.app.CrashLog.log("beats", e)
             return null
         } finally {
+            runCatching { codec?.stop() }; runCatching { codec?.release() }
             ex.release()
         }
     }
