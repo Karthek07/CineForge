@@ -193,12 +193,25 @@ data class OverlayClip(
     val mask: String? = null,
     /** Surface track (3D titles): the overlay sticks to the scene with its perspective. */
     val plane: PlaneTrack? = null,
+    /** Where it stands in the shot: 0 in front, 1 behind the people in it, 2 only inside their silhouette. */
+    val people: Int = PEOPLE_FRONT,
+    /** Inside a silhouette: the rest of the shot fades to black (−1) … white (+1). */
+    val backdrop: Float = 0f,
+    /** Background light bending around the edges, 0..1. */
+    val wrap: Float = 0f,
+    /** Shadow cast on the ground, 0..1; [castLen] < 0 falls away from the camera, > 0 towards it; [castDir] −1 left … 1 right. */
+    val cast: Float = 0f,
+    val castLen: Float = -0.35f,
+    val castDir: Float = 0.5f,
 ) {
     val id: String get() = clip.id
     val endMs: Long get() = offsetMs + clip.lengthMs
 
     companion object {
         const val LAYERS = 2
+        const val PEOPLE_FRONT = 0
+        const val PEOPLE_BEHIND = 1
+        const val PEOPLE_INSIDE = 2
         const val BLEND_NORMAL = 0
         val BLEND_NAMES = listOf("Normal", "Screen", "Multiply", "Overlay", "Soft light", "Add", "Lighten", "Darken", "Difference")
     }

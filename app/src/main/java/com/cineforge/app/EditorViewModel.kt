@@ -3104,6 +3104,31 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Double exposure: [uri] fills the silhouette of the people in the shot at the playhead, for that whole shot. */
+    fun addDoubleExposure(uri: Uri, white: Boolean) {
+        val p0 = project ?: return
+        val i = p0.clipIndexAt(positionMs)
+        if (i < 0) { message = "Add a clip with a person first."; return }
+        viewModelScope.launch {
+            busy = "Adding…"
+            val info = withContext(Dispatchers.IO) { persist(uri); MediaProbe.probe(ctx, uri) }
+            busy = null
+            if (info == null || (!info.isImage && !info.hasVideo)) { message = "That file couldn't be opened as video or photo."; return@launch }
+            val p = project ?: return@launch
+            val at = p.clipStartMs(i); val len = p.clips.getOrNull(i)?.lengthMs ?: return@launch
+            var c = VideoClip(uri = uri.toString(), name = info.name, sourceDurationMs = info.durationMs,
+                endMs = if (info.isImage) len else minOf(len, info.durationMs), width = info.width, height = info.height,
+                colorTransfer = info.colorTransfer, fps = info.fps, isImage = info.isImage, hasAudio = false)
+            c = c.copy(transform = c.transform.copy(scale = fillScale(c)))
+            val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> p.overlays.none { it.layer == l && it.offsetMs < at + c.lengthMs && it.endMs > at } } ?: (OverlayClip.LAYERS - 1)
+            commit(p.copy(overlays = p.overlays + OverlayClip(clip = c, offsetMs = at, layer = layer, blend = 1,
+                people = OverlayClip.PEOPLE_INSIDE, backdrop = if (white) 0.95f else -0.95f)))
+            loadThumbs(c)
+            selection = Selection.Clip(c.id)
+            message = "Double exposure added to this shot. Move or scale the picture on the preview; “Into scene” changes what's around the person."
+        }
+    }
+
     /** Edits an overlay's own settings (blend, opacity, key, shape, animation). Live, no rebuild. */
     fun updateOverlay(id: String, rebuild: Boolean = false, f: (OverlayClip) -> OverlayClip) {
         val p = project ?: return
@@ -3444,7 +3469,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun frameAspect(p: Project) = com.cineforge.app.model.Project.aspectRatio(p.aspect)
 
     /** A title (transparent PNG) as an overlay at the playhead, with fades and a slow push for big titles. */
-    fun addTitle(style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String, durMs: Long) {
+    fun addTitle(style: com.cineforge.app.engine.Titles.Style, l1: String, l2: String, durMs: Long, behindPeople: Boolean = false) {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add a clip first, then titles on top of it."; return }
         if (l1.isBlank() && l2.isBlank()) { message = "Type the title text first."; return }
@@ -3452,7 +3477,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.render(ctx, style, l1.trim(), l2.trim(), frameAspect(p)) }
-                placeTitle(f, style.label, durMs, push = style.push, scaleTo = 1f, crawlH = 0f)
+                placeTitle(f, style.label, durMs, push = style.push, scaleTo = 1f, crawlH = 0f, people = if (behindPeople) OverlayClip.PEOPLE_BEHIND else OverlayClip.PEOPLE_FRONT)
             } finally { titleBusy = false }
         }
     }
@@ -3472,7 +3497,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun placeTitle(f: java.io.File, name: String, durMs: Long, push: Boolean, scaleTo: Float, crawlH: Float) {
+    private fun placeTitle(f: java.io.File, name: String, durMs: Long, push: Boolean, scaleTo: Float, crawlH: Float, people: Int = 0) {
         var p = project ?: return
         val total = p.totalMs()
         val at = positionMs.coerceIn(0L, (total - 500L).coerceAtLeast(0L))
@@ -3498,7 +3523,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         )
         val layer = (0 until OverlayClip.LAYERS).firstOrNull { l -> p.overlays.none { it.layer == l && it.offsetMs < at + len && it.endMs > at } } ?: (OverlayClip.LAYERS - 1)
         val fade = if (crawlH > 0f) 0L else 900L
-        p = p.copy(overlays = p.overlays + OverlayClip(clip = clip, offsetMs = at, layer = layer,
+        p = p.copy(overlays = p.overlays + OverlayClip(clip = clip, offsetMs = at, layer = layer, people = people,
             anim = com.cineforge.app.model.OverlayAnim(inType = if (fade > 0) 1 else 0, inMs = fade, outType = if (fade > 0) 1 else 0, outMs = fade)))
         commit(p)
         selection = Selection.Clip(clip.id)

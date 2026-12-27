@@ -257,6 +257,56 @@ fun KeyPanel(vm: EditorViewModel, o: OverlayClip) {
     }
 }
 
+/** Where the overlay stands in the shot: behind or inside people, with wrapped light and a shadow on the ground. */
+@Composable
+fun ScenePanel(vm: EditorViewModel, o: OverlayClip) {
+    fun set(f: (OverlayClip) -> OverlayClip) = vm.updateOverlay(o.id, f = f)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 14.dp)) {
+        Label("Place it")
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("In front", "Behind people", "Inside people").forEachIndexed { i, n -> Pill(n, o.people == i) { set { it.copy(people = i) } } }
+        }
+        if (o.people == OverlayClip.PEOPLE_INSIDE) ValueSlider("Around them", if (o.backdrop > 0.005f) "white ${plainPct(o.backdrop)}" else if (o.backdrop < -0.005f) "black ${plainPct(-o.backdrop)}" else "the shot",
+            o.backdrop, -1f..1f, default = 0f) { v -> set { it.copy(backdrop = v) } }
+        Label("Make it belong (green screen, clones, cut-outs)")
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("Natural", o.wrap == 0.45f && o.cast == 0.6f) { set { it.copy(wrap = 0.45f, cast = 0.6f) } }
+            Pill("Bright backlight", o.wrap == 0.9f && o.castLen > 0f) { set { it.copy(wrap = 0.9f, cast = 0.7f, castLen = 0.45f) } }
+            Pill("Off", o.wrap == 0f && o.cast == 0f) { set { it.copy(wrap = 0f, cast = 0f) } }
+        }
+        ValueSlider("Light wrap", plainPct(o.wrap), o.wrap, 0f..1f, default = 0f) { v -> set { it.copy(wrap = v) } }
+        ValueSlider("Ground shadow", plainPct(o.cast), o.cast, 0f..1f, default = 0f) { v -> set { it.copy(cast = v) } }
+        if (o.cast > 0.001f) {
+            ValueSlider("Shadow falls", if (o.castLen < 0f) "back ${plainPct(-o.castLen)}" else "forward ${plainPct(o.castLen)}", o.castLen, -1f..1f, default = -0.35f) { v -> set { it.copy(castLen = v) } }
+            ValueSlider("Shadow side", if (o.castDir < 0f) "left ${plainPct(-o.castDir)}" else "right ${plainPct(o.castDir)}", o.castDir, -1f..1f, default = 0.5f) { v -> set { it.copy(castDir = v) } }
+        }
+        Text("Match the shadow to the sun in your shot: if the light comes from behind, it falls forward.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp))
+    }
+}
+
+/** A second picture inside the silhouette of the person in the shot. */
+@Composable
+fun DoubleExposurePanel(vm: EditorViewModel, onDone: () -> Unit) {
+    var white by remember { mutableStateOf(true) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { u ->
+        if (u != null) { vm.addDoubleExposure(u, white); onDone() }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 14.dp)) {
+        Text("A landscape or city inside the silhouette of the person in your shot. It follows them. Best with one clear person against a simple background.",
+            fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp))
+        Label("Around them")
+        Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("White", white) { white = true }
+            Pill("Black", !white) { white = false }
+        }
+        Row(Modifier.padding(start = 14.dp, top = 14.dp)) {
+            Pill("Choose the photo or video", false) {
+                pick.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+        }
+    }
+}
+
 private class ShapeDef(val label: String, val max: Float, val get: (com.cineforge.app.model.OverlayShape) -> Float,
                        val set: (com.cineforge.app.model.OverlayShape, Float) -> com.cineforge.app.model.OverlayShape)
 

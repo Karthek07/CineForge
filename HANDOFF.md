@@ -642,3 +642,10 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - Overlays / titles: working pictures are 16-bit in deep exports (projects with overlays fell back to 8-bit before).
 - Test classes: BackupTest. TestKit counts LiveMasks.exported as export progress and prints PIC lines (base64) to the log.
 - Known: PowersTest "action trailer" fails on the test media (clips too short), not a regression.
+
+## v9.3.0 — overlays that stand in the shot
+- OverlayClip.people (0 in front, 1 behind people, 2 inside their silhouette), backdrop, wrap (light wrap), cast / castLen /
+  castDir (ground shadow). OverlayCompositeProgram runs its own LiveMasks (People = RVM) on the shot, edges refined in the
+  shader; feetOf() finds the ground line from the overlay's lowest visible row (96×96 readback).
+- UI: overlay dock "Into scene" (ScenePanel), Shots "Double exposure" (DoubleExposurePanel → vm.addDoubleExposure),
+  Titles "Behind people". Test class: SceneTest.

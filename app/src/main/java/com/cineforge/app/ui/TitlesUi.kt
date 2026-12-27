@@ -51,6 +51,7 @@ fun TitlesPanel(vm: EditorViewModel) {
     var l2 by remember(style) { mutableStateOf(style.def2) }
     var credits by remember { mutableStateOf("Directed by\nDirector: Your Name\nCinematography: Your Name\nEdited by: Your Name\nMusic: Composer\n\nShot on\nCamera: Galaxy S25 Ultra\nDrone: DJI\n\nThank you for watching") }
     var dur by remember { mutableLongStateOf(4000L) }
+    var behind by remember { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(9f) }
     val aspect = vm.project?.let { com.cineforge.app.model.Project.aspectRatio(it.aspect) } ?: (16f / 9f)
     val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, style, l1, l2, aspect) {
@@ -73,7 +74,9 @@ fun TitlesPanel(vm: EditorViewModel) {
                 listOf(3000L, 4000L, 6000L, 8000L).forEach { d -> Pill("${d / 1000}s", dur == d) { dur = d } }
             }
             Row(Modifier.padding(start = 18.dp, top = 12.dp)) {
-                Pill(if (vm.titleBusy) "Adding…" else "Add at playhead", false) { if (!vm.titleBusy) vm.addTitle(style, l1, l2, dur) }
+                Pill(if (vm.titleBusy) "Adding…" else "Add at playhead", false) { if (!vm.titleBusy) vm.addTitle(style, l1, l2, dur, behind) }
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                Pill("Behind people", behind) { behind = !behind }
             }
             Note(if (style.push) "Fades in and out with a slow push-in, like a film's main title." else "Fades in and out. Sits inside the 2.39 frame so cinema bars never cover it.")
         } else {

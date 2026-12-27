@@ -398,6 +398,7 @@ private class OverlayCompositeProgram(
     private val unpremul: GlProgram
     private val comp: GlProgram
     private val copy: GlProgram
+    private val thumb: GlProgram
     private val srcA = Tex()
     private val srcB = Tex()
     private val placed = Tex()
@@ -416,10 +417,11 @@ private class OverlayCompositeProgram(
             unpremul = GlProgram(VERTEX, UNPREMUL)
             comp = GlProgram(VERTEX, COMP)
             copy = GlProgram(VERTEX, COPY)
+            thumb = GlProgram(VERTEX, THUMB)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }
-        for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy)) {
+        for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy, thumb)) {
             pr.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
         }
     }
@@ -452,6 +454,8 @@ private class OverlayCompositeProgram(
             }
             val matteId = holder.matteOverlayId
             val bars = holder.paramsAt(mainClipId, t).bars
+            scene = inputTexId
+            val pplOn = active.any { it.o.people != OverlayClip.PEOPLE_FRONT } && peopleMask(inputTexId, t)
             var bg = inputTexId
             var accI = 0
             var showMatte = false
@@ -460,7 +464,8 @@ private class OverlayCompositeProgram(
                 val target = acc[accI].also { it.ensure(outW, outH, hp) }
                 target.focus()
                 val matte = matteId == ov.o.id
-                composite(ov, bg, t, matte)
+                val feet = if (ov.o.cast > 0.001f && !matte) { val f = feetOf(ov, bg, t); target.focus(); f } else 1f
+                composite(ov, bg, t, matte, pplOn, feet)
                 bg = target.tex
                 accI = 1 - accI
                 if (matte) { showMatte = true; break }
@@ -477,6 +482,76 @@ private class OverlayCompositeProgram(
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e, presentationTimeUs)
         }
+    }
+
+    // ---- the people in the shot (titles behind them, double exposure)
+    private var scene = 0
+    private var ppl: LiveMasks? = null
+    private var pplTex = 0
+    private var pplN = LiveMasks.N_LIVE
+    private var pplSeen = -1
+    private val small = Tex()
+    private val pplMask = listOf(Mask(id = "scene-people", type = MaskType.PEOPLE.id))
+
+    /** A small display-referred copy of the shot, top row first. Keeps the framebuffer that was bound. */
+    private fun grab(inputTexId: Int, longSide: Int): android.graphics.Bitmap {
+        val k = min(1f, longSide.toFloat() / max(outW, outH))
+        val w = (outW * k).roundToInt().coerceAtLeast(16); val h = (outH * k).roundToInt().coerceAtLeast(16)
+        val saved = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
+        val vp = IntArray(4); GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        small.ensure(w, h, false); small.focus()
+        thumb.use()
+        thumb.setSamplerTexIdUniform("uTex", inputTexId, 0)
+        thumb.f("uHdr", if (useHdr) 1f else 0f); thumb.f("uWhite", holder.hdrWhite)
+        draw(thumb)
+        val buf = java.nio.ByteBuffer.allocateDirect(w * h * 4).order(java.nio.ByteOrder.nativeOrder())
+        GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0]); GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+        val b = ByteArray(w * h * 4); buf.get(b)
+        val px = IntArray(w * h)
+        for (y in 0 until h) { val src = (h - 1 - y) * w; for (x in 0 until w) { val o = (src + x) * 4
+            px[y * w + x] = (0xFF shl 24) or ((b[o].toInt() and 255) shl 16) or ((b[o + 1].toInt() and 255) shl 8) or (b[o + 2].toInt() and 255) } }
+        return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+
+    private fun peopleMask(inputTexId: Int, t: Long): Boolean {
+        val l = ppl ?: LiveMasks(context).also { ppl = it }
+        val m = runCatching { l.frame(pplMask, t, emptyList(), { grab(inputTexId, it) }, holder.realtime) { holder.onLiveMask?.invoke() } }
+            .onFailure { com.cineforge.app.CrashLog.error("overlay-people", it) }.getOrNull()?.getOrNull(0) ?: return pplTex != 0
+        if (pplSeen == l.version && pplTex != 0) return true
+        pplSeen = l.version
+        val n = kotlin.math.sqrt(m.size.toDouble()).toInt(); pplN = n
+        val b = ByteArray(n * n * 4)
+        for (i in m.indices) { val v = (m[i].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte(); b[i * 4] = v; b[i * 4 + 1] = v; b[i * 4 + 2] = v; b[i * 4 + 3] = -1 }
+        val buf = java.nio.ByteBuffer.allocateDirect(b.size); buf.put(b); buf.rewind()
+        if (pplTex == 0) { val id = IntArray(1); GLES20.glGenTextures(1, id, 0); pplTex = id[0] }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pplTex)
+        for (p in intArrayOf(GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_TEXTURE_MAG_FILTER)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, p, GLES20.GL_LINEAR)
+        for (p in intArrayOf(GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_TEXTURE_WRAP_T)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, p, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, n, n, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        return true
+    }
+
+    // ---- where the overlay's subject touches the ground (its lowest visible row), steadied over time
+    private val feetTex = Tex()
+    private val feetY = HashMap<String, Pair<Float, Long>>()
+    private fun feetOf(ov: OverlayRuntime, bg: Int, t: Long): Float {
+        val n = 96
+        feetTex.ensure(n, n, false); feetTex.focus()
+        composite(ov, bg, t, matte = true, pplOn = false, feet = 1f)
+        val buf = java.nio.ByteBuffer.allocateDirect(n * n * 4).order(java.nio.ByteOrder.nativeOrder())
+        GLES20.glReadPixels(0, 0, n, n, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        var y = 1f
+        for (row in 0 until n) {   // bottom row of the frame first
+            var c = 0
+            for (x in 0 until n) if ((buf.get((row * n + x) * 4).toInt() and 255) > 128) c++
+            if (c >= 2) { y = 1f - row.toFloat() / n; break }
+        }
+        val old = feetY[ov.o.id]
+        val v = if (old != null && t >= old.second && t - old.second < 200_000L) old.first * 0.75f + y * 0.25f else y
+        feetY[ov.o.id] = v to t
+        return v
     }
 
     private var lastMapping: TransformMapping? = null
@@ -604,7 +679,7 @@ private class OverlayCompositeProgram(
         return true
     }
 
-    private fun composite(ov: OverlayRuntime, bg: Int, t: Long, matte: Boolean) {
+    private fun composite(ov: OverlayRuntime, bg: Int, t: Long, matte: Boolean, pplOn: Boolean, feet: Float) {
         val o = ov.o
         val m = lastMapping ?: return
         comp.use()
@@ -635,6 +710,14 @@ private class OverlayCompositeProgram(
         val mt = o.mask?.let { maskTex(it) } ?: 0
         comp.f("uMaskOn", if (mt != 0) 1f else 0f)
         comp.setSamplerTexIdUniform("uMaskImg", if (mt != 0) mt else placed.tex, 3)
+        // Standing in the scene: people in front, wrapped light, a shadow on the ground.
+        comp.setSamplerTexIdUniform("uPpl", if (pplOn) pplTex else placed.tex, 4)
+        comp.setSamplerTexIdUniform("uScene", if (scene != 0) scene else bg, 5)
+        comp.f("uPplMode", if (pplOn) o.people.toFloat() else 0f)
+        comp.f("uPplTx", 1f / pplN)
+        comp.f("uBackdrop", if (o.people == OverlayClip.PEOPLE_INSIDE) o.backdrop else 0f)
+        comp.f("uWrap", o.wrap)
+        comp.f("uCast", o.cast, o.castLen, o.castDir, feet)
         draw(comp)
     }
 
@@ -652,10 +735,11 @@ private class OverlayCompositeProgram(
         super.release()
         runCatching { masks.values.forEach { if (it != 0) GlUtil.deleteTexture(it) } }
         try {
-            for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy)) pr.delete()
+            for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy, thumb)) pr.delete()
         } catch (e: GlUtil.GlException) {
             // ignore
         }
+        ppl?.close(); runCatching { if (pplTex != 0) GlUtil.deleteTexture(pplTex) }; small.free(); feetTex.free()
         srcA.free(); srcB.free(); placed.free(); unp.free(); graded.free(); acc.forEach { it.free() }
         grades.values.forEach { runCatching { it.release() } }
         grades.clear()
@@ -789,6 +873,20 @@ void main() {
 }
 """
 
+        /** Display-referred copy for the AI. */
+        const val THUMB = """
+precision highp float;
+uniform sampler2D uTex;
+uniform float uHdr;
+uniform float uWhite;
+varying vec2 vTexCoords;
+void main() {
+  vec3 c = max(texture2D(uTex, vTexCoords).rgb, 0.0);
+  if (uHdr > 0.5) c = pow(clamp(c / uWhite, 0.0, 1.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+"""
+
         const val COPY = """
 precision highp float;
 uniform sampler2D uBg;
@@ -828,6 +926,13 @@ uniform float uHdrWhite;
 uniform float uMaskOn;
 uniform sampler2D uMaskImg;
 uniform float uMatte;
+uniform sampler2D uPpl;       // people in the shot (top row first)
+uniform sampler2D uScene;     // the shot itself (guide for their edges)
+uniform float uPplMode;       // 0 in front, 1 behind people, 2 inside people
+uniform float uPplTx;
+uniform float uBackdrop;
+uniform float uWrap;
+uniform vec4 uCast;           // strength, length (< 0 away from the camera), direction, ground line (0 top .. 1 bottom)
 varying vec2 vTexCoords;
 
 vec3 lin(vec3 c) { return uHdr > 0.5 ? max(c, 0.0) / uHdrWhite : pow(max(c, 0.0), vec3(2.2)); }
@@ -868,6 +973,36 @@ vec3 blend(vec3 b, vec3 s) {
   return s;
 }
 
+// The overlay's coverage anywhere in the frame.
+float ovA(vec2 uv) {
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
+  float a = texture2D(uOvA, uv).a;
+  if (uMaskOn > 0.5) {
+    vec2 p = vec2(uv.x * uDst.x, (1.0 - uv.y) * uDst.y);
+    vec2 c = vec2(uP.x * p.x + uP.y * p.y, uP.z * p.x + uP.w * p.y) + uPT;
+    a *= texture2D(uMaskImg, clamp(c / uPic, 0.0, 1.0)).r;
+  }
+  return a;
+}
+
+vec3 guide(vec2 uv) { vec3 c = max(texture2D(uScene, uv).rgb, 0.0); return uHdr > 0.5 ? sqrt(c / uHdrWhite) : c; }
+
+// People's coverage with its edge snapped to the full-size picture.
+float people(vec2 uv) {
+  vec2 st = vec2(uv.x, 1.0 - uv.y);
+  float m = texture2D(uPpl, st).r;
+  if (m < 0.03 || m > 0.97) return m;
+  vec3 c0 = guide(uv);
+  float s = 0.0; float ws = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 o = vec2(float(i), float(j)) * uPplTx * 0.7;
+    vec3 d = guide(uv + vec2(o.x, -o.y)) - c0;
+    float w = exp(-dot(d, d) * 70.0) * exp(-float(i * i + j * j) * 0.2);
+    s += texture2D(uPpl, st + o).r * w; ws += w;
+  }
+  return s / max(ws, 1e-5);
+}
+
 void main() {
   vec2 p = vec2(vTexCoords.x * uDst.x, (1.0 - vTexCoords.y) * uDst.y);
   vec2 c = vec2(uP.x * p.x + uP.y * p.y, uP.z * p.x + uP.w * p.y) + uPT;
@@ -895,6 +1030,57 @@ void main() {
     gl_FragColor = vec4(vec3(a), 1.0);
     return;
   }
+  float asp = uDst.x / uDst.y;
+  // Double exposure: only the silhouette stays, slightly drained of colour so the second picture reads.
+  float who = uPplMode > 0.5 ? people(vTexCoords) : 0.0;
+  if (abs(uBackdrop) > 0.001) {
+    float k = abs(uBackdrop) * uOpacity;
+    bg = mix(bg, mix(vec3(dot(bg, vec3(0.2126, 0.7152, 0.0722))), bg, 0.35), k);
+    bg = mix(bg, vec3(uBackdrop > 0.0 ? 0.92 : 0.004), k * (1.0 - who));
+  }
+  // Ground shadow: the subject's own silhouette laid down from its feet, softer and lighter with distance,
+  // plus the dark contact line right where it stands.
+  if (uCast.x > 0.001) {
+    float y = 1.0 - vTexCoords.y;                       // 0 top .. 1 bottom, in frame heights
+    float dy = y - uCast.w;
+    float len = abs(uCast.y) < 0.05 ? 0.05 : uCast.y;
+    float h = dy / len;                                 // height on the body that shades this point
+    float s = 0.0;
+    if (h > -0.01 && h < 1.2) {
+      float blur = 0.0015 + 0.022 * max(h, 0.0);
+      float ws = 0.0;
+      for (int j = -2; j <= 2; j++) for (int i = -3; i <= 3; i++) {
+        vec2 o = vec2(float(i) / 3.0, float(j) / 2.0);
+        float w = exp(-dot(o, o) * 1.4);
+        vec2 q = vec2(vTexCoords.x + (-uCast.z * max(h, 0.0) * 0.7 + o.x * blur) / asp, 1.0 - (uCast.w - max(h, 0.004) + o.y * blur));
+        s += ovA(q) * w; ws += w;
+      }
+      s = s / ws * exp(-1.1 * max(h, 0.0)) * smoothstep(-0.01, 0.0, h);
+    }
+    float c0 = 0.0;
+    for (int i = -4; i <= 4; i++) c0 += ovA(vec2(vTexCoords.x + float(i) * 0.004 / asp, 1.0 - (uCast.w - 0.012)));
+    float contact = c0 / 9.0 * exp(-(dy / 0.007) * (dy / 0.007));
+    float k = clamp(max(s * 0.75, contact * 0.9) * uCast.x * uOpacity, 0.0, 0.95);
+    bg *= mix(vec3(1.0), vec3(0.10, 0.12, 0.16), k);    // sky light still reaches the shade
+  }
+  // Light wrap: the blurred background glows over the subject's edge like real lens flare and bounce.
+  if (uWrap > 0.001 && a > 0.003) {
+    float ba = 0.0; vec3 bl = vec3(0.0); float wsum = 0.0;
+    for (int k = 0; k < 24; k++) {
+      float f = (float(k) + 0.5) / 24.0;
+      float an = float(k) * 2.39996;
+      vec2 o = vec2(cos(an) / asp, sin(an)) * sqrt(f) * 0.022;
+      float aa2 = ovA(vTexCoords + o);
+      ba += aa2;
+      float w = 1.0 - aa2 * 0.9;
+      bl += lin(texture2D(uBg, clamp(vTexCoords + o, 0.0, 1.0)).rgb) * w; wsum += w;
+    }
+    ba /= 24.0; bl /= max(wsum, 1e-3);
+    float e = clamp((1.0 - ba) * 2.0, 0.0, 1.0);
+    vec3 w = bl * e * uWrap * 0.8;
+    ol = ol + w * (1.0 - clamp(ol, 0.0, 1.0) * 0.7);
+  }
+  if (uPplMode > 1.5) a *= who; else if (uPplMode > 0.5) a *= 1.0 - who;
   // Drop shadow: analytic, from the shape, offset in frame pixels.
   if (uShadow.x > 0.0) {
     vec2 cs = c - vec2(uP.x * uShadow.z + uP.y * uShadow.w, uP.z * uShadow.z + uP.w * uShadow.w);

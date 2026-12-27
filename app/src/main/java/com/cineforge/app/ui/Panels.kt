@@ -94,7 +94,7 @@ enum class Tool(val label: String) {
     CLIP_TRIM("Trim clip"), CLIP_SPEED("Speed"), CLIP_VOLUME("Clip volume"),
     AUDIO_VOLUME("Volume"), AUDIO_FADE("Fade"), AUDIO_TRIM("Trim audio"), AUDIO_POSITION("Position"),
     VOICE("Voice-over"), TRANSITION("Transition"), TRANSFORM("Transform"), KEYFRAMES("Keyframes"), STABILIZE("Stabilize"), CROP("Crop"),
-    FILM("Film looks"), SCOPES("Scopes & compare"), TITLES("Titles"), ATMOSPHERE("Atmosphere"), SKY("Sky replacement"), FILM_MOTION("Film motion"), LOOK_STILL("Look from a movie still"), FREEZE("Freeze frame"), AUTOGRADE("Auto Grade"), MOVIE("Make it a movie"), SHOTS("Shot finder"), REFRAME_AI("Smart reframe"), DENOISE("Night denoise"), RELIGHT("AI relight"), SKIN("Skin & face"), REMOVE("Object removal"), DEPTH("Depth moves"), MULTICAM("Multicam"), TRAILER_SFX("Trailer sounds"), TRAILER("Trailer builder"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
+    FILM("Film looks"), SCOPES("Scopes & compare"), TITLES("Titles"), SCENE("Blend into scene"), DOUBLE("Double exposure"), ATMOSPHERE("Atmosphere"), SKY("Sky replacement"), FILM_MOTION("Film motion"), LOOK_STILL("Look from a movie still"), FREEZE("Freeze frame"), AUTOGRADE("Auto Grade"), MOVIE("Make it a movie"), SHOTS("Shot finder"), REFRAME_AI("Smart reframe"), DENOISE("Night denoise"), RELIGHT("AI relight"), SKIN("Skin & face"), REMOVE("Object removal"), DEPTH("Depth moves"), MULTICAM("Multicam"), TRAILER_SFX("Trailer sounds"), TRAILER("Trailer builder"), PRIMARIES("Pro grade"), OVERLAY("Overlay"), KEY("Green screen"), SHAPE("Shape"), REFRAME("Reframe"), TEMPLATES("Templates"),
     FOCUS("Cinematic focus"),
     RACK("Rack focus"), VERTIGO("Vertigo shot"), BULLET("Bullet time"), MATRIX("Matrix slow-mo"), NIGHT("Day for night"), RAYS("God rays"), LENSES("Hollywood lenses"),
     DIOPTER("Split diopter"), CINEMAGRAPH("Cinemagraph"), TWINS("Clone / twins"), STORM("Lightning storm"), HAZE("Blade Runner haze"), GOLDEN("Golden hour"), LENS_RAIN("Rain on the lens"),
@@ -193,6 +193,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
             Tool.OVERLAY -> { vm.updateOverlay(o.id) { it.copy(blend = 0, anim = com.cineforge.app.model.OverlayAnim()) }; vm.updateTransform(vm.transformOf(o.clip).copy(opacity = 1f)); return }
             Tool.KEY -> { vm.updateOverlay(o.id) { it.copy(key = null) }; return }
             Tool.SHAPE -> { vm.updateOverlay(o.id) { it.copy(shape = com.cineforge.app.model.OverlayShape()) }; return }
+            Tool.SCENE -> { vm.updateOverlay(o.id) { it.copy(people = 0, backdrop = 0f, wrap = 0f, cast = 0f, castLen = -0.35f, castDir = 0.5f) }; return }
             else -> Unit
         }
     }
@@ -258,7 +259,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool) {
         Tool.AUDIO_POSITION -> vm.selectedAudio?.let { vm.setAudioOffset(it.id, 0L) }
         Tool.VOICE -> Unit
         Tool.TRANSITION -> vm.selectedCut?.let { vm.setTransition(it, null) }
-        Tool.TRANSFORM, Tool.KEYFRAMES, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE, Tool.REFRAME, Tool.TEMPLATES -> Unit
+        Tool.TRANSFORM, Tool.KEYFRAMES, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE, Tool.SCENE, Tool.DOUBLE, Tool.REFRAME, Tool.TEMPLATES -> Unit
         Tool.STABILIZE -> vm.selectedClip?.let { c -> c.stab?.let { vm.setStab(c.id, StabSettings(data = it.data, rangeStartMs = it.rangeStartMs, rangeEndMs = it.rangeEndMs)) } }
     }
 }

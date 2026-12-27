@@ -77,7 +77,7 @@ internal const val DOCK_H = 246f
 
 internal class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
-private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE, Tool.REFRAME)
+private val CLIP_TOOLS = setOf(Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.CLIP_VOLUME, Tool.TRANSFORM, Tool.KEYFRAMES, Tool.STABILIZE, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE, Tool.SCENE, Tool.REFRAME)
 private val AUDIO_TOOLS = setOf(Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION)
 private val GRADE_TOOLS = setOf(
     Tool.FILTERS, Tool.ADJUST, Tool.HSL, Tool.WHEELS, Tool.EFFECTS, Tool.LENS, Tool.CINEMA,
@@ -487,7 +487,7 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                 if (vm.pickingObject || painting) PhotoTouchLayer(vm, frameAspect, painting)
                 else if (vm.masks.isNotEmpty()) MaskOverlay(vm, Modifier.fillMaxSize())
             }
-            if ((tool == Tool.TRANSFORM || ((tool == null || tool == Tool.OVERLAY || tool == Tool.SHAPE) && vm.selectedOverlay != null)) && vm.selectedClip != null) {
+            if ((tool == Tool.TRANSFORM || ((tool == null || tool == Tool.OVERLAY || tool == Tool.SHAPE || tool == Tool.SCENE) && vm.selectedOverlay != null)) && vm.selectedClip != null) {
                 TransformOverlay(vm, Modifier.fillMaxSize())
             }
             if (tool == Tool.KEY && vm.eyedropper && vm.selectedOverlay != null) {
@@ -624,6 +624,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Overlay", Glyph.TRANSFORM) { onTool(Tool.OVERLAY) },
                         ToolItem("Green screen", Glyph.MASK) { onTool(Tool.KEY) },
                         ToolItem("Shape", Glyph.CROP) { onTool(Tool.SHAPE) },
+                        ToolItem("Into scene", Glyph.MASK) { onTool(Tool.SCENE) },
                         ToolItem("Transform", Glyph.TRANSFORM) { onTool(Tool.TRANSFORM) },
                         ToolItem("Crop", Glyph.CROP) { onTool(Tool.CROP) },
                         ToolItem("Keyframes", Glyph.KEYFRAME) { onTool(Tool.KEYFRAMES) },
@@ -718,6 +719,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Split diopter", Glyph.LENS, enabled = v) { onTool(Tool.DIOPTER) },
                         ToolItem("Cinemagraph", Glyph.PAUSE, enabled = v) { onTool(Tool.CINEMAGRAPH) },
                         ToolItem("Clone / twins", Glyph.DUPLICATE, enabled = v) { onTool(Tool.TWINS) },
+                        ToolItem("Double exposure", Glyph.PRESET, enabled = v) { onTool(Tool.DOUBLE) },
                         ToolItem("Storm", Glyph.EFFECTS) { onTool(Tool.STORM) },
                         ToolItem("Blade Runner haze", Glyph.EFFECTS) { onTool(Tool.HAZE) },
                         ToolItem("Golden hour", Glyph.FILTERS) { onTool(Tool.GOLDEN) },
@@ -848,6 +850,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Split diopter", Glyph.LENS, enabled = hasClips) { gradeTool(Tool.DIOPTER) },
                             ToolItem("Cinemagraph", Glyph.PAUSE, enabled = hasClips) { onTool(Tool.CINEMAGRAPH) },
                             ToolItem("Clone / twins", Glyph.DUPLICATE, enabled = hasClips) { onTool(Tool.TWINS) },
+                            ToolItem("Double exposure", Glyph.PRESET, enabled = hasClips) { onTool(Tool.DOUBLE) },
                             ToolItem("Storm", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.STORM) },
                             ToolItem("Blade Runner haze", Glyph.EFFECTS, enabled = hasClips) { gradeTool(Tool.HAZE) },
                             ToolItem("Golden hour", Glyph.FILTERS, enabled = hasClips) { gradeTool(Tool.GOLDEN) },
@@ -1098,6 +1101,8 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.TEMPLATES -> PanelShell("Templates", reset, onDone) { TemplatesPanel(vm, thumb) }
         Tool.OVERLAY -> vm.selectedOverlay?.let { o -> PanelShell("Overlay · blend · animation", reset, onDone) { OverlayPanel(vm, o) } }
         Tool.KEY -> vm.selectedOverlay?.let { o -> PanelShell("Green screen", reset, onDone) { KeyPanel(vm, o) } }
+        Tool.SCENE -> vm.selectedOverlay?.let { o -> PanelShell("Blend into the scene", reset, onDone) { ScenePanel(vm, o) } }
+        Tool.DOUBLE -> PanelShell("Double exposure", reset, onDone) { DoubleExposurePanel(vm, onDone) }
         Tool.SHAPE -> vm.selectedOverlay?.let { o -> PanelShell("Shape · border · shadow", reset, onDone) { ShapePanel(vm, o) } }
         Tool.CROP -> vm.selectedClip?.let { c -> PanelShell("Crop · perspective", reset, onDone) { CropPanel(vm, c) } }
         Tool.KEYFRAMES -> vm.selectedClip?.let { c -> PanelShell("Keyframes · ${vm.gradeTargetLabel}", reset, onDone) { KeyframesPanel(vm, c) } }
