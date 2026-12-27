@@ -40,6 +40,7 @@ object CrashLog {
             runCatching { write("crash.txt", "CRASH on thread \"${t.name}\"\n\n${stack(e)}") }
             previous?.uncaughtException(t, e)
         }
+        checkLastExit(context)
         startWatchdog()
         log("app", "started ${BuildConfigInfo.VERSION} on ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})")
     }
@@ -102,6 +103,47 @@ object CrashLog {
                 .filter { (t, st) -> st.isNotEmpty() && (t.name.contains("GL", true) || t.name.contains("Effect", true) || t.name.contains("Codec", true) || t.name.contains("ExoPlayer", true) || t.name.contains("Video", true) || t.name.contains("main", true) || t.name.contains("lut", true) || t.name.contains("Composition", true) || t.name.contains("Playback", true)) }
                 .joinToString("\n\n") { (t, st) -> "\"${t.name}\" ${t.state}\n" + st.take(25).joinToString("\n") { "    at $it" } }
             write("stall.txt", "STALL: $msg\n\n$all")
+        }
+    }
+
+    /** True when the last run ended in a crash or a freeze (the editor then starts on Home, not in the project). */
+    @Volatile var lastExitWasCrash = false
+        private set
+
+    /**
+     * Native crashes (graphics driver, AI libraries) and freezes kill the app without reaching the Java crash
+     * handler, so the system's record of how the last run ended is read at start and saved as a report.
+     */
+    private fun checkLastExit(context: Context) {
+        if (File(dir, "crash.txt").exists()) lastExitWasCrash = true
+        if (Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val info = am.getHistoricalProcessExitReasons(context.packageName, 0, 1).firstOrNull() ?: return
+            val seenF = File(dir, "last_exit_seen")
+            val seen = seenF.takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() ?: 0L
+            if (info.timestamp <= seen) return
+            seenF.writeText(info.timestamp.toString())
+            val r = info.reason
+            if (r != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && r != android.app.ApplicationExitInfo.REASON_ANR &&
+                r != android.app.ApplicationExitInfo.REASON_CRASH) return
+            lastExitWasCrash = true
+            if (r == android.app.ApplicationExitInfo.REASON_CRASH && File(dir, "crash.txt").exists()) return   // the Java handler already wrote it
+            val kind = when (r) { android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"; android.app.ApplicationExitInfo.REASON_ANR -> "freeze (not responding)"; else -> "crash" }
+            // The tombstone / ANR trace: keep the readable lines (libraries, functions, the abort message).
+            val trace = runCatching {
+                info.traceInputStream?.use { ins ->
+                    val bytes = ins.readBytes()
+                    val txt = StringBuilder(); val cur = StringBuilder()
+                    for (b in bytes) { val c = b.toInt() and 0xFF
+                        if (c in 32..126) cur.append(c.toChar()) else { if (cur.length >= 6) txt.append(cur).append('\n'); cur.setLength(0) } }
+                    txt.lines().filter { l -> l.contains(".so") || l.contains("Abort") || l.contains("signal") || l.contains("SIG") || l.contains("Java_") ||
+                        l.contains("cineforge") || l.contains("at ") || l.contains("Cause") || l.contains("fault") }.distinct().take(80).joinToString("\n")
+                }
+            }.getOrNull().orEmpty()
+            val head = if (r == android.app.ApplicationExitInfo.REASON_ANR) "FREEZE" else "CRASH"
+            write(if (head == "FREEZE") "freeze.txt" else "crash.txt",
+                "$head ($kind) at ${fmt.format(Date(info.timestamp))}\n${info.description ?: ""}\nstatus ${info.status}\n\n$trace")
         }
     }
 

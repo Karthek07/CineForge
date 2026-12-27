@@ -431,7 +431,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshProjects()
-        prefs.getString("open_project", null)?.let { openProject(it) }
+        // After a crash, start on Home (reopening the same project could crash again); it opens from the list.
+        if (CrashLog.lastExitWasCrash) prefs.getString("open_project", null)?.let { message = "Amarudu closed last time while a project was open. Open it again from the list." }
+        else prefs.getString("open_project", null)?.let { openProject(it) }
         loadAiHistory()
         loadPresets()
         gradeClipboard = prefs.getString("grade_clipboard", null)?.let {

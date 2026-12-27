@@ -578,3 +578,11 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - engine/Captions.kt: Whisper base int8 (onnx-community, downloaded once), log-mel in Kotlin, greedy decoding with
   timestamp rules, captions as Titles.Style.CAPTION overlays named "Caption". Panel: Auto captions.
 - Device test: PowersTest covers all of it; test.yml makes a speech clip with espeak-ng for the captions check.
+
+## v9.1.1 — native-crash reports + safe start
+- User's screen recording: the app opened the last project (black preview, no thumbnails) and closed ~1 s later with
+  no report → a native crash (driver / native library) that bypasses the Java handler.
+- CrashLog.checkLastExit: reads ApplicationExitInfo (native crash / ANR / crash) at start and writes crash.txt / freeze.txt
+  with the description and the readable lines of the tombstone, so the existing "closed unexpectedly" screen can share it.
+- After any crash the editor starts on Home instead of reopening the project (CrashLog.lastExitWasCrash).
+- AutoGradeTest (device): all 8 genres grade both clips and the export changes — auto grade itself works.
