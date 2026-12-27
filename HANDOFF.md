@@ -692,7 +692,7 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   itself, which froze playback and exports whenever "Duck" was on with music at 100 %. DuckGain now never returns exactly 1.
 - FIXED: background sound reading (waveforms, beats, speech) used several decoders at once and never gave up; a starved decoder could
   hold an export still for ever. Now one at a time (Waveform.ONE_AT_A_TIME), 5 s limit.
-- STILL OPEN: WorkflowTest exports (plain / grade / time) sometimes stall on the emulator with every thread idle, in v9.3.2 as well as
+- (Solved in v9.6.0, see there.) WorkflowTest exports (plain / grade / time) sometimes stall on the emulator with every thread idle, in v9.3.2 as well as
   v9.5.0 (4 of 5 runs on 27 Dec; which export differs). Cause not found. In the app a stalled export stops after 3 minutes and is tried
   once more. "music fit" fails on the test song in both versions.
 - FIXED: VideoSource (second shot of a transition, overlay videos) flushed its decoder right after starting it, which loses the set-up
@@ -715,3 +715,16 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 ## Where the big plan stands (27 Dec 2026)
 All five steps are built: 1 quality + selection (v9.2.x), 2 pro timeline (v9.4.0), 3 pro colour, 4 titles and sound, 5 cinematic shots
 (v9.3.x, v9.5.0), 6 project backup (v9.2.2). Waiting for the owner's impressions from the real phone (S25 Ultra).
+
+## v9.6.0 (versionCode 108): the nine features
+
+- **Export hang, found and fixed.** Slow motion (`SmoothMotionEffect`) and film motion used OpenCV before it was loaded. That throws an `Error`, which Media3's GL executor swallows, so the export hung with every thread idle. OpenCV is now loaded in `CompositionFactory.build` and in both effects. A second, separate cause exists only on the emulator (its graphics lose the encoder's buffer: "Failed to find ColorBuffer"). `runExport` now also watches `Pulse` / `LiveMasks.exported` / progress / file size: 45 s without any change = cancel and start again, up to 3 times. `TestKit` prints the app's logcat ("SYS ...") on a stall.
+- **Music fit never worked**: `AudioLab.decode` computed `Long.MAX_VALUE + 100_000` (overflow) and read no sound. Fixed.
+- **Words** (`model/Script.kt`, `engine/Speech.kt`, `ui/SpeechUi.kt`): captions word by word (`OverlayClip.words / wordFx / accent`, drawn by `TitleFx.words`), Edit by text (`vm.said / cutWords / cutPauses / cutFillers`, `TimelineOps.cutOut`), voice-over script that rolls (`Project.script`).
+- **New background** (`engine/PlaceFx.kt`, `engine/Backdrops.kt`, `ui/PlaceUi.kt`): an overlay with `place` on layer 0. People mask from RVM, edge pixels cleaned of the old place, light / blacks matched from small measurements, lens blur, light wrap, ground shadow. "Moves with the camera" = `stickToScene(true)`.
+- **3D photo** (`engine/Photo3D.kt`): `VideoClip.cam3d`. Depth Anything V2 small (fp16, fetched at build, Apache-2.0; MiDaS as stand-in), outlines snapped to colour, hidden parts painted by MI-GAN, ray-walked in the shader. Scene files in `filesDir/photo3d`, rebuilt if missing.
+- **Own templates** (`TimelineOps.asTemplate / fillTemplate`, `ui/TemplatesUi.kt`): `filesDir/mytemplates`. Never adds transitions of its own.
+- **Movie sounds** (`engine/MovieSounds.kt`, `engine/Foley.kt`): labels + movement -> beds, footsteps on the walk, whooshes. Freesound when a key is set, else made by the app. Layers are named "... · film".
+- **AI video upscale** (`engine/UpscaleEffect.kt`): Real-ESRGAN every 3rd / 8th frame; its added detail is carried along optical flow in between. `AiImage.upscale` now runs on ONNX Runtime.
+- **HDR mix (beta, off by default)** (`engine/HdrMix.kt`, `assets/hdr`): standard clips / photos in an HDR film ride on a black HDR carrier; `PictureEffect` draws the picture. Falls back to standard video if the export fails. The emulator has no HDR: only the carrier logic was tested (in standard video). NOT tested on a real phone. Slow motion is not smoothed on carried clips.
+- Tests: `NewTest` (a words, b place, c 3D photo, d templates, e sounds, f upscale, g carrier, z screens).

@@ -124,7 +124,8 @@ class NewTest {
         check(TestKit.waitFor(1500) { vm.upscaleBusy == null }, "finished"); var c = ""; TestKit.main { c = vm.project!!.clips[0].let { "${it.width}x${it.height} ${it.uri} ${it.lengthMs}" }; vm.message?.let { TestKit.log("     says $it") } }
         check(c.startsWith("2560x1440") && c.contains("/up_"), "bigger clip: $c")
         val n = Uri.parse(c.split(" ")[1]); val a = TestKit.frame(u, 450_000, 2560, 1440); val b = TestKit.frame(n, 150_000, 2560, 1440)
-        fun cr(x: Bitmap) = Bitmap.createBitmap(x, 900, 300, 560, 420); TestKit.show(cr(a), "up_before"); TestKit.show(cr(b), "up_after"); val df = TestKit.diff(a, b); check(df < 14.0, "same picture ($df)")
+        fun cr(x: Bitmap) = Bitmap.createBitmap(x, 900, 300, 560, 420)
+        TestKit.show(cr(a), "up_before"); TestKit.show(cr(b), "up_after"); val df = TestKit.diff(a, b); check(df < 14.0, "same picture ($df)")
         done()
     }
 
@@ -141,7 +142,8 @@ class NewTest {
         for (t in listOf(300L, 1500L, 2300L, 3300L)) { val d = TestKit.diff(f(a, t), f(b, t)); check(d < 6, "same picture at $t ms ($d)") }
         TestKit.show(f(b, 1500), "carrier")
         val sa = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, Uri.fromFile(a).toString()); val sb = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, Uri.fromFile(b).toString())
-        fun rms(s: com.cineforge.app.engine.AudioLab.Stereo?) = kotlin.math.sqrt((s?.l?.sumOf { (it * it).toDouble() } ?: 0.0) / (s?.size ?: 1).coerceAtLeast(1)); check(abs(rms(sa) - rms(sb)) < 0.02, "same sound ${rms(sa)} ${rms(sb)}")
+        fun rms(s: com.cineforge.app.engine.AudioLab.Stereo?) = kotlin.math.sqrt((s?.l?.sumOf { (it * it).toDouble() } ?: 0.0) / (s?.size ?: 1).coerceAtLeast(1))
+        check(abs(rms(sa) - rms(sb)) < 0.02, "same sound ${rms(sa)} ${rms(sb)}")
         done()
     }
 
