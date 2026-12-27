@@ -127,8 +127,10 @@ object Photo3D {
         val lo3 = dm.er(3).floats(); val hi2 = dm.di(2).floats(); val hi5 = dm.di(5).floats(); val lo1 = dm.er(1).floats()
         val far = mat(FloatArray(n) { if (hi5[it] - d[it] > 0.14f || hi2[it] - lo1[it] > 0.14f) 1f else 0f }, w, h).box(3).floats()
         var f = mat(FloatArray(n) { if (d[it] - lo3[it] > 0.14f) lo3[it] else 2f }, w, h)
-        repeat(4) { f = f.er((LONG * 0.02f).toInt()) }
-        val fa = f.floats(); val hole = Mat(h, w, CvType.CV_8U); hole.put(0, 0, ByteArray(n) { if (fa[it] < 1.5f && d[it] - fa[it] > 0.07f) -1 else 0 })
+        // The further from the edge, the bigger the jump must be: only that much can ever come into view.
+        val hs = ByteArray(n)
+        for (k in 0..3) { f = f.er((LONG * 0.02f).toInt()); val fa = f.floats(); val need = max(0.07f, k * 0.25f); for (i in 0 until n) if (fa[i] < 1.5f && d[i] - fa[i] > need) hs[i] = -1 }
+        val hole = Mat(h, w, CvType.CV_8U); hole.put(0, 0, hs)
         val hb = ByteArray(n); hole.di(7).get(0, 0, hb)
         // Depth of what is behind: carried in from around the holes.
         val behind = fill(d, hb, w, h)

@@ -124,7 +124,7 @@ class NewTest {
         check(TestKit.waitFor(1500) { vm.upscaleBusy == null }, "finished"); var c = ""; TestKit.main { c = vm.project!!.clips[0].let { "${it.width}x${it.height} ${it.uri} ${it.lengthMs}" }; vm.message?.let { TestKit.log("     says $it") } }
         check(c.startsWith("2560x1440") && c.contains("/up_"), "bigger clip: $c")
         val n = Uri.parse(c.split(" ")[1]); val a = TestKit.frame(u, 450_000, 2560, 1440); val b = TestKit.frame(n, 150_000, 2560, 1440)
-        fun cr(x: Bitmap) = Bitmap.createBitmap(x, 900, 300, 560, 420); TestKit.show(cr(a), "up_before"); TestKit.show(cr(b), "up_after"); check(TestKit.diff(a, b) < 14, "same picture (${TestKit.diff(a, b)})")
+        fun cr(x: Bitmap) = Bitmap.createBitmap(x, 900, 300, 560, 420); TestKit.show(cr(a), "up_before"); TestKit.show(cr(b), "up_after"); val df = TestKit.diff(a, b); check(df < 14.0, "same picture ($df)")
         done()
     }
 
