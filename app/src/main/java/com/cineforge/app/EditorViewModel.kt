@@ -4211,17 +4211,23 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun shotKey(c: com.cineforge.app.model.VideoClip) = "${c.uri}|${c.startMs}|${c.endMs}"
 
     /** Grades every clip: corrected to a matched neutral base, then the film style for its scene. */
+    private var pendingAuto: (() -> Unit)? = null
+
+    /** Measures again on the next auto grade (after the clips were changed or trimmed). */
+    fun forgetShots() { shotCache.clear() }
+
     fun autoGrade(genre: com.cineforge.app.engine.AutoGrade.Genre, strength: Float, bars: Boolean, finish: Boolean) {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add some clips first."; return }
-        if (gradeBusy != null) return
+        // A tap while it's working: the newest choice runs right after.
+        if (gradeBusy != null) { pendingAuto = { autoGrade(genre, strength, bars, finish) }; return }
         gradeBusy = "Looking at your shots…"
         viewModelScope.launch {
             try {
                 autoGradeNow(genre, strength, bars, finish) { gradeBusy = it }
             } catch (e: Throwable) {
                 CrashLog.error("autograde", e); message = "Auto grade didn't work: ${e.message ?: e.javaClass.simpleName}"
-            } finally { gradeBusy = null }
+            } finally { gradeBusy = null; pendingAuto?.let { pendingAuto = null; it() } }
         }
     }
 

@@ -206,20 +206,20 @@ fun AutoGradePanel(vm: EditorViewModel) {
     val applied = p.autoGenre != null
     fun run() = vm.autoGrade(genre, strength, bars, finish)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
-        Text("Every shot is measured and corrected (exposure, white balance, contrast) so they all match, then graded in the film style you pick: night and golden-hour shots get their own version.",
+        Text("Tap a style: every shot is measured and corrected (exposure, white balance, contrast) so they all match, then graded in that film style. Night and golden-hour shots get their own version.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text("Style", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            com.cineforge.app.engine.AutoGrade.Genre.entries.forEach { g -> Pill(g.label, genre == g) { genre = g; if (applied) vm.autoGrade(g, strength, bars, finish) } }
+            com.cineforge.app.engine.AutoGrade.Genre.entries.forEach { g -> Pill(g.label, genre == g && applied) { genre = g; vm.autoGrade(g, strength, bars, finish) } }
         }
         Text(genre.note, fontSize = 11.sp, color = White, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
-        ValueSlider("Strength", "${(strength * 100).roundToInt()}%", strength, 0f..1f, onFinished = { if (applied) run() }) { strength = it }
+        ValueSlider("Strength", "${(strength * 100).roundToInt()}%", strength, 0f..1f, onFinished = { run() }) { strength = it }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Film finish", finish) { finish = !finish; if (applied) vm.autoGrade(genre, strength, bars, finish) }
-            Pill("2.39 bars", bars) { bars = !bars; if (applied) vm.autoGrade(genre, strength, bars, finish) }
+            Pill("Film finish", finish) { finish = !finish; vm.autoGrade(genre, strength, bars, finish) }
+            Pill("2.39 bars", bars) { bars = !bars; vm.autoGrade(genre, strength, bars, finish) }
         }
         Row(Modifier.padding(start = 18.dp, top = 12.dp)) {
-            Pill(vm.gradeBusy ?: if (applied) "Re-grade all clips" else "Auto grade all clips", false) { if (vm.gradeBusy == null) run() }
+            Pill(vm.gradeBusy ?: if (applied) "Re-measure and re-grade" else "Auto grade all clips", false) { if (vm.gradeBusy == null) { vm.forgetShots(); run() } }
         }
         Text("Film finish = soft highlight roll-off, grain and halation. Compare: Colour → Scopes → Before / after. You can still adjust any clip by hand afterwards.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
