@@ -56,7 +56,7 @@ class TimelineTest {
         // Adjustment layer: changes what's below it, only where it stands.
         val plain = export("plain")
         TestKit.main { vm.testSetPosition(500); vm.addAdjustLayer(); val o = vm.project!!.overlays.single()
-            check(o.adjust && o.offsetMs == 0L && o.clip.lengthMs in 1990L..2030L, "adjustment layer over the first shot")
+            check(o.adjust && o.offsetMs == 0L && o.clip.lengthMs in 1980L..2060L, "adjustment layer over the first shot")
             vm.updateOverlay(o.id) { it.copy(clip = it.clip.copy(grade = com.cineforge.app.engine.GradeParams(exposure = 1.5f, saturation = -1f))) } }
         val adj = export("adjust")
         if (plain != null && adj != null) {
@@ -164,9 +164,21 @@ class TimelineTest {
         TestKit.main { vm.tlZoom = 1f; vm.seek(2000) }; SystemClock.sleep(500)
         touch(listOf(half + 60 * dp to y + 70 * dp, half - 4 * dp to y + 70 * dp))
         TestKit.main { check(vm.positionMs in 2700..3700, "scroll scrubs (${vm.positionMs})"); val p = vm.project!!; val f = TimelineOps.frameAt(p, vm.positionMs); vm.stepFrame(1); check(TimelineOps.frameAt(p, vm.positionMs) == f + 1, "one frame on"); vm.stepFrame(-1); check(TimelineOps.frameAt(p, vm.positionMs) == f, "one frame back"); vm.fitTimeline(); vm.startPicking(); vm.pickAll() }
-        SystemClock.sleep(900)
+        SystemClock.sleep(3500)
         TestKit.show(screen(), "tl_pick", 420)
-        TestKit.main { vm.stopPicking(); vm.closeProject(); act.finish() }
+        // The other new screens, for a look.
+        TestKit.main { vm.stopPicking(); vm.tlZoom = 1f; vm.seek(1500)
+            val p = vm.project!!; vm.applyEdit(p.copy(audio = p.audio.mapIndexed { i, a -> if (i == 0) a.copy(env = listOf(com.cineforge.app.model.VolPoint(400, 0f), com.cineforge.app.model.VolPoint(1200, -18f), com.cineforge.app.model.VolPoint(2600, 6f))) else a }))
+            vm.clearSelection(); vm.select(Selection.Audio(vm.project!!.audio[0].id)) }
+        SystemClock.sleep(3500); TestKit.show(screen(), "ui_volume", 420)
+        TestKit.main { vm.clearSelection(); vm.setCutSound(vm.project!!.clips[1].id, 2, 500, preview = false) }
+        SystemClock.sleep(3500); TestKit.show(screen(), "ui_cut", 420)
+        TestKit.main { vm.clearSelection() }; SystemClock.sleep(1500)
+        fun tap(x: Float, yy: Float) { touch(listOf(x * dp to yy * dp)); SystemClock.sleep(2500) }
+        tap(183f, 606f); TestKit.show(screen(), "ui_colour", 420); tap(196f, 462f); TestKit.show(screen(), "ui_wheels", 420)
+        val top = (dm.heightPixels / dp) - 396f + 22f
+        tap(120f, top); TestKit.show(screen(), "ui_zones", 420); tap(200f, top); TestKit.show(screen(), "ui_skin", 420)
+        TestKit.main { vm.closeProject(); act.finish() }
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
 }

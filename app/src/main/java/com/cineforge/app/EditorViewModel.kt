@@ -6625,6 +6625,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var picking by mutableStateOf(false)
     val gapUri: String get() = gapFile
 
+    /** Is there a line under the timeline (trim modes, or what's ticked)? */
+    val showsStrip: Boolean get() = picking || (selection as? Selection.Clip)?.let { s -> project?.clips?.any { it.id == s.id && !it.gap } } == true
+
     fun pick(id: String) { picked = if (id in picked) picked - id else picked + id }
     fun startPicking() { picked = setOfNotNull((selection as? Selection.Clip)?.id ?: (selection as? Selection.Audio)?.id); selection = Selection.None; picking = true }
     fun stopPicking() { picking = false; picked = emptySet() }

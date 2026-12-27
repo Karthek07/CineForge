@@ -216,9 +216,10 @@ fun EditorScreen(vm: EditorViewModel) {
                 vm,
                 onAddClip = addClips,
                 onAddAudio = { showAudioMenu = true },
-                modifier = Modifier.fillMaxWidth().height(if (tool == null) maxOf(vm.timelineDp, 60f).dp else minOf(maxOf(vm.timelineDp, 60f), 128f).dp),
+                // The strip under it takes its room from the timeline, so selecting a clip never resizes the picture.
+                modifier = Modifier.fillMaxWidth().height(if (tool == null) (maxOf(vm.timelineDp, 60f) - if (vm.timelineDp >= 130f && vm.showsStrip) 38f else 0f).dp else minOf(maxOf(vm.timelineDp, 60f), 128f).dp),
             )
-            if (tool == null && vm.timelineDp >= 60f) TrimStrip(vm)
+            if (tool == null && vm.timelineDp >= 130f) TrimStrip(vm)
             // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
             val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, DOCK_H) else 0f
             Box(

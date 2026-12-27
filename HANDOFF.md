@@ -677,7 +677,26 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
 - An all-HDR project with empty space on the main track is shown and exported in SDR (the black still is SDR).
 - Test class: TimelineTest (renders, and real touches with screenshots).
 
+## v9.5.0 — pro colour, titles, sound, passing person
+- `ui/GradeRoom.kt` (tool "Wheels"): tabs Wheels (lift / gamma / gain / offset, ring = brightness) | HDR zones | Skin | Curves. The old
+  three-way wheels moved to Pro grade ("Split toning").
+- HDR zones: GradeParams.zoneExp / zoneSat / zoneWarm, 5 zones (`Zones`, stops from mid grey); `Zones.safe` keeps the curve monotone.
+  Shader block F_ZONE. Skin: skinLine / skinHue / skinSat / skinLum, skinKey (tapped Cb, Cr of the footage), skinRange, skinPeople
+  (LiveMasks PEOPLE on texture unit 15). Shader block F_SKIN.
+- Title animations: `engine/TitleFx.kt` (8), run on the title's own picture inside OverlayCompositeProgram before it is placed.
+  OverlayClip.titleFx / titleMs / letters (cells of every letter, from Titles.renderWithLetters).
+- Volume lines: AudioClip.env (VolPoint, source ms, dB), drawn and dragged on the selected sound in the timeline. Gains above 1 go through
+  BoostProcessor (soft peaks). J / L cuts: TimelineOps.setCutSound, in the transition panel; AudioClip.split marks sound a J/L cut detached.
+  TimelineOps.linkedTrim (called by commit) makes detached sound follow trims of its clip.
+- FIXED: GainProcessor asks `isUnityUntil` when a gain is exactly 1 and needs an end after the position. DuckGain returned the position
+  itself, which froze playback and exports whenever "Duck" was on with music at 100 %. DuckGain now never returns exactly 1.
+- Transition "Passing Person" (shader 30): the seam hides behind whoever crosses the first shot (LiveMasks PEOPLE).
+- `vm.note()` = short tip that goes away by itself; `message` = pop-up, for things that need reading.
+- Not done: keeping HDR when SDR clips or photos are mixed in (Media3 can't put SDR input into an HDR composition).
+- Checking shaders without a phone: compile and draw them in headless Chromium (WebGL 1 takes the same GLSL); see how the
+  constants are cut out of the Kotlin source with str.index('const val NAME = """').
+- Test class: LookTest.
+
 ## Where the big plan stands (27 Dec 2026)
-Done: 1 quality + selection (v9.2.x), 6 project backup (v9.2.2), part of 4 / 5: titles behind people, double exposure, ground
-shadow, light wrap (v9.3.x). 2 pro timeline (v9.4.0). The design preview is approved. Next: 3 pro colour (four wheels, HDR
-zones, skin), 4 title animations, volume lines, J / L cuts. Still to build in 5: passing-object transition.
+All five steps are built: 1 quality + selection (v9.2.x), 2 pro timeline (v9.4.0), 3 pro colour, 4 titles and sound, 5 cinematic shots
+(v9.3.x, v9.5.0), 6 project backup (v9.2.2). Waiting for the owner's impressions from the real phone (S25 Ultra).
