@@ -69,6 +69,24 @@ object AiMasks {
 
     /** Same as [subjects] with a client kept open (videos call this every frame). */
     fun subjectsShared(ctx: Context, bmp: Bitmap): Subjects {
+        // ML Kit subject segmentation crashed natively on this phone before: use the people model instead.
+        if (com.cineforge.app.NativeGuard.disabled("subject")) return subjectsFallback(bmp)
+        return com.cineforge.app.NativeGuard.run("subject") { subjectsMlKit(ctx, bmp) }
+    }
+
+    private fun subjectsFallback(bmp: Bitmap): Subjects {
+        val cov = people(bmp)
+        val w = cov.w; val h = cov.h
+        var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+        for (y in 0 until h) for (x in 0 until w) if (cov.v[y * w + x] > 0.3f) { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y }
+        val parts = if (x1 < 0) emptyList() else {
+            val pw = x1 - x0 + 1; val ph = y1 - y0 + 1
+            listOf(Part(x0, y0, pw, ph, FloatArray(pw * ph) { i -> cov.v[(y0 + i / pw) * w + x0 + i % pw] }))
+        }
+        return Subjects(cov, parts)
+    }
+
+    private fun subjectsMlKit(ctx: Context, bmp: Bitmap): Subjects {
         val seg = shared
         if (!installed) {
             runCatching { Tasks.await(ModuleInstall.getClient(ctx).installModules(ModuleInstallRequest.newBuilder().addApi(seg).build()), 120, TimeUnit.SECONDS) }

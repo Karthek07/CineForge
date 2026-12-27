@@ -432,7 +432,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         refreshProjects()
         // After a crash, start on Home (reopening the same project could crash again); it opens from the list.
-        if (CrashLog.lastExitWasCrash) prefs.getString("open_project", null)?.let { message = "Amarudu closed last time while a project was open. Open it again from the list." }
+        if (CrashLog.lastExitWasCrash) prefs.getString("open_project", null)?.let {
+            val off = NativeGuard.disabledList()
+            message = "Amarudu closed last time while a project was open. " +
+                (if (off.isNotEmpty()) "The part that crashed (" + off.joinToString { n -> NativeGuard.names[n] ?: n } + ") is now replaced by a safe fallback. " else "") +
+                "Open the project again from the list."
+        }
         else prefs.getString("open_project", null)?.let { openProject(it) }
         loadAiHistory()
         loadPresets()

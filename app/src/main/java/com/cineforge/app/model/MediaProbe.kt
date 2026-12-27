@@ -72,6 +72,33 @@ object MediaProbe {
             }.getOrNull()
             return listOfNotNull(bmp)
         }
+        // The system's thumbnail reader crashed natively on this phone before: decode with the app's own decoder.
+        if (com.cineforge.app.NativeGuard.disabled("thumbs")) return framesOwn(context, uri, durationMs, count, size)
+        return com.cineforge.app.NativeGuard.run("thumbs") { framesSystem(context, uri, durationMs, count, size) }
+    }
+
+    private fun framesOwn(context: Context, uri: Uri, durationMs: Long, count: Int, size: Int): List<Bitmap> {
+        val out = ArrayList<Bitmap>()
+        if (!runCatching { org.opencv.android.OpenCVLoader.initLocal() }.getOrDefault(false)) return out
+        for (i in 0 until count) {
+            val tUs = durationMs * 1000L * (2 * i + 1) / (2 * count)
+            var got: Bitmap? = null
+            runCatching {
+                com.cineforge.app.engine.VideoFrames.decode(context, uri, tUs, tUs + 150_000L, size, color = true, isCancelled = { got != null }) { _, m ->
+                    if (got == null) {
+                        val rgba = org.opencv.core.Mat(); org.opencv.imgproc.Imgproc.cvtColor(m, rgba, org.opencv.imgproc.Imgproc.COLOR_BGR2RGBA)
+                        got = Bitmap.createBitmap(rgba.cols(), rgba.rows(), Bitmap.Config.ARGB_8888).also { org.opencv.android.Utils.matToBitmap(rgba, it) }
+                        rgba.release()
+                    }
+                    m.release()
+                }
+            }
+            got?.let { out += it }
+        }
+        return out
+    }
+
+    private fun framesSystem(context: Context, uri: Uri, durationMs: Long, count: Int, size: Int): List<Bitmap> {
         val r = MediaMetadataRetriever()
         return try {
             r.setDataSource(context, uri)

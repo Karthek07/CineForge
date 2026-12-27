@@ -41,6 +41,7 @@ object CrashLog {
             previous?.uncaughtException(t, e)
         }
         checkLastExit(context)
+        runCatching { NativeGuard.install(context, nativeCrashed) }
         startWatchdog()
         log("app", "started ${BuildConfigInfo.VERSION} on ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})")
     }
@@ -142,6 +143,8 @@ object CrashLog {
     /** True when the last run ended in a crash or a freeze (the editor then starts on Home, not in the project). */
     @Volatile var lastExitWasCrash = false
         private set
+    @Volatile var nativeCrashed = false
+        private set
 
     /**
      * Native crashes (graphics driver, AI libraries) and freezes kill the app without reaching the Java crash
@@ -164,6 +167,7 @@ object CrashLog {
                 (onScreen && r in listOf(2, 3, 9, 12, 13, 0))   // killed while on screen: signal, low memory, resources, other
             if (!bad) return
             lastExitWasCrash = true
+            nativeCrashed = r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE
             if (r == android.app.ApplicationExitInfo.REASON_CRASH && File(dir, "crash.txt").exists()) return   // the Java handler already wrote it
             val kind = when (r) { android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"; android.app.ApplicationExitInfo.REASON_ANR -> "freeze (not responding)"
                 3 -> "killed: out of memory"; 2 -> "killed by a signal"; 9 -> "killed: too many resources"; 4 -> "crash"; else -> "closed by the system (${reasonName(r)})" }
@@ -171,11 +175,8 @@ object CrashLog {
             val trace = runCatching {
                 info.traceInputStream?.use { ins ->
                     val bytes = ins.readBytes()
-                    val txt = StringBuilder(); val cur = StringBuilder()
-                    for (b in bytes) { val c = b.toInt() and 0xFF
-                        if (c in 32..126) cur.append(c.toChar()) else { if (cur.length >= 6) txt.append(cur).append('\n'); cur.setLength(0) } }
-                    txt.lines().filter { l -> l.contains(".so") || l.contains("Abort") || l.contains("signal") || l.contains("SIG") || l.contains("Java_") ||
-                        l.contains("cineforge") || l.contains("at ") || l.contains("Cause") || l.contains("fault") }.distinct().take(80).joinToString("\n")
+                    Tombstone.summary(bytes)?.let { return@use it + "\n\n--- other threads (readable parts) ---\n" + readable(bytes) }
+                    readable(bytes)
                 }
             }.getOrNull().orEmpty()
             val head = if (r == android.app.ApplicationExitInfo.REASON_ANR) "FREEZE" else "CRASH"
@@ -183,6 +184,13 @@ object CrashLog {
                 "$head ($kind) at ${fmt.format(Date(info.timestamp))}\n${info.description ?: ""}\nstatus ${info.status} · memory pss ${info.pss / 1024} MB rss ${info.rss / 1024} MB\n\n$trace\n\n--- events before it ---\n" +
                     (File(dir, "events.txt").takeIf { it.exists() }?.readText()?.lines()?.takeLast(120)?.joinToString("\n").orEmpty()))
         }
+    }
+
+    private fun readable(bytes: ByteArray): String {
+        val txt = StringBuilder(); val cur = StringBuilder()
+        for (b in bytes) { val c = b.toInt() and 0xFF
+            if (c in 32..126) cur.append(c.toChar()) else { if (cur.length >= 6) txt.append(cur).append('\n'); cur.setLength(0) } }
+        return txt.lines().filter { l -> l.contains(".so") || l.contains("Abort") || l.contains("SIG") || l.contains("cineforge") || l.contains("mlkit") }.distinct().take(60).joinToString("\n")
     }
 
     /** The newest unread report (crash first), or null. */
@@ -199,4 +207,80 @@ object CrashLog {
 
     /** A report the user can share now (current state + recent events), even without a crash. */
     fun snapshot(): String = "${BuildConfigInfo.APP_NAME} ${BuildConfigInfo.VERSION} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}\n\n--- recent events ---\n" + recent()
+}
+
+
+/**
+ * Self-healing for crashes inside phone-system native code (ML Kit, the media framework, drivers): risky calls
+ * are wrapped in [run]; a marker file exists while one runs. If the app dies with a native crash while a marker
+ * is set, that engine is switched off at the next start and the app uses its fallback instead.
+ */
+object NativeGuard {
+    private var dir: File? = null
+    private val disabled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    val names = mapOf("subject" to "AI subject finder (ML Kit)", "thumbs" to "system thumbnail reader")
+
+    fun install(ctx: Context, nativeCrash: Boolean) {
+        val d = File(ctx.filesDir, "diag/native").apply { mkdirs() }; dir = d
+        val off = File(d, "disabled.txt")
+        if (off.exists()) disabled += off.readLines().filter { it.isNotBlank() }
+        val hot = d.listFiles { f -> f.name.endsWith(".busy") }.orEmpty()
+        if (nativeCrash && hot.isNotEmpty()) {
+            hot.forEach { disabled += it.name.removeSuffix(".busy") }
+            off.writeText(disabled.joinToString("\n"))
+            CrashLog.log("guard", "switched off after a native crash: ${hot.joinToString { it.name.removeSuffix(".busy") }}")
+        }
+        hot.forEach { it.delete() }
+    }
+
+    fun disabled(name: String) = name in disabled
+    fun disabledList(): List<String> = disabled.toList()
+    fun reset() { disabled.clear(); dir?.let { File(it, "disabled.txt").delete() } }
+
+    fun <T> run(name: String, block: () -> T): T {
+        val f = dir?.let { File(it, "$name.busy") }
+        runCatching { f?.createNewFile() }
+        try { return block() } finally { runCatching { f?.delete() } }
+    }
+}
+
+/** Minimal reader for Android tombstones (protobuf): the crashing thread, the signal and its top frames. */
+internal object Tombstone {
+    private class R(val b: ByteArray, var p: Int = 0, val end: Int = b.size) {
+        fun more() = p < end
+        fun varint(): Long { var r = 0L; var s = 0; while (true) { val x = b[p++].toInt() and 0xFF; r = r or ((x and 0x7F).toLong() shl s); if (x < 0x80) return r; s += 7 } }
+        fun bytes(): ByteArray { val n = varint().toInt(); val o = b.copyOfRange(p, p + n); p += n; return o }
+        fun skip(wt: Int) { when (wt) { 0 -> varint(); 1 -> p += 8; 2 -> { val n = varint().toInt(); p += n }; 5 -> p += 4; else -> p = end } }
+    }
+    private fun fields(b: ByteArray, f: (Int, Int, R) -> Unit) { val r = R(b); while (r.more()) { val k = r.varint().toInt(); f(k ushr 3, k and 7, r) } }
+
+    fun summary(b: ByteArray): String? = runCatching {
+        var tid = 0L; var sig = ""; var fault = ""; var abort = ""
+        val threads = HashMap<Long, Pair<String, List<String>>>()
+        fields(b) { n, wt, r ->
+            when {
+                n == 6 && wt == 0 -> tid = r.varint()
+                n == 10 && wt == 2 -> { val sb = r.bytes(); fields(sb) { m, w2, r2 -> when { m == 2 && w2 == 2 -> sig = String(r2.bytes()); m == 9 && w2 == 0 -> fault = "0x" + java.lang.Long.toHexString(r2.varint()); else -> r2.skip(w2) } } }
+                n == 14 && wt == 2 -> abort = String(r.bytes())
+                n == 16 && wt == 2 -> {
+                    val entry = r.bytes(); var key = 0L; var th: ByteArray? = null
+                    fields(entry) { m, w2, r2 -> when { m == 1 && w2 == 0 -> key = r2.varint(); m == 2 && w2 == 2 -> th = r2.bytes(); else -> r2.skip(w2) } }
+                    th?.let { t ->
+                        var name = ""; val frames = ArrayList<String>()
+                        fields(t) { m, w2, r2 -> when {
+                            m == 2 && w2 == 2 -> name = String(r2.bytes())
+                            m == 4 && w2 == 2 -> { val fr = r2.bytes(); var fn = ""; var file = ""
+                                fields(fr) { q, w3, r3 -> when { q == 4 && w3 == 2 -> fn = String(r3.bytes()); q == 6 && w3 == 2 -> file = String(r3.bytes()); else -> r3.skip(w3) } }
+                                frames += "${fn.ifBlank { "?" }}  (${file.substringAfterLast('/')})" }
+                            else -> r2.skip(w2) } }
+                        threads[key] = name to frames
+                    }
+                }
+                else -> r.skip(wt)
+            }
+        }
+        val (name, frames) = threads[tid] ?: return@runCatching null
+        "crashed thread: \"$name\" (tid $tid) · signal $sig · fault $fault" + (if (abort.isNotBlank()) "\nabort: $abort" else "") +
+            "\n" + frames.take(24).joinToString("\n") { "    $it" }
+    }.getOrNull()
 }

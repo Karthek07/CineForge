@@ -586,3 +586,12 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   with the description and the readable lines of the tombstone, so the existing "closed unexpectedly" screen can share it.
 - After any crash the editor starts on Home instead of reopening the project (CrashLog.lastExitWasCrash).
 - AutoGradeTest (device): all 8 genres grade both clips and the export changes — auto grade itself works.
+
+## v9.1.3 — self-healing for native crashes (S25 Ultra, Android 17)
+- User report: SIGSEGV while opening a project (4K59 HDR clip, grade with a subject/object mask). At that moment ML Kit
+  subject segmentation (LiveMasks → AiMasks.subjectsShared) and MediaMetadataRetriever thumbnails (MediaProbe.frames)
+  were both inside native code.
+- NativeGuard (CrashLog.kt): risky native calls run with a marker file; after a native crash with a marker set, that
+  engine is switched off and its fallback used (subject → people model; thumbs → own MediaCodec decoder via VideoFrames).
+  Settings shows "Safe mode …" with "Turn it back on". Home shows the VM message.
+- Tombstone parser: reports name the crashed thread, signal, fault address and its frames.

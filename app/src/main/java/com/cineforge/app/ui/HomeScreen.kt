@@ -89,6 +89,10 @@ fun HomeScreen(vm: EditorViewModel) {
                         contentAlignment = Alignment.Center,
                     ) { GlyphIcon(Glyph.SETTINGS, Modifier.size(20.dp)) }
                 }
+                vm.message?.let { msg ->
+                    Text(msg, fontSize = 12.sp, color = White, modifier = Modifier.padding(top = 10.dp).fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp)).background(PanelBg).clickable { vm.clearMessage() }.padding(12.dp))
+                }
                 Column(
                     Modifier.padding(top = 16.dp).fillMaxWidth().height(120.dp).clip(RoundedCornerShape(18.dp)).background(White)
                         .clickable(onClick = newProject),
@@ -295,6 +299,12 @@ private fun SettingsDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                     fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
                 )
                 val ctx = androidx.compose.ui.platform.LocalContext.current
+                val off = com.cineforge.app.NativeGuard.disabledList()
+                if (off.isNotEmpty()) {
+                    Text("Safe mode: " + off.joinToString { com.cineforge.app.NativeGuard.names[it] ?: it } + " switched off after it crashed on this phone; the app uses its own fallback.",
+                        fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 14.dp))
+                    TextButton(onClick = { com.cineforge.app.NativeGuard.reset(); onDismiss() }) { Text("Turn it back on", color = White) }
+                }
                 TextButton(onClick = {
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "text/plain"; putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu diagnostics")
