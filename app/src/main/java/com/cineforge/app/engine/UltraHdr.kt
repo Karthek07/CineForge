@@ -28,7 +28,7 @@ object UltraHdr {
         val gw = (sdr.width * sc / 2f).toInt().coerceAtLeast(16); val gh = (sdr.height * sc / 2f).toInt().coerceAtLeast(16)
         val small = Bitmap.createScaledBitmap(if (sdr.config == Bitmap.Config.ARGB_8888) sdr else sdr.copy(Bitmap.Config.ARGB_8888, false), gw, gh, true)
         val px = IntArray(gw * gh); small.getPixels(px, 0, gw, 0, 0, gw, gh)
-        val sky = runCatching { AiMasks.sky(small, null) }.getOrNull()
+        val sky = runCatching { AiMasks.skyLikelihood(small) }.getOrNull()
         val faces = runCatching { AiVision.faces(small) }.getOrDefault(emptyList())
         if (small !== sdr) small.recycle()
         val st = FloatArray(gw * gh)

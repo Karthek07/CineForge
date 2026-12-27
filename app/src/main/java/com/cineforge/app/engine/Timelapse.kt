@@ -70,7 +70,7 @@ object Timelapse {
         val ok = withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 val enc = DefaultEncoderFactory.Builder(ctx)
-                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(45_000_000).build())
+                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(120_000_000).build())
                     .setEnableFallback(true).build()
                 val t = Transformer.Builder(ctx)
                     .setVideoMimeType(MimeTypes.VIDEO_H265)

@@ -91,6 +91,9 @@ class Matting(private val ctx: Context) {
     }
 
     companion object {
+        /** The model looks best at the picture when its inner copy is about 512 px on the long side. */
+        fun ratioFor(bmp: Bitmap): Float = min(1f, 512f / max(bmp.width, bmp.height))
+
         const val MODEL = "rvm.onnx"
         fun available(ctx: Context) = Ort.has(ctx, MODEL)
     }

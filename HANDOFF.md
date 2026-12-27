@@ -612,3 +612,20 @@ Emulator-only leftovers: occasional decoder-init / slow exports on the software 
   leaves the screen), so swiping it away from Recents loses nothing. Saves carry a sequence number (no stale overwrite);
   a failed save is logged and shown.
 - Device tests (test.yml) now run only on request, never on push. New class: SaveTest.
+
+## v9.2.0 — precise selections, high quality by default
+- engine/Select.kt: tap (MobileSAM point → own box → refine), sky (SAM asked along the top and inside sky-coloured areas,
+  segments scored by colour hint / texture / position, then a local colour matte for branches, masts, birds), people
+  (RVM alpha), subject (RVM for people, SAM in the ML Kit box otherwise), refine (colour guided filter, half-size solve).
+  AiMasks.sky is now skyLikelihood (a hint only).
+- LiveMasks: 512² maps in the preview, 1024² in the export (was 256²); long side 512 / 1024 picture. State resets on
+  seeks and cuts. A paused frame is analysed once (signature), not in a loop. ML Kit is only used for "Subject".
+- Object masks in videos: vm.followObject outlines the object at the playhead, tracks it through the clip
+  (Mask.track → filesDir/tracks), and LiveMasks prompts SAM with that box per frame, so preview = export. The track belongs
+  to one clip: copyGrade / presets / apply to all drop it (unbound()).
+- Shader rasterFine(): mask edges snapped to the full-size picture. AI mask feather 0 is near-linear (keeps hair alpha).
+- Export: depth edges refined to 512², blur pyramid 16-bit in deep exports, optical flow 800–960 px, denoise 16-bit, audio
+  320 kb/s (was the encoder default 128), AI fill / hyperlapse baked at 120–140 Mb/s, preview proxies 32 Mb/s ("q_" files).
+- Superpowers: cinema quality is the default (Project.quality migrates old projects once), AI copy keeps the shape of upright
+  videos (was squashed to 640 px height), trails / clones full size and float in HDR, portal picture up to 4096 px.
+- New test class: SelectTest.

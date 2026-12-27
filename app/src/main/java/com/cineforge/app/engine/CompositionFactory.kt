@@ -93,12 +93,12 @@ object CompositionFactory {
         val smooth = if (c.isImage || !c.smoothSlowMo) 1 else SmoothMotionEffect.factorFor(c.fps, minSpeed)
         val video = buildList<Effect> {
             // Smooth slow motion first, so everything downstream sees the new frames like real ones.
-            if (smooth > 1) add(SmoothMotionEffect(smooth))
+            if (smooth > 1) add(SmoothMotionEffect(smooth, fine = !preview))
             // Night denoise on the camera frames, before anything else touches them.
-            if (c.denoise > 0.001f && !c.isImage) add(DenoiseEffect(c.denoise))
+            if (c.denoise > 0.001f && !c.isImage) add(DenoiseEffect(c.denoise, fine = !preview, deep = deep))
             // Film motion: shutter blur and / or true 24p, on clips at normal speed.
             val out24 = if (cine24 && c.fps > 26f) 24 else 0
-            if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24))
+            if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24, fine = !preview))
             // Superpowers on the camera frames (they need the picture as shot).
             if (!c.isImage && c.powers?.events?.isNotEmpty() == true) add(PowerFxEffect(holder, c.id))
             add(ClipTransformEffect(holder, c.id, w, h, deep = deep))

@@ -32,8 +32,8 @@ import kotlin.math.roundToInt
  * linear flow approximation), so HDR and 4K/8K stay intact. Runs first in the clip's chain, so the
  * framing, grade and transitions downstream see every new frame like a real one.
  */
-class SmoothMotionEffect(private val factor: Int) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = SmoothMotionProgram(useHdr, factor)
+class SmoothMotionEffect(private val factor: Int, private val fine: Boolean = false) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = SmoothMotionProgram(useHdr, factor, fine)
 
     companion object {
         /** In-between factor for a clip: enough to reach ~60 fps playback, 1 = not needed. */
@@ -45,7 +45,7 @@ class SmoothMotionEffect(private val factor: Int) : GlEffect {
     }
 }
 
-private class SmoothMotionProgram(private val useHdr: Boolean, private val factor: Int) : GlShaderProgram {
+private class SmoothMotionProgram(private val useHdr: Boolean, private val factor: Int, private val fine: Boolean) : GlShaderProgram {
     private var inputListener: GlShaderProgram.InputListener = object : GlShaderProgram.InputListener {}
     private var outputListener: GlShaderProgram.OutputListener = object : GlShaderProgram.OutputListener {}
     private var errorListener: GlShaderProgram.ErrorListener = GlShaderProgram.ErrorListener { }
@@ -125,7 +125,7 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
         w = width; h = height
         repeat(2) { pool.add(tex(w, h, useHdr)); free.add(true) }
         prev = tex(w, h, useHdr)
-        val sc = 640f / max(w, h).coerceAtLeast(1)
+        val sc = (if (fine) 960f else 640f) / max(w, h).coerceAtLeast(1)
         fw = (w * sc).roundToInt().coerceAtLeast(16)
         fh = (h * sc).roundToInt().coerceAtLeast(16)
         small = tex(fw, fh, false)

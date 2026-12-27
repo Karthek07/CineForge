@@ -320,6 +320,8 @@ data class Project(
     val master: MasterSettings? = null,
     /** Superpowers export in cinema quality (full-size AI masks and backgrounds; slower). */
     val cinemaFx: Boolean = false,
+    /** 1 = already moved to the high-quality defaults. */
+    val quality: Int = 0,
     /** Synthesised transition sounds: 0 off, 1 whoosh, 2 whoosh + low hit. */
     val transitionSfx: Int = 0,
     /** Multicam: the synced camera angles (offsets on this project's timeline). Empty = not a multicam edit. */

@@ -27,11 +27,11 @@ import kotlin.math.roundToInt
  * the current one by optical flow and blended in wherever the two agree (noise averages out over many
  * frames, real detail and motion stay sharp); chroma noise is also smoothed spatially.
  */
-class DenoiseEffect(private val amount: Float) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = DenoiseProgram(useHdr, amount)
+class DenoiseEffect(private val amount: Float, private val fine: Boolean = false, private val deep: Boolean = false) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = DenoiseProgram(useHdr, amount, fine, deep)
 }
 
-private class DenoiseProgram(private val useHdr: Boolean, private val amount: Float) : BaseGlShaderProgram(useHdr, 1) {
+private class DenoiseProgram(private val useHdr: Boolean, private val amount: Float, private val fine: Boolean, private val deep: Boolean) : BaseGlShaderProgram(useHdr || deep, 1) {
     private val gray = GlProgram(SmoothShaders.VERTEX, SmoothShaders.GRAY)
     private val copy = GlProgram(SmoothShaders.VERTEX, SmoothShaders.COPY)
     private val dn = GlProgram(SmoothShaders.VERTEX, DN)
@@ -57,10 +57,10 @@ private class DenoiseProgram(private val useHdr: Boolean, private val amount: Fl
         if (inputWidth != w || inputHeight != h) {
             freeTex()
             w = inputWidth; h = inputHeight
-            val sc = 480f / max(w, h).coerceAtLeast(1)
+            val sc = (if (fine) 800f else 480f) / max(w, h).coerceAtLeast(1)
             fw = (w * sc).roundToInt().coerceAtLeast(16); fh = (h * sc).roundToInt().coerceAtLeast(16)
             smallTex = GlUtil.createTexture(fw, fh, false); smallFbo = GlUtil.createFboForTexture(smallTex)
-            for (i in 0..1) { acc[i] = GlUtil.createTexture(w, h, useHdr); accFbo[i] = GlUtil.createFboForTexture(acc[i]) }
+            for (i in 0..1) { acc[i] = GlUtil.createTexture(w, h, useHdr || deep); accFbo[i] = GlUtil.createFboForTexture(acc[i]) }
             val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); flowTex = ids[0]
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, flowTex)
             for (pn in intArrayOf(GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_TEXTURE_MAG_FILTER)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, pn, GLES20.GL_NEAREST)

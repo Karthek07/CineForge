@@ -45,6 +45,8 @@ class LiveDepth(private val ctx: Context) {
     @Volatile private var latest: FloatArray? = null
     @Volatile var version = 0
         private set
+    private var lastSig = 0L
+    private var same = 0
     private var lo = Float.NaN
     private var hi = Float.NaN
 
@@ -57,6 +59,11 @@ class LiveDepth(private val ctx: Context) {
         val j = job
         if (j == null || j.isDone) {
             val bmp = grab()
+            // The same paused frame: nothing new to measure.
+            var sig = 7L; val row = IntArray(bmp.width)
+            for (y in 0 until bmp.height step 9) { bmp.getPixels(row, 0, bmp.width, 0, y, bmp.width, 1); for (x in row.indices step 5) sig = sig * 1000003L + row[x] }
+            if (sig == lastSig && latest != null) { if (++same > 4) { bmp.recycle(); return latest } } else same = 0
+            lastSig = sig
             job = exec.submit {
                 runCatching { compute(bmp) }.onSuccess { if (it != null) { latest = it; version++; onReady() } }
                     .onFailure { com.cineforge.app.CrashLog.error("live-depth", it) }

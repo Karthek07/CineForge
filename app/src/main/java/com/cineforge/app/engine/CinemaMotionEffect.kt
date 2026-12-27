@@ -33,11 +33,11 @@ import kotlin.math.roundToInt
  * camera's open shutter would have collected. With [outFps], output frames are placed on the 24p grid
  * (sampled between real frames by flow), not dropped, so 30/60 fps footage gets film cadence.
  */
-class CinemaMotionEffect(private val shutterDeg: Int, private val outFps: Int) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = CinemaMotionProgram(useHdr, shutterDeg, outFps)
+class CinemaMotionEffect(private val shutterDeg: Int, private val outFps: Int, private val fine: Boolean = false) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = CinemaMotionProgram(useHdr, shutterDeg, outFps, fine)
 }
 
-private class CinemaMotionProgram(private val useHdr: Boolean, private val shutterDeg: Int, private val outFps: Int) : GlShaderProgram {
+private class CinemaMotionProgram(private val useHdr: Boolean, private val shutterDeg: Int, private val outFps: Int, private val fine: Boolean) : GlShaderProgram {
     private var inputListener: GlShaderProgram.InputListener = object : GlShaderProgram.InputListener {}
     private var outputListener: GlShaderProgram.OutputListener = object : GlShaderProgram.OutputListener {}
     private var errorListener: GlShaderProgram.ErrorListener = GlShaderProgram.ErrorListener { }
@@ -105,7 +105,7 @@ private class CinemaMotionProgram(private val useHdr: Boolean, private val shutt
         w = width; h = height
         repeat(2) { pool.add(tex(w, h, useHdr)); free.add(true) }
         prev = tex(w, h, useHdr)
-        val sc = 512f / max(w, h).coerceAtLeast(1)
+        val sc = (if (fine) 800f else 512f) / max(w, h).coerceAtLeast(1)
         fw = (w * sc).roundToInt().coerceAtLeast(16); fh = (h * sc).roundToInt().coerceAtLeast(16)
         small = tex(fw, fh, false)
         if (flowTex == 0) { val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); flowTex = ids[0] }

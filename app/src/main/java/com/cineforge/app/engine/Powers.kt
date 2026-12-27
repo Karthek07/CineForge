@@ -132,7 +132,7 @@ object Powers {
                 (b[0] + b[2] / 2.4f).coerceIn(0f, 1f), (b[1] + b[3] / 2.4f).coerceIn(0f, 1f)), null, w, h)
         } else if (target != 2 && matting != null && Matting.available(ctx)) {
             // Video matting: real alpha with hair and motion blur, steady from frame to frame.
-            matting.alpha(bmp, if (max(w, h) >= 1000) 0.25f else 0.5f)
+            matting.alpha(bmp, Matting.ratioFor(bmp))
         } else if (target == 2) {
             val s = AiMasks.subjectsShared(ctx, bmp)
             val out = FloatArray(w * h)
@@ -597,7 +597,9 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
 
     /** A small display-referred copy of the frame (top row first), for the AI. */
     private fun grab(inputTexId: Int, ww0: Int = 320): Bitmap {
-        val ww = ww0.coerceAtMost(w); val hh = (ww * h / w.coerceAtLeast(1)).coerceIn(16, 640)
+        // [ww0] = long side. The shape is kept, so upright videos aren't squashed for the AI.
+        val k = min(1f, ww0.toFloat() / max(max(w, h), 1))
+        val ww = Math.round(w * k).coerceAtLeast(16); val hh = Math.round(h * k).coerceAtLeast(16)
         val saved = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
         val vp = IntArray(4); GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
         if (thumbTex == 0 || tw != ww || th != hh) {
@@ -663,10 +665,11 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     }
 
     private fun ensureAcc() {
-        val ww = max(16, w / 2); val hh = max(16, h / 2)
+        val d = if (cinema) 1 else 2
+        val ww = max(16, w / d); val hh = max(16, h / d)
         if (accTex[0] != 0 && aw == ww && ah == hh) return
         for (i in 0..1) if (accTex[i] != 0) { GlUtil.deleteFbo(accFbo[i]); GlUtil.deleteTexture(accTex[i]) }
-        for (i in 0..1) { accTex[i] = GlUtil.createTexture(ww, hh, false); accFbo[i] = GlUtil.createFboForTexture(accTex[i]) }
+        for (i in 0..1) { accTex[i] = GlUtil.createTexture(ww, hh, useHdr); accFbo[i] = GlUtil.createFboForTexture(accTex[i]) }
         aw = ww; ah = hh
         val saved = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
         for (i in 0..1) { GlUtil.focusFramebufferUsingCurrentContext(accFbo[i], aw, ah); GlUtil.clearFocusedBuffers() }
@@ -674,10 +677,11 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
     }
 
     private fun ensureHist() {
-        val ww = max(16, w / 2); val h2 = max(16, h / 2)
+        val d = if (cinema) 1 else 2
+        val ww = max(16, w / d); val h2 = max(16, h / d)
         if (histTex[0] != 0 && hw == ww && hh == h2) return
         for (i in 0..3) if (histTex[i] != 0) { GlUtil.deleteFbo(histFbo[i]); GlUtil.deleteTexture(histTex[i]) }
-        for (i in 0..3) { histTex[i] = GlUtil.createTexture(ww, h2, false); histFbo[i] = GlUtil.createFboForTexture(histTex[i]) }
+        for (i in 0..3) { histTex[i] = GlUtil.createTexture(ww, h2, useHdr); histFbo[i] = GlUtil.createFboForTexture(histTex[i]) }
         hw = ww; hh = h2
         val saved = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved, 0)
         for (i in 0..3) { GlUtil.focusFramebufferUsingCurrentContext(histFbo[i], hw, hh); GlUtil.clearFocusedBuffers() }
@@ -714,7 +718,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
                 if (jumped) matting?.reset()
                 if (!stream) {
                     // Export: every frame, at 1280 px in cinema quality (the matting model keeps hair), else 512.
-                    val bmp = grab(inputTexId, if (cinema) 1280 else 512)
+                    val bmp = grab(inputTexId, if (cinema) 1280 else 640)
                     val m = runCatching { computeMask(rt, bmp, s, false) }.getOrElse { com.cineforge.app.CrashLog.error("powers-mask", it); FloatArray(bmp.width * bmp.height) }
                     // Matting already has memory; the old models get a little smoothing.
                     val smooth = matting == null || rt.p.target == 2
@@ -726,7 +730,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
                 } else {
                     val j = job
                     if (j == null || j.isDone) {
-                        val bmp = grab(inputTexId, 384)
+                        val bmp = grab(inputTexId, 512)
                         val hi = hInv; val box = rt.p.plateBox; val po = plateOn
                         job = EXEC.submit {
                             runCatching {
@@ -790,7 +794,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             }
             // Portal world.
             if (st.portal > 0.001f && st.portalImg != null && worldUri != st.portalImg) {
-                loadBitmap(st.portalImg!!, 1280)?.let { b -> if (worldTex == 0) worldTex = tex(); upload(worldTex, b); b.recycle(); worldUri = st.portalImg }
+                loadBitmap(st.portalImg!!, if (holder.realtime) 1920 else 4096)?.let { b -> if (worldTex == 0) worldTex = tex(); upload(worldTex, b); b.recycle(); worldUri = st.portalImg }
             }
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, saved[0]); GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
             main.use()

@@ -628,7 +628,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun open(p: Project) {
+    private suspend fun open(p0: Project) {
+        // Cinema quality is the standard now; projects made before get it once (Fast can still be picked).
+        val p = if (p0.quality < 1) p0.copy(cinemaFx = true, quality = 1) else p0
         CrashLog.log("open", "${p.clips.size} clips (" + p.clips.take(6).joinToString { "${it.width}x${it.height} ${it.fps.toInt()}fps ${if (it.isImage) "photo" else "${it.lengthMs / 1000}s"}${if (it.powers != null) " powers" else ""}" } + "), cinemaFx ${p.cinemaFx}")
         checkMissing(p)
         undoStack.clear()
@@ -956,6 +958,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         holder.clipParams = holder.clipParams + p.overlays.mapNotNull { o -> o.clip.grade?.let { o.id to it } }
+        holder.objTracks = (p.clips + p.overlays.map { it.clip }).flatMap { it.grade?.masks.orEmpty() }.mapNotNull { m ->
+            m.track?.let { f -> synchronized(trackCache) { trackCache[f] }?.let { f to it } } }.toMap()
         holder.clipTransfer = (p.clips + p.overlays.map { it.clip }).associate { it.id to it.colorTransfer }
         holder.clipMatch = p.clips.mapNotNull { c -> c.match?.takeIf { it.size == 6 }?.let { m -> c.id to FloatArray(7) { i -> if (i < 6) m[i] else c.matchAmount } } }.toMap().let { mm ->
             mm + p.overlays.mapNotNull { o -> o.gradeLike?.let { id -> mm[id]?.let { o.id to it } } }.toMap()
@@ -1962,7 +1966,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ---- copy / paste / presets
 
     fun copyGrade() {
-        val g = params
+        val g = params.unbound()
         gradeClipboard = g
         prefs.edit().putString("grade_clipboard", aiJson.encodeToString(GradeParams.serializer(), g)).apply()
         message = "Grade copied from ${gradeTargetLabel.lowercase()}"
@@ -1997,7 +2001,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Makes the selected clip's grade the grade of every clip. */
     fun applyGradeToAll() {
         val p = project ?: return
-        val g = params
+        val g = params.unbound()
         val next = p.copy(grade = g, clips = p.clips.map { it.copy(grade = null) })
         commit(next, rebuild = false)
         syncHolder(next)
@@ -2027,7 +2031,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun savePreset(name: String) {
         val clean = name.trim().ifEmpty { "Grade ${presets.size + 1}" }
-        writePresets(presets.filterNot { it.name == clean } + GradePreset(clean, params))
+        writePresets(presets.filterNot { it.name == clean } + GradePreset(clean, params.unbound()))
         message = "Saved preset “$clean”"
     }
 
@@ -2073,6 +2077,23 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         return b
     }
 
+    private var peopleCache: Pair<String, com.cineforge.app.engine.AiMasks.Coverage>? = null
+
+    /** People in the photo, cut out by the matting model (hair included). */
+    private suspend fun peopleOf(uri: String): com.cineforge.app.engine.AiMasks.Coverage = withContext(Dispatchers.Default) {
+        peopleCache?.takeIf { it.first == uri }?.second
+            ?: com.cineforge.app.engine.Select.people(ctx, guideBitmap(uri)).also { peopleCache = uri to it }
+    }
+
+    /** The photo's main subject with a precise edge. */
+    private suspend fun subjectOf(uri: String): com.cineforge.app.engine.AiMasks.Coverage {
+        val person = peopleOf(uri)
+        return withContext(Dispatchers.Default) {
+            val coarse = runCatching { subjectsOf(uri).all }.onFailure { CrashLog.log("subject", it) }.getOrNull()
+            com.cineforge.app.engine.Select.subject(ctx, guideBitmap(uri), coarse, person)
+        }
+    }
+
     private fun subjectsOf(uri: String): com.cineforge.app.engine.AiMasks.Subjects {
         aiCache?.takeIf { it.first == uri }?.let { return it.second }
         val r = com.cineforge.app.engine.AiMasks.subjects(ctx, guideBitmap(uri))
@@ -2097,9 +2118,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val uri = p.clips.firstOrNull()?.uri ?: return
         runAi(if (type == MaskType.AISKY) "Finding the sky…" else "Finding ${name ?: type.label.lowercase()}…") {
             val cov = when (type) {
-                MaskType.PEOPLE -> com.cineforge.app.engine.AiMasks.people(guideBitmap(uri))
-                MaskType.AISKY -> com.cineforge.app.engine.AiMasks.sky(guideBitmap(uri), runCatching { subjectsOf(uri).all }.getOrNull())
-                else -> subjectsOf(uri).all
+                MaskType.PEOPLE -> peopleOf(uri)
+                MaskType.AISKY -> com.cineforge.app.engine.Select.sky(ctx, guideBitmap(uri))
+                else -> subjectOf(uri)
             }
             addRasterMask(Mask.create(type).copy(invert = invert, name = name), cov)
         }
@@ -2109,11 +2130,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun pickObjectAt(x: Float, y: Float) {
         pickingObject = false
         if (project?.isPhoto != true) {
-            // Videos: the tap seeds the tracker; the object is then followed from frame to frame.
+            // Videos: the tapped object is outlined here and then followed through the whole clip.
+            ownGradeAtPlayhead()
             pendingRackMs?.let { dur ->
                 pendingRackMs = null
                 val a = params.masks.firstOrNull { it.name == FOCUS_NAME }
-                if (a != null) { makeRack(a, focusMask(MaskType.OBJECT, -a.sharpness).copy(name = FOCUS_NAME_2, cx = x, cy = y), dur); return }
+                if (a != null) { 
+                    val b = focusMask(MaskType.OBJECT, -a.sharpness).copy(name = FOCUS_NAME_2, cx = x, cy = y)
+                    makeRack(a, b, dur); followObject(b.id, x, y); return
+                }
             }
             val fb = pendingFocusBlur
             pendingFocusBlur = null
@@ -2122,12 +2147,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             update(params.copy(masks = params.masks + m))
             selectMask(m.id)
             flashMask(m.id)
+            followObject(m.id, x, y)
             return
         }
         val uri = project?.clips?.firstOrNull()?.uri ?: return
         runAi("Selecting the object…") {
-            val s = subjectsOf(uri)
-            val cov = com.cineforge.app.engine.AiMasks.objectAt(s, (x * s.all.w).toInt(), (y * s.all.h).toInt())
+            val cov = withContext(Dispatchers.Default) { com.cineforge.app.engine.Select.tap(ctx, guideBitmap(uri), x, y) }
                 ?: run { message = "No object found there. Try tapping right on it."; return@runAi }
             val fb = pendingFocusBlur
             pendingFocusBlur = null
@@ -2136,6 +2161,63 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelObjectPick() { pickingObject = false }
+
+    /** An object belongs to one clip: select the clip at the playhead and give it its own grade. */
+    private fun ownGradeAtPlayhead() {
+        val p = project ?: return
+        val c = gradeClip?.takeIf { playheadInside(it) } ?: p.clips.firstOrNull { playheadInside(it) } ?: return
+        if (gradeClip?.id != c.id) selection = Selection.Clip(c.id)
+        if (c.grade == null) commitClip(c.copy(grade = inheritedGrade(c)))
+    }
+
+    /**
+     * Finds the exact object under the tap on the frame at the playhead, then tracks it forwards and backwards
+     * through the clip. The mask is outlined inside that box on every frame, so the preview, a seek and the
+     * export all select the same thing.
+     */
+    private fun followObject(maskId: String, x: Float, y: Float) {
+        val c = gradeClip ?: return
+        if (c.isImage) return
+        val compUs = playheadCompUs(c)
+        val a = holder.anim[c.id] ?: return
+        val map = holder.mappingAt(c.id, compUs) ?: return
+        val at = a.timing.sourceUs(compUs)
+        val sq = holder.transformAt(c.id, compUs).squeeze.coerceIn(1f, 2.5f)
+        val s = map.toSource((x * a.canvasW).toDouble(), (y * a.canvasH).toDouble())
+        val u = (s[0].toFloat() / (a.srcW * sq)).coerceIn(0f, 1f); val v = (s[1].toFloat() / a.srcH).coerceIn(0f, 1f)
+        pause()
+        runAi("Selecting the object…") {
+            val file = withContext(Dispatchers.Default) {
+                val r = com.cineforge.app.engine.SafeRetriever()
+                val bmp = try {
+                    r.setDataSource(ctx, Uri.parse(c.uri))
+                    val sw = if (c.width > 0) c.width else 1920; val sh = if (c.height > 0) c.height else 1080
+                    val k = minOf(1f, 1024f / maxOf(sw, sh))
+                    r.getScaledFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST, (sw * k).toInt().coerceAtLeast(16), (sh * k).toInt().coerceAtLeast(16)) ?: error("couldn't read the frame")
+                } finally { runCatching { r.release() } }
+                val b = com.cineforge.app.engine.Select.tap(ctx, bmp, u, v)?.let { com.cineforge.app.engine.Select.boxOf(it) } ?: return@withContext null
+                val raw = SubjectTracker.track(ctx, Uri.parse(c.uri), c.startMs * 1000L, c.endMs * 1000L, at,
+                    (b[0] + b[2]) / 2f, (b[1] + b[3]) / 2f, (b[2] - b[0]).coerceIn(0.02f, 1f), (b[3] - b[1]).coerceIn(0.02f, 1f),
+                    onProgress = { f -> viewModelScope.launch { maskAiBusy?.let { maskAiBusy = "Following the object… ${(f * 100).toInt()}%" } } }, isCancelled = { false })
+                if (raw.size < 2) return@withContext null
+                val name = "obj_${maskId}_${System.currentTimeMillis()}.bin"
+                raw.save(File(trackDir, name))
+                val box = raw.refined()
+                synchronized(trackCache) { trackCache[name] = box }
+                name
+            }
+            if (file == null) { message = "No object found there. Try tapping right on it."; return@runAi }
+            val p = project ?: return@runAi
+            val now = p.findClip(c.id) ?: return@runAi
+            val g = now.grade ?: return@runAi
+            commitClip(now.copy(grade = g.copy(masks = g.masks.map { if (it.id == maskId) it.copy(track = file) else it })))
+            syncHolder(project ?: return@runAi)
+            redraw()
+        }
+    }
+
+    /** The grade without links to one clip's footage (for pasting on other clips and saving as a preset). */
+    private fun GradeParams.unbound() = if (masks.none { it.track != null }) this else copy(masks = masks.map { it.copy(track = null) })
 
     /** Decodes the photo at mask size in the background, so the first brush stroke doesn't wait. */
     fun preloadGuide() {
@@ -2179,9 +2261,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val uri = project?.clips?.firstOrNull()?.uri ?: return
         runAi("Finding ${type.label.lowercase()}…") {
             val cov = when (type) {
-                MaskType.PEOPLE -> com.cineforge.app.engine.AiMasks.people(guideBitmap(uri))
-                MaskType.AISKY -> com.cineforge.app.engine.AiMasks.sky(guideBitmap(uri), runCatching { subjectsOf(uri).all }.getOrNull())
-                else -> subjectsOf(uri).all
+                MaskType.PEOPLE -> peopleOf(uri)
+                MaskType.AISKY -> com.cineforge.app.engine.Select.sky(ctx, guideBitmap(uri))
+                else -> subjectOf(uri)
             }
             val f = maskFile(maskId, part = true)
             withContext(Dispatchers.IO) { com.cineforge.app.engine.AiMasks.save(cov, f) }
@@ -2477,8 +2559,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun ensureTracks(p: Project) {
         val files = (p.clips + p.overlays.map { it.clip }).flatMap { c -> c.maskTracks.map { it.data } } +
-            p.overlays.mapNotNull { it.follow?.data }
-        for (data in files) {
+            p.overlays.mapNotNull { it.follow?.data } +
+            (p.clips + p.overlays.map { it.clip }).flatMap { c -> c.grade?.masks.orEmpty().mapNotNull { it.track } }
+        for (data in files.distinct()) {
             if (synchronized(trackCache) { trackCache.containsKey(data) }) continue
             if (!trackLoading.add(data)) continue
             viewModelScope.launch {
@@ -4460,7 +4543,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val comp = Composition.Builder(androidx.media3.transformer.EditedMediaItemSequence.withAudioAndVideoFrom(listOf(item)))
                     .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
                 val px = maxOf(c.width, c.height).coerceAtLeast(1920)
-                val bitrate = if (px >= 3800) 60_000_000 else 25_000_000
+                // This file replaces the clip and is encoded again in the export: keep it close to lossless.
+                val bitrate = if (px >= 3800) 140_000_000 else 60_000_000
                 val ok = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
                     val t = Transformer.Builder(ctx).setVideoMimeType(MimeTypes.VIDEO_H265)
                         .setEncoderFactory(DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build()).setEnableFallback(true).build())
@@ -5111,7 +5195,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (project?.isPhoto == true) {
             val uri = project?.clips?.firstOrNull()?.uri ?: return
             runAi("Finding the ${target.label.lowercase()}…") {
-                val cov = if (target == MaskType.PEOPLE) com.cineforge.app.engine.AiMasks.people(guideBitmap(uri)) else subjectsOf(uri).all
+                val cov = if (target == MaskType.PEOPLE) peopleOf(uri) else subjectOf(uri)
                 addRasterMask(focusMask(target, blur), cov)
             }
         } else {
@@ -5635,6 +5719,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.mp4")
         val encoderFactory = DefaultEncoderFactory.Builder(ctx)
             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+            // The encoder's default is 128 kb/s; music and effects need more.
+            .setRequestedAudioEncoderSettings(androidx.media3.transformer.AudioEncoderSettings.Builder().setBitrate(320_000).build())
             .setEnableFallback(true)
             .build()
         val t = Transformer.Builder(ctx)

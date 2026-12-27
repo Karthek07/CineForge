@@ -42,6 +42,11 @@ object AiMasks {
 
     /** Every subject in the picture: their union, and each one on its own (for "tap an object"). */
     fun subjects(ctx: Context, bmp: Bitmap): Subjects {
+        if (com.cineforge.app.NativeGuard.disabled("subject")) return Subjects(Coverage(bmp.width, bmp.height, FloatArray(bmp.width * bmp.height)), emptyList())
+        return com.cineforge.app.NativeGuard.run("subject") { subjectsStill(ctx, bmp) }
+    }
+
+    private fun subjectsStill(ctx: Context, bmp: Bitmap): Subjects {
         val seg = subjectClient()
         try {
             // The model comes with Google Play services: make sure it's on the phone (first use downloads it once).
@@ -139,10 +144,10 @@ object AiMasks {
     }
 
     /**
-     * Sky: blue or bright-overcast pixels connected to the top of the picture, minus the subject,
-     * with edges that follow the picture (fine branches and horizon stay clean).
+     * Sky-coloured pixels (blue, bright overcast, sunset) connected to the top of the picture. Only a hint of
+     * where the sky may be: [Select.sky] finds the real shape.
      */
-    fun sky(bmp: Bitmap, subject: Coverage?): Coverage {
+    fun skyLikelihood(bmp: Bitmap, subject: Coverage? = null): Coverage {
         org.opencv.android.OpenCVLoader.initLocal()
         val w = bmp.width; val h = bmp.height
         val rgba = Mat(); org.opencv.android.Utils.bitmapToMat(bmp, rgba)

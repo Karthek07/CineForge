@@ -40,7 +40,7 @@ object Proxies {
     private fun dir(ctx: Context) = File(ctx.filesDir, "proxies").apply { mkdirs() }
 
     fun fileFor(ctx: Context, uri: String): File =
-        File(dir(ctx), "p_${Integer.toHexString(uri.hashCode())}_${uri.length}.mp4")
+        File(dir(ctx), "q_${Integer.toHexString(uri.hashCode())}_${uri.length}.mp4")
 
     /** The ready proxy of this clip, or null. */
     fun ready(ctx: Context, c: VideoClip): File? =
@@ -81,6 +81,8 @@ object Proxies {
     suspend fun make(ctx: Context, c: VideoClip, onProgress: (Int) -> Unit): Boolean = coroutineScope {
         val out = fileFor(ctx, c.uri)
         if (out.exists() && out.length() > 1024) return@coroutineScope true
+        // Preview copies from before v9.2 were made at less than half the bitrate.
+        out.parentFile?.listFiles { f -> f.name.startsWith("p_") }?.forEach { it.delete() }
         val tmp = File(out.parentFile, out.name + ".part")
         tmp.delete()
         CrashLog.log("proxy", "start ${c.name}: ${withContext(Dispatchers.IO) { describe(ctx, Uri.parse(c.uri)) }}")
@@ -95,7 +97,7 @@ object Proxies {
         val ok = withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 val enc = DefaultEncoderFactory.Builder(ctx)
-                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(14_000_000).build())
+                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(32_000_000).build())
                     .setEnableFallback(true)
                     .build()
                 val t = Transformer.Builder(ctx)

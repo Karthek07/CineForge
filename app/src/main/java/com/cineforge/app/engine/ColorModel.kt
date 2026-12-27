@@ -97,6 +97,8 @@ data class Mask(
     val partFeather: Float = 0.4f,
     val partRaster: String? = null,
     val partRasterVer: Int = 0,
+    /** Object masks in videos: file of the tapped object's box in every frame of the clip it was tapped in. */
+    val track: String? = null,
 ) {
     val kind: MaskType get() = MaskType.of(type)
     val label: String get() = name ?: kind.label

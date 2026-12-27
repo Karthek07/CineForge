@@ -41,7 +41,7 @@ internal class CineGradeShaderProgram(
     private val holder: ParamsHolder,
     private val clipId: String?,
     private val drawBars: Boolean = true,
-    highPrecision: Boolean = useHdr,
+    private val highPrecision: Boolean = useHdr,
     /** Main picture: feeds the preview scopes, split view and stills. */
     private val scopes: Boolean = false,
 ) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ highPrecision, /* texturePoolCapacity= */ 1) {
@@ -153,13 +153,14 @@ internal class CineGradeShaderProgram(
     }
 
     private fun greyTex(old: Int, data: FloatArray, n: Int, green: FloatArray? = null): Int {
-        val buf = ByteBuffer.allocateDirect(n * n * 4)
+        val bytes = ByteArray(n * n * 4)
         for (k in 0 until n * n) {
             val b = (data[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte()
             val g = if (green == null) b else (green[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte()
-            buf.put(b); buf.put(g); buf.put(b); buf.put(-1)
+            val o = k * 4
+            bytes[o] = b; bytes[o + 1] = g; bytes[o + 2] = b; bytes[o + 3] = -1
         }
-        buf.rewind()
+        val buf = ByteBuffer.allocateDirect(bytes.size); buf.put(bytes); buf.rewind()
         var tex = old
         if (tex == 0) {
             tex = newTex()
@@ -209,23 +210,31 @@ internal class CineGradeShaderProgram(
         val ctx = holder.appContext ?: return 0
         if (!LiveDepth.available(ctx)) return 0
         val d = depth ?: LiveDepth(ctx).also { depth = it }
-        val res = runCatching { d.frame({ grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() } }
+        var pic: android.graphics.Bitmap? = null
+        val res = runCatching { d.frame({ grabThumb(inputTexId, if (holder.realtime) 384 else 512).also { if (!holder.realtime) pic = it } }, holder.realtime) { holder.onLiveMask?.invoke() } }
             .onFailure { com.cineforge.app.CrashLog.error("depth", it) }.getOrNull() ?: return if (depthTex != 0 && depthUploaded >= 0) depthTex else 0
         if (depthUploaded != d.version || depthTex == 0) {
             val sm = smooth(res, LiveDepth.N, 10)
-            depthTex = greyTex(depthTex, res, LiveDepth.N, sm); depthUploaded = d.version
+            val b = pic
+            if (b != null) {
+                // Export: the depth map's edges follow the picture (relight, fog and blur stop exactly at the subject).
+                val n = 512
+                val fine = runCatching { AiMasks.resize(Select.refine(b, AiMasks.Coverage(LiveDepth.N, LiveDepth.N, res), 10, 4e-4f, stretch = false), n, n).v }.getOrElse { AiMasks.resize(AiMasks.Coverage(LiveDepth.N, LiveDepth.N, res), n, n).v }
+                depthTex = greyTex(depthTex, fine, n, AiMasks.resize(AiMasks.Coverage(LiveDepth.N, LiveDepth.N, sm), n, n).v)
+            } else depthTex = greyTex(depthTex, res, LiveDepth.N, sm)
+            depthUploaded = d.version
             depthCpu = sm
         }
         return depthTex
     }
 
-    private fun ensureSky(inputTexId: Int): Int {
+    private fun ensureSky(inputTexId: Int, ptsUs: Long): Int {
         val ctx = holder.appContext ?: return 0
         val l = skyLive ?: LiveMasks(ctx).also { skyLive = it }
-        val res = runCatching { l.frame(skyMasks, { grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() } }
+        val res = runCatching { l.frame(skyMasks, ptsUs, emptyList(), { grabThumb(inputTexId, it) }, holder.realtime) { holder.onLiveMask?.invoke() } }
             .onFailure { com.cineforge.app.CrashLog.error("sky", it) }.getOrNull()
         val m = res?.getOrNull(0) ?: return if (skyUploaded >= 0) skyTex else 0
-        if (skyUploaded != l.version || skyTex == 0) { skyTex = greyTex(skyTex, m, LiveMasks.N); skyUploaded = l.version }
+        if (skyUploaded != l.version || skyTex == 0) { skyTex = greyTex(skyTex, m, l.size); skyUploaded = l.version }
         return skyTex
     }
 
@@ -321,6 +330,7 @@ internal class CineGradeShaderProgram(
     private var live: LiveMasks? = null
     private var liveTex = 0
     private var liveTex2 = 0
+    private var liveN = LiveMasks.N_LIVE
     private var liveUploaded = -1
     private var thumbTex = 0
     private var thumbFbo = 0
@@ -328,9 +338,10 @@ internal class CineGradeShaderProgram(
     private var thumbH = 0
 
     /** A small sRGB copy of the frame (top row first) for the AI. Runs on the GL thread. */
-    private fun grabThumb(inputTexId: Int): android.graphics.Bitmap {
-        val tw = 384
-        val th = (tw * height / width.coerceAtLeast(1)).coerceIn(16, 768)
+    private fun grabThumb(inputTexId: Int, longSide: Int): android.graphics.Bitmap {
+        val k = minOf(1f, longSide.toFloat() / maxOf(width, height, 1))
+        val tw = Math.round(width * k).coerceAtLeast(16)
+        val th = Math.round(height * k).coerceAtLeast(16)
         // Where the grade draws must be read BEFORE making the thumbnail's framebuffer (creating one binds it).
         val saved0 = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, saved0, 0)
@@ -366,25 +377,24 @@ internal class CineGradeShaderProgram(
     }
 
     /** Runs / collects the live AI masks; returns which slots use the live texture. */
-    private fun ensureLive(masks: List<Mask>, inputTexId: Int): BooleanArray {
+    private fun ensureLive(masks: List<Mask>, inputTexId: Int, ptsUs: Long): BooleanArray {
         val slots = LiveMasks.liveSlots(masks)
         if (slots.none { it }) return slots
         val ctx = holder.appContext ?: return BooleanArray(8)
         val l = live ?: LiveMasks(ctx).also { live = it }
         val res = runCatching {
-            l.frame(masks, { grabThumb(inputTexId) }, holder.realtime) { holder.onLiveMask?.invoke() }
+            val boxes = masks.map { m -> m.track?.let { holder.objTracks[it] }?.let { t -> clipId?.let { c -> holder.rectInFrame(c, t, ptsUs) } } }
+            l.frame(masks, ptsUs, boxes, { grabThumb(inputTexId, it) }, holder.realtime) { holder.onLiveMask?.invoke() }
         }.onFailure { com.cineforge.app.CrashLog.error("live-mask", it) }.getOrNull()
         if (res == null) return BooleanArray(8)
         if (liveUploaded != l.version || liveTex == 0) {
             liveUploaded = l.version
-            val n = LiveMasks.N
+            val n = res.firstNotNullOfOrNull { it?.size }?.let { kotlin.math.sqrt(it.toDouble()).toInt() } ?: l.size
+            liveN = n
             for (layer in 0..1) {
-                val buf = java.nio.ByteBuffer.allocateDirect(n * n * 4)
-                for (k in 0 until n * n) for (c in 0..3) {
-                    val a = res.getOrNull(layer * 4 + c)
-                    buf.put(if (a == null) 0 else (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte())
-                }
-                buf.rewind()
+                val bytes = ByteArray(n * n * 4)
+                for (c in 0..3) res.getOrNull(layer * 4 + c)?.let { a -> if (a.size == n * n) for (k in a.indices) bytes[k * 4 + c] = (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() }
+                val buf = java.nio.ByteBuffer.allocateDirect(bytes.size); buf.put(bytes); buf.rewind()
                 var tex = if (layer == 0) liveTex else liveTex2
                 if (tex == 0) {
                     val ids = IntArray(1)
@@ -465,7 +475,7 @@ internal class CineGradeShaderProgram(
             ensureCurves(p.curves)
             val masks = p.masks.filter { it.active }.take(MAX_MASKS)
             val maxBlur = masks.maxOfOrNull { (-it.sharpness).coerceAtLeast(0f) } ?: 0f
-            val liveSlots = aiGuard("masks") { ensureLive(masks, inputTexId) }
+            val liveSlots = aiGuard("masks") { ensureLive(masks, inputTexId, presentationTimeUs) }
             val raster = ensureRasters(masks)
             // A blurred-outside AI mask (Cinematic focus): blur only the background, so the sharp
             // subject never bleeds into it as a halo.
@@ -487,7 +497,7 @@ internal class CineGradeShaderProgram(
                 depthAt(p.rackAx, p.rackAy) * (1f - e) + depthAt(p.rackBx, p.rackBy) * e
             } else p.depthFocus
             val rackBlur = if (racking) maxOf(p.depthBlur, 0.45f) else p.depthBlur
-            val skyTex = if (p.skyType > 0 || p.night > 0.001f || p.storm > 0.001f || p.lightning > 0.001f) aiGuard("sky") { ensureSky(inputTexId) } else 0
+            val skyTex = if (p.skyType > 0 || p.night > 0.001f || p.storm > 0.001f || p.lightning > 0.001f) aiGuard("sky") { ensureSky(inputTexId, presentationTimeUs) } else 0
             val skyImg = if (p.skyType == 6) ensureSkyImage(p.skyImage) else 0
             val dBlur = if (depthTex != 0) rackBlur.coerceIn(0f, 1f) else 0f
             val soft = lens.soft * 0.3f
@@ -517,6 +527,7 @@ internal class CineGradeShaderProgram(
             val anyLive = liveSlots.any { it } && liveTex != 0
             f("uBlurPm", if (pm != null && blurTex != 0) 1f else 0f)
             f("uRasterOn", if (raster || anyLive) 1f else 0f)
+            f("uRasterTx", 1f / (if (anyLive) liveN else RASTER_SIZE))
             samp("uMaskTex", if (raster) rasterTex[0] else curveTex, 6)
             samp("uMaskTex2", if (raster) rasterTex[1] else curveTex, 7)
             samp("uLiveTex", if (anyLive) liveTex else curveTex, 8)
@@ -852,9 +863,9 @@ internal class CineGradeShaderProgram(
         val h = (height shr i).coerceAtLeast(1)
         if (pyrTex[i] != 0 && pyrW[i] == w && pyrH[i] == h) return
         if (pyrTex[i] != 0) { GlUtil.deleteFbo(pyrFbo[i]); GlUtil.deleteTexture(pyrTex[i]) }
-        // Float render targets only in HDR (SDR runs on a context where rendering to RGBA16F fails);
-        // SDR stores the blur gamma-encoded in 8-bit instead (see uEnc / uBlurEnc).
-        pyrTex[i] = GlUtil.createTexture(w, h, /* useHighPrecisionColorComponents= */ useHdr)
+        // Float render targets in HDR and in the 16-bit export; the SDR preview stores the blur gamma-encoded
+        // in 8-bit instead (see uEnc / uBlurEnc), and the 16-bit export keeps that encoding.
+        pyrTex[i] = GlUtil.createTexture(w, h, /* useHighPrecisionColorComponents= */ highPrecision)
         pyrFbo[i] = GlUtil.createFboForTexture(pyrTex[i])
         pyrW[i] = w
         pyrH[i] = h
@@ -863,7 +874,7 @@ internal class CineGradeShaderProgram(
     private fun ensureTmp(w: Int, h: Int) {
         if (tmpTex != 0 && tmpW == w && tmpH == h) return
         if (tmpTex != 0) { GlUtil.deleteFbo(tmpFbo); GlUtil.deleteTexture(tmpTex) }
-        tmpTex = GlUtil.createTexture(w, h, useHdr)
+        tmpTex = GlUtil.createTexture(w, h, highPrecision)
         tmpFbo = GlUtil.createFboForTexture(tmpTex)
         tmpW = w
         tmpH = h
@@ -1159,6 +1170,7 @@ internal class CineGradeShaderProgram(
 
     override fun release() {
         super.release()
+        live?.close(); skyLive?.close()
         runCatching { for (t in rasterTex) if (t != 0) GlUtil.deleteTexture(t) }
         runCatching { if (liveTex2 != 0) GlUtil.deleteTexture(liveTex2) }
         runCatching { for (t in intArrayOf(depthTex, skyTex, skyImgTex)) if (t != 0) GlUtil.deleteTexture(t) }
@@ -1528,6 +1540,7 @@ uniform vec4 uLiveSel2;
 uniform vec4 uMSharp;
 uniform vec4 uMBlur;
 uniform float uBlurPm;
+uniform float uRasterTx;       // one mask texel
 uniform vec3 uMatchMul;   // colour match (OKLab gain / offset) and its strength
 uniform vec3 uMatchAdd;
 uniform float uMatchAmt;
@@ -1853,10 +1866,36 @@ float shapeW(vec4 A, float rot, float f, float round, float t, vec2 uv, vec3 d, 
     float grey = smoothstep(0.50, 0.82, hsv.z) * (1.0 - smoothstep(0.12, 0.32, hsv.y));
     w = smoothstep(-len, len, q.y) * max(blue, grey);
   } else { // raster (AI subject / object / people / sky, brush): feather widens the soft edge
-    float k = 0.5 - f * 0.45;
-    w = smoothstep(clamp(k - 0.05 - f * 0.4, 0.0, 1.0), clamp(k + 0.05 + f * 0.4, 0.0, 1.0), r);
+    // Near-linear at feather 0, so hair and motion blur keep their real transparency.
+    float k = 0.5 - f * 0.4;
+    float hw = 0.4 + f * 0.1;
+    w = smoothstep(max(k - hw, 0.0), min(k + hw, 1.0), r);
   }
   return w;
+}
+
+vec4 rasterAt(vec2 st) {
+  vec4 r = texture2D(uMaskTex, st);
+  if (dot(uLiveSel, uLiveSel) > 0.0) r = mix(r, texture2D(uLiveTex, st), uLiveSel);
+  return r;
+}
+vec3 guideAt(vec2 uv) { vec3 c = max(texture2D(uTexSampler, uv).rgb, 0.0); return uHdr > 0.5 ? sqrt(c / uHdrWhite) : c; }
+// Mask edges at full picture resolution: around an edge, neighbours of the same colour vote (4K / 200 MP safe).
+vec4 rasterFine(vec2 uv, vec2 st) {
+  vec4 r0 = rasterAt(st);
+  vec4 e = step(vec4(0.03), r0) * step(r0, vec4(0.97));
+  if (dot(e, vec4(1.0)) < 0.5) return r0;
+  vec3 c0 = guideAt(uv);
+  vec4 s = vec4(0.0);
+  float ws = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 o = vec2(float(i), float(j)) * uRasterTx * 0.7;
+    vec3 d = guideAt(uv + vec2(o.x, -o.y)) - c0;
+    float w = exp(-dot(d, d) * 70.0) * exp(-float(i * i + j * j) * 0.2);
+    s += rasterAt(st + o) * w;
+    ws += w;
+  }
+  return mix(r0, s / max(ws, 1e-5), e);
 }
 
 // Colour range: F = (tolerance (0 = off), hue, saturation, -)
@@ -2317,9 +2356,8 @@ void main() {
     vec4 R2 = vec4(0.0);
     if (uRasterOn > 0.5) {
       vec2 st = vec2(uv.x, 1.0 - uv.y);
-      R = texture2D(uMaskTex, st);
+      R = rasterFine(uv, st);
       R2 = texture2D(uMaskTex2, st);
-      if (dot(uLiveSel, uLiveSel) > 0.0) R = mix(R, texture2D(uLiveTex, st), uLiveSel);
       if (dot(uLiveSel2, uLiveSel2) > 0.0) R2 = mix(R2, texture2D(uLiveTex2, st), uLiveSel2);
     }
     W.x = maskW(uMA0, uMB0, uMC0, uMF0, R.x, uMPA0, uMPB0, uMPC0, R2.x, uv, d);

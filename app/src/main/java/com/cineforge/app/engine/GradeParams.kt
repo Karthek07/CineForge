@@ -233,6 +233,8 @@ class ParamsHolder {
 
     /** Keyframes, transform and timing of every clip, by clip id. */
     @Volatile var anim: Map<String, ClipAnim> = emptyMap()
+    /** Boxes of tapped objects (Mask.track file → box in every frame). */
+    @Volatile var objTracks: Map<String, BoxTrack> = emptyMap()
 
     fun paramsFor(clipId: String?): GradeParams = clipId?.let { clipParams[it] } ?: params
 
@@ -293,6 +295,23 @@ class ParamsHolder {
         return floatArrayOf(px / a.canvasW, py / a.canvasH, hPx / a.canvasH)
     }
 
+    /** The tracked box as x0, y0, x1, y1 (frame fractions) at [compUs], or null. */
+    fun rectInFrame(clipId: String, box: BoxTrack, compUs: Long): FloatArray? {
+        val a = anim[clipId] ?: return null
+        val i = box.indexAt(a.timing.sourceUs(compUs))
+        if (i < 0) return null
+        val m = mappingAt(clipId, compUs) ?: return null
+        val sw = a.srcW * transformAt(clipId, compUs).squeeze.coerceIn(1f, 2.5f)
+        var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE
+        for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1)) {
+            val o = m.toOutput(((box.cx[i] + sx * box.w[i] / 2f) * sw).toDouble(), ((box.cy[i] + sy * box.h[i] / 2f) * a.srcH).toDouble())
+            val x = o[0].toFloat() / a.canvasW; val y = o[1].toFloat() / a.canvasH
+            if (!x.isFinite() || !y.isFinite()) return null
+            x0 = minOf(x0, x); x1 = maxOf(x1, x); y0 = minOf(y0, y); y1 = maxOf(y1, y)
+        }
+        return floatArrayOf(x0, y0, x1, y1)
+    }
+
     /** Current size factor of a tracked mask (1 when it doesn't follow size). */
     fun trackScale(clipId: String, maskId: String, compUs: Long): Float {
         val a = anim[clipId] ?: return 1f
@@ -333,6 +352,7 @@ class ParamsHolder {
         it.params = params
         it.clipParams = clipParams
         it.anim = anim
+        it.objTracks = objTracks
         it.lut = lut
         it.clipTransfer = clipTransfer
         it.clipMatch = clipMatch
