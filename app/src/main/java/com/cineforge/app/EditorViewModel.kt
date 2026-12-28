@@ -277,7 +277,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var quality by mutableStateOf(ExportQuality.MAX)
     var keepHdr by mutableStateOf(true)
     /** HDR also when standard clips or photos are in the film. */
-    var mixHdr by mutableStateOf(false)
+    var mixHdr by mutableStateOf(true)
     /** 0 = same as the footage; else 24 / 25 / 30 / 50 / 60. */
     var exportFpsChoice by mutableIntStateOf(0)
     /** false = HEVC (best quality per MB, HDR), true = H.264 (plays everywhere, SDR). */

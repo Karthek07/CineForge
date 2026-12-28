@@ -729,4 +729,19 @@ All five steps are built: 1 quality + selection (v9.2.x), 2 pro timeline (v9.4.0
 - **HDR mix (beta, off by default)** (`engine/HdrMix.kt`, `assets/hdr`): standard clips / photos in an HDR film ride on a black HDR carrier; `PictureEffect` draws the picture. Falls back to standard video if the export fails. The emulator has no HDR: only the carrier logic was tested (in standard video). NOT tested on a real phone. Slow motion is not smoothed on carried clips.
 - Tests: `NewTest` (a words, b place, c 3D photo, d templates, e sounds, f upscale, g carrier, z screens).
 - Checked on the emulator: WorkflowTest 38/38, SceneTest 9/9, NewTest a to f, h, i. The restart of a stuck export is tested (`testStall`, h_restart).
-- STILL OPEN: (1) TimelineTest a_editsRender: "gap" / "forward" exports still sometimes hang on the emulator with every thread idle (raw Transformer, no restart in the test). Cause not proven; seen since v9.3.2. (2) NewTest g_carrier: a video that follows a photo on carriers came out BLACK (twice); video first or second without a photo is fine. Cause unknown, so HDR mix stays beta and off. Ask the owner how it looks on his phone.
+- STILL OPEN then: (1) TimelineTest a_editsRender: "gap" / "forward" exports still sometimes hang on the emulator with every thread idle (raw Transformer, no restart in the test). Cause not proven; seen since v9.3.2. (2) NewTest g_carrier: a video that follows a photo on carriers came out BLACK (twice); video first or second without a photo is fine. Cause unknown, so HDR mix stays beta and off. Ask the owner how it looks on his phone.
+
+## v9.7.0 (versionCode 109): every kind of video
+
+The owner films with several phones and camera apps and wants everything to work: think in FORMATS, not cameras.
+
+- **HDR10 white was ten times too dark**: Media3 1.11 hands over PQ scaled x10 (1.0 = 1000 nits, `scaleHdrLuminance`). `HdrColor.white()` is now 0.203 for PQ, 0.265 for HLG, and Log input undoes the right scale.
+- **`engine/HdrColor.kt`**: one GLSL `intoFilm()` for every second picture (overlay, transition, new place, HDR mix): SDR / HLG / PQ into an SDR or HDR film, same maths as Media3. Before, HDR overlays were drawn flat and SDR ones oversaturated in HDR films. Checked numerically against the reference formulas.
+- **HLG + HDR10 in one film**: `HdrMatch` brings the odd one to the kind of the first HDR clip.
+- **HDR mix black shots, solved**: `VideoSource` now copies each decoder frame once into its own texture (10-bit for 10-bit video). Drawing the external texture again without a new frame gave black on the emulator. HDR mix is now ON by default (still marked beta, switch on the Export sheet).
+- **ProRes** (`engine/ProRes.kt`, `engine/Mov.kt`, `engine/MediaImport.kt`): own decoder, 422 Proxy to HQ and 4444, progressive and interlaced; within 1/1023 of FFmpeg. On import it becomes a near-lossless HEVC copy (10-bit when the phone has a P010 encoder) in `filesDir/imports`. ProRes RAW and other unknown kinds get a plain message.
+- **Sound**: 8 / 16 / 24 / 32 bit and float, any byte order (`engine/Pcm.kt`, `Mov.sound`). Files whose sound the phone can't see are re-wrapped: picture copied untouched, sound to AAC 320.
+- `VideoFrames.openDecoder` asks for a decoder that knows the profile (10 bit).
+- Log: D-Log and Canon Log 3 added. D-Log M has no published curve (import DJI's LUT).
+- Tests: `FormatTest` (a ProRes + 24-bit, c carried order). b_hdrKinds can't run on the emulator: its graphics crash on 10-bit video. So real HDR output is NOT tested on any device; ask the owner.
+
