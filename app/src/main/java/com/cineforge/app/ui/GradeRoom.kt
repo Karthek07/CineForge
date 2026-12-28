@@ -60,16 +60,17 @@ import kotlin.math.sin
 
 /** Tests: opens this tab. */
 internal var gradeTab by androidx.compose.runtime.mutableStateOf<Int?>(null)
+/** The open tab (the panel is as tall as it needs). */
+internal var gradeRoomTab by mutableIntStateOf(0)
 
 /** The colour room: four wheels, HDR zones, skin tones and curves behind one row of tabs. */
 @Composable
 fun GradeRoom(vm: EditorViewModel) {
-    var picked by rememberSaveable { mutableIntStateOf(0) }
-    val tab = gradeTab ?: picked
+    val tab = gradeTab ?: gradeRoomTab
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1A1A)).padding(3.dp)) {
             listOf("Wheels", "HDR zones", "Skin", "Curves").forEachIndexed { i, n ->
-                Box(Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(11.dp)).background(if (tab == i) White else Color.Transparent).clickable { picked = i }, contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(11.dp)).background(if (tab == i) White else Color.Transparent).clickable { gradeRoomTab = i }, contentAlignment = Alignment.Center) {
                     Text(n, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (tab == i) Bg else Muted, maxLines = 1)
                 }
             }
@@ -83,15 +84,25 @@ fun GradeRoom(vm: EditorViewModel) {
 @Composable
 private fun WheelsTab(vm: EditorViewModel) {
     val p = vm.params
+    var wheel by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.panelScroll().padding(bottom = 12.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BigWheel("Lift", "shadows", p.lift, Modifier.weight(1f)) { vm.update(vm.params.copy(lift = it)) }
-            BigWheel("Gamma", "mids", p.gamma, Modifier.weight(1f)) { vm.update(vm.params.copy(gamma = it)) }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BigWheel("Gain", "highlights", p.gain, Modifier.weight(1f)) { vm.update(vm.params.copy(gain = it)) }
-            BigWheel("Offset", "everything", p.offset, Modifier.weight(1f)) { vm.update(vm.params.copy(offset = it)) }
+        // One wheel at a time, so the picture has room.
+        val all = listOf(p.lift, p.gamma, p.gain, p.offset); val names = listOf("Lift", "Gamma", "Gain", "Offset"); val what = listOf("shadows", "mids", "highlights", "everything")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(180.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.width(116.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                names.forEachIndexed { i, n ->
+                    Row(Modifier.fillMaxWidth().height(38.dp).clip(RoundedCornerShape(12.dp)).background(if (wheel == i) White else Color.Transparent).clickable { wheel = i }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(n, fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = if (wheel == i) Bg else White)
+                            Text(what[i], fontSize = 10.sp, lineHeight = 12.sp, color = if (wheel == i) Color(0xFF555555) else Dim)
+                        }
+                        if (all[i].any { it != 0f }) Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (wheel == i) Bg else White))
+                    }
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                androidx.compose.runtime.key(wheel) { BigWheel(names[wheel], all[wheel]) { v -> val q = vm.params; vm.update(when (wheel) { 0 -> q.copy(lift = v); 1 -> q.copy(gamma = v); 2 -> q.copy(gain = v); else -> q.copy(offset = v) }) } }
+            }
         }
         ValueSlider("Contrast", "%+d".format((p.contrast * 100).roundToInt()), p.contrast, -1f..1f, trailing = { KeyControls(vm, "contrast") }) { vm.update(vm.params.copy(contrast = it)) }
         ValueSlider("Saturation", "%+d".format((p.saturation * 100).roundToInt()), p.saturation, -1f..1f, trailing = { KeyControls(vm, "saturation") }) { vm.update(vm.params.copy(saturation = it)) }
@@ -104,17 +115,15 @@ private fun WheelsTab(vm: EditorViewModel) {
  * speed for fine work; dragging the ring turns the brightness. [v] = r, g, b, master.
  */
 @Composable
-private fun BigWheel(name: String, what: String, v: List<Float>, modifier: Modifier, onChange: (List<Float>) -> Unit) {
+private fun BigWheel(name: String, v: List<Float>, onChange: (List<Float>) -> Unit) {
     val cur by rememberUpdatedState(v)
     val send by rememberUpdatedState(onChange)
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, fontSize = 12.sp, lineHeight = 15.sp, color = White, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(5.dp))
-            Text(what, fontSize = 10.sp, lineHeight = 15.sp, color = Dim)
-        }
+    var mine by remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (mine) androidx.compose.runtime.SideEffect { Adjusting.show(name, "%+.2f   R%+.2f G%+.2f B%+.2f".format(v[3], v[0], v[1], v[2]), -1f) }
+    DisposableEffect(Unit) { onDispose { if (mine) Adjusting.on = false } }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         val last = remember { longArrayOf(0L, 0L) }
-        Canvas(Modifier.padding(top = 4.dp).width(124.dp).aspectRatio(1f).pointerInput(Unit) {
+        Canvas(Modifier.width(158.dp).aspectRatio(1f).pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(); down.consume()
                 val c = Offset(size.width / 2f, size.height / 2f); val r = size.width / 2f; val inner = r - 17.dp.toPx()
@@ -122,12 +131,13 @@ private fun BigWheel(name: String, what: String, v: List<Float>, modifier: Modif
                 val slot = if (ring) 1 else 0
                 if (down.uptimeMillis - last[slot] < 320) { last[slot] = 0; send(if (ring) cur.take(3) + 0f else listOf(0f, 0f, 0f, cur[3])) } else last[slot] = down.uptimeMillis
                 var puck = rgbToPuck(cur[0], cur[1], cur[2]); var m = cur[3]; var was = down.position; var far = 0f
-                while (true) {
+                try { while (true) {
                     val e = awaitPointerEvent(); val ch = e.changes.firstOrNull { it.id == down.id } ?: break
                     if (!ch.pressed) break
                     ch.consume()
                     val d = ch.position - was; far += d.getDistance()
                     if (far < 3.dp.toPx()) continue
+                    if (!mine) { mine = true; Adjusting.on = true }
                     if (ring) {
                         var a = atan2(ch.position.y - c.y, ch.position.x - c.x) - atan2(was.y - c.y, was.x - c.x)
                         if (a > PI) a -= (2 * PI).toFloat() else if (a < -PI) a += (2 * PI).toFloat()
@@ -140,7 +150,7 @@ private fun BigWheel(name: String, what: String, v: List<Float>, modifier: Modif
                         send(listOf(x, y, z, cur[3]))
                     }
                     was = ch.position
-                }
+                } } finally { if (mine) { mine = false; Adjusting.on = false } }
             }
         }) {
             val r = size.width / 2; val c = Offset(r, r); val rr = r - 5.dp.toPx(); val inner = r - 17.dp.toPx()

@@ -201,9 +201,10 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
             val t = tool
             when {
                 showSave -> SavePanel(vm, src) { showSave = false }
-                looks -> PanelShell("Looks", null, { looks = false }) { PhotoLooksPanel(vm, thumb) }
+                looks -> PanelShell("Looks", { resetTool(vm, Tool.PRESETS) }, { looks = false }) { PhotoLooksPanel(vm, thumb) }
                 t != null -> {
-                    val reset: () -> Unit = { resetTool(vm, t) }
+                    val opened = remember(t, vm.project?.id) { vm.project }
+                    val reset: () -> Unit = { resetTool(vm, t, opened) }
                     val done = { tool = null }
                     when (t) {
                         Tool.FILTERS -> PanelShell("Film & LUTs", reset, done) { FiltersPanel(vm, thumb) }
@@ -215,16 +216,16 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Tool.EFFECTS -> PanelShell("Effects", reset, done) { ParamStrip(vm, EFFECT_PARAMS) }
                         Tool.LENS -> PanelShell("Lens", reset, done) { ParamStrip(vm, LENS_PARAMS) }
                         Tool.CINEMA -> PanelShell("Cinema bars", reset, done) { PhotoBarsPanel(vm) }
-                        Tool.FOCUS -> PanelShell("Cinematic focus", null, done) { FocusPanel(vm) }
+                        Tool.FOCUS -> PanelShell("Cinematic focus", reset, done) { FocusPanel(vm) }
                         Tool.NIGHT -> PanelShell("Day for night", reset, done) { DayForNightPanel(vm) }
                         Tool.RAYS -> PanelShell("God rays", reset, done) { GodRaysPanel(vm) }
                         Tool.HAZE -> PanelShell("Blade Runner haze", reset, done) { HazePanel(vm) }
-                        Tool.GOLDEN -> PanelShell("Golden hour", null, done) { GoldenHourPanel(vm) }
+                        Tool.GOLDEN -> PanelShell("Golden hour", reset, done) { GoldenHourPanel(vm) }
                         Tool.TILT -> PanelShell("Miniature", reset, done) { TiltShiftPanel(vm) }
                         Tool.POV -> PanelShell("POV looks", reset, done) { PovPanel(vm) }
                         Tool.FILMGATE -> PanelShell("Film gate", reset, done) { FilmGatePanel(vm) }
                         Tool.CROP -> PanelShell("Crop & rotate", { vm.setPhotoTransform(com.cineforge.app.engine.ClipTransform()) }, done) { PhotoCropPanel(vm, src) }
-                        Tool.MASKS -> PanelShell("Masks", null, { vm.brushEnd(); vm.colorPickMask = null; vm.cancelObjectPick(); tool = null }) { MasksPanel(vm) }
+                        Tool.MASKS -> PanelShell("Masks", reset, { vm.brushEnd(); vm.colorPickMask = null; vm.cancelObjectPick(); tool = null }) { MasksPanel(vm) }
                         else -> tool = null
                     }
                 }

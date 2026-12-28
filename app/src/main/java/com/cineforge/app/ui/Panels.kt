@@ -182,89 +182,92 @@ fun toolKeyIds(tool: Tool): List<String> = when (tool) {
     else -> emptyList()
 }
 
-fun resetTool(vm: EditorViewModel, tool: Tool) {
+/**
+ * Reset of a tool: everything it can set goes back to normal, for the selected clip or (nothing selected) the film and
+ * all clips, keyframes included. Tools that make things (titles, trailers, auto-edits …) go back to how the film was
+ * when the tool was opened ([opened]). Always one undo step, and it says what happened.
+ */
+fun resetTool(vm: EditorViewModel, tool: Tool, opened: com.cineforge.app.model.Project? = null) {
+    val before = vm.project ?: return
     val d = GradeParams()
-    toolKeyIds(tool).takeIf { it.isNotEmpty() }?.let { vm.dropKeys(it) }
-    if (tool == Tool.TRANSFORM) { vm.resetTransform(); return }
-    if (tool == Tool.CROP) { vm.resetCrop(); return }
-    if (tool == Tool.REFRAME) { vm.resetTransform(); return }
-    if (tool == Tool.TEMPLATES) return
-    vm.selectedOverlay?.let { o ->
-        when (tool) {
-            Tool.OVERLAY -> { vm.updateOverlay(o.id) { it.copy(blend = 0, anim = com.cineforge.app.model.OverlayAnim()) }; vm.updateTransform(vm.transformOf(o.clip).copy(opacity = 1f)); return }
-            Tool.KEY -> { vm.updateOverlay(o.id) { it.copy(key = null) }; return }
-            Tool.SHAPE -> { vm.updateOverlay(o.id) { it.copy(shape = com.cineforge.app.model.OverlayShape()) }; return }
-            Tool.SCENE -> { vm.updateOverlay(o.id) { it.copy(people = 0, backdrop = 0f, wrap = 0f, cast = 0f, castLen = -0.35f, castDir = 0.5f) }; return }
-            else -> Unit
-        }
-    }
-    if (tool == Tool.KEYFRAMES) {
-        vm.selectedClip?.let { c -> vm.lanes(c).map { it.id }.takeIf { it.isNotEmpty() }?.let { vm.clearKeys(*it.toTypedArray()) } }
-        return
-    }
-    val p = vm.params
+    fun g(f: (GradeParams) -> GradeParams) = vm.eachGrade(reset = true, f = f)
+    fun back() { if (opened != null && opened.id == before.id && opened !== before) vm.revertTo(opened) }
+    val o = vm.selectedOverlay
     when (tool) {
-        Tool.FILTERS -> {
-            vm.update(p.copy(look = 0, lookAmount = 1f, lutAmount = 1f))
-            vm.removeLut()
-        }
-        Tool.ADJUST -> vm.update(ADJUST_PARAMS.fold(p) { acc, def -> def.set(acc, def.default) })
-        Tool.EFFECTS -> vm.update(EFFECT_PARAMS.fold(p) { acc, def -> def.set(acc, def.default) })
-        Tool.LENS -> vm.update(LENS_PARAMS.fold(p) { acc, def -> def.set(acc, def.default) })
-        Tool.HSL -> vm.update(p.copy(hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))
-        Tool.WHEELS -> vm.update(
-            p.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, zoneExp = d.zoneExp, zoneSat = d.zoneSat, zoneWarm = d.zoneWarm,
-                skinLine = 0f, skinHue = 0f, skinSat = 0f, skinLum = 0f, skinKey = emptyList(), skinRange = d.skinRange, skinPeople = false, curves = d.curves)
-        )
-        Tool.CINEMA -> vm.update(p.copy(bars = 0f))
-        Tool.FOCUS -> vm.clearCinematicFocus()
-        Tool.AUTOEDIT -> Unit
-        Tool.MATCH -> vm.clearMatch()
-        Tool.SCOPES, Tool.TITLES, Tool.TRAILER_SFX, Tool.TRAILER, Tool.MULTICAM -> Unit
-        Tool.SKY -> vm.update(p.copy(skyType = 0))
-        Tool.FILM_MOTION -> vm.setFilmMotion(0, false)
-        Tool.LOOK_STILL -> vm.update(p.copy(lookMatch = null))
-        Tool.FREEZE, Tool.REMOVE, Tool.AUTOGRADE, Tool.MOVIE, Tool.SHOTS, Tool.REFRAME_AI -> Unit
-        Tool.DENOISE -> vm.setDenoise(vm.selectedClip?.id, 0f)
-        Tool.RELIGHT -> vm.update(p.copy(relight = 0f, rimLight = 0f))
-        Tool.SKIN -> vm.update(p.copy(skinSmooth = 0f, skinEven = 0f))
-        Tool.DEPTH -> vm.update(p.copy(depthFog = 0f, depthBlur = 0f, parX = 0f, parY = 0f, dolly = 0f))
-        Tool.NIGHT -> vm.update(p.copy(night = 0f, nightMoon = 0.6f))
-        Tool.RAYS -> vm.update(p.copy(rays = 0f, rayX = -1f, rayLen = 0.55f, rayWarm = 0.6f))
-        Tool.LENSES -> vm.update(p.copy(lensType = 0, lensAmt = 1f))
-        Tool.RACK, Tool.VERTIGO, Tool.BULLET, Tool.MATRIX, Tool.CINEMAGRAPH, Tool.TWINS, Tool.GOLDEN -> {}
-        Tool.DIOPTER -> vm.update(p.copy(diopter = false, diopterAngle = 0f))
-        Tool.STORM -> vm.update(p.copy(storm = 0f, lightning = 0f))
-        Tool.HAZE -> vm.update(p.copy(haze = 0f, neon = 0f, hazeTint = 0f))
-        Tool.LENS_RAIN -> vm.update(p.copy(lensRain = 0f))
-        Tool.SHAKE -> vm.update(p.copy(shake = 0f, shakeType = 0))
-        Tool.FILMGATE -> vm.update(p.copy(filmGate = 0, filmDamage = 0f))
-        Tool.POV -> vm.update(p.copy(pov = 0, povAmt = 1f))
-        Tool.TILT -> vm.update(p.copy(tilt = 0f, tiltY = 0.55f, tiltWidth = 0.12f))
-        Tool.LETTERBOX, Tool.DESQUEEZE, Tool.HYPERLAPSE, Tool.TRACKED_TITLE, Tool.DIALOGUE, Tool.ROOM, Tool.MUSICFIT, Tool.MASTER, Tool.SELFTEST, Tool.EXPLOSION, Tool.POWERS, Tool.CAPTIONS, Tool.SCRIPT, Tool.PHOTO3D, Tool.MOVIESOUND, Tool.UPSCALE -> {}
-        Tool.PLACE -> vm.updatePlace { com.cineforge.app.model.NewPlace() }
-        Tool.VFX -> vm.update(p.copy(vfxType = 0, vfx2Type = 0))
-        Tool.FLARES -> vm.update(p.copy(anamorphic = 0f, flareType = 0, flareFollow = false))
-        Tool.ATMOSPHERE -> vm.update(p.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f))
-        Tool.PRIMARIES -> vm.update(p.copy(shadowHue = d.shadowHue, shadowAmt = 0f, midHue = d.midHue, midAmt = 0f, highHue = d.highHue, highAmt = 0f, printer = d.printer, lumSat = d.lumSat,
-            hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum))
-        Tool.FILM -> vm.update(p.copy(lutId = d.lutId, lutAmount = d.lutAmount, grain = 0f, grainSize = d.grainSize, halation = 0f, bloom = 0f,
-            fade = 0f, mist = 0f, weave = 0f, flicker = 0f, lightStreaks = 0f, anamorphic = 0f, bars = 0f))
-        Tool.CURVES -> vm.update(p.copy(curves = d.curves))
-        Tool.MASKS -> { vm.update(p.copy(masks = emptyList())); vm.selectMask(null) }
+        Tool.TRANSFORM, Tool.REFRAME -> vm.resetTransform()
+        Tool.CROP -> vm.resetCrop()
+        Tool.TEMPLATES -> vm.resetTemplates()
         Tool.PRESETS -> vm.resetAll()
+        Tool.OVERLAY -> if (o != null) { vm.updateOverlay(o.id) { it.copy(blend = 0, anim = com.cineforge.app.model.OverlayAnim()) }; vm.selectedOverlay?.let { vm.updateTransform(vm.transformOf(it.clip).copy(opacity = 1f)) } }
+        Tool.KEY -> if (o != null) vm.updateOverlay(o.id) { it.copy(key = null) }
+        Tool.SHAPE -> if (o != null) vm.updateOverlay(o.id) { it.copy(shape = com.cineforge.app.model.OverlayShape()) }
+        Tool.SCENE -> if (o != null) vm.updateOverlay(o.id) { it.copy(people = 0, backdrop = 0f, wrap = 0f, cast = 0f, castLen = -0.35f, castDir = 0.5f) }
+        Tool.KEYFRAMES -> vm.selectedClip?.let { c -> vm.lanes(c).map { it.id }.takeIf { it.isNotEmpty() }?.let { vm.clearKeys(*it.toTypedArray()) } }
+        // The film look, the phone's own look and an imported .cube file; the Log conversion of the camera stays.
+        Tool.FILTERS -> vm.eachGrade(reset = true, dropCube = true) { it.copy(look = 0, lookAmount = 1f, lutId = null, lutAmount = 1f) }
+        Tool.ADJUST -> g { ADJUST_PARAMS.fold(it) { acc, def -> def.set(acc, def.default) } }
+        Tool.EFFECTS -> g { EFFECT_PARAMS.fold(it) { acc, def -> def.set(acc, def.default) } }
+        Tool.LENS -> g { LENS_PARAMS.fold(it) { acc, def -> def.set(acc, def.default) } }
+        Tool.HSL -> g { it.copy(hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum) }
+        Tool.WHEELS -> g { it.copy(lift = d.lift, gamma = d.gamma, gain = d.gain, offset = d.offset, zoneExp = d.zoneExp, zoneSat = d.zoneSat, zoneWarm = d.zoneWarm,
+            skinLine = 0f, skinHue = 0f, skinSat = 0f, skinLum = 0f, skinKey = emptyList(), skinRange = d.skinRange, skinPeople = false, curves = d.curves, contrast = 0f, saturation = 0f) }
+        Tool.CURVES -> g { it.copy(curves = d.curves) }
+        Tool.PRIMARIES -> g { it.copy(shadowHue = d.shadowHue, shadowAmt = 0f, midHue = d.midHue, midAmt = 0f, highHue = d.highHue, highAmt = 0f, printer = d.printer, lumSat = d.lumSat,
+            hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum) }
+        Tool.FILM -> g { it.copy(lutId = null, lutAmount = 1f, grain = 0f, grainSize = d.grainSize, halation = 0f, bloom = 0f, fade = 0f, mist = 0f, weave = 0f, flicker = 0f, lightStreaks = 0f, anamorphic = 0f, bars = 0f) }
+        Tool.MASKS -> { g { it.copy(masks = emptyList()) }; vm.selectMask(null) }
+        Tool.CINEMA, Tool.LETTERBOX -> g { it.copy(bars = 0f, barsAmt = 1f) }
+        Tool.SKY -> g { it.copy(skyType = 0, skyAmt = d.skyAmt, skyRelight = d.skyRelight) }
+        Tool.LOOK_STILL -> g { it.copy(lookMatch = null) }
+        Tool.RELIGHT -> g { it.copy(relight = 0f, rimLight = 0f, relightAz = d.relightAz, relightEl = d.relightEl, relightWarm = d.relightWarm) }
+        Tool.SKIN -> g { it.copy(skinSmooth = 0f, skinEven = 0f) }
+        Tool.DEPTH -> g { it.copy(depthFog = 0f, depthBlur = 0f, depthFocus = d.depthFocus, parX = 0f, parY = 0f, dolly = 0f) }
+        Tool.RACK -> g { it.copy(rackAx = -1f, rackBx = -1f, rackT = 0f) }
+        Tool.VERTIGO -> g { it.copy(vertigo = 0f, vertMax = 0f) }
+        Tool.NIGHT -> g { it.copy(night = 0f, nightMoon = 0.6f) }
+        Tool.RAYS -> g { it.copy(rays = 0f, rayX = -1f, rayLen = 0.55f, rayWarm = 0.6f) }
+        Tool.LENSES -> g { it.copy(lensType = 0, lensAmt = 1f) }
+        Tool.DIOPTER -> g { it.copy(diopter = false, diopterAngle = 0f) }
+        Tool.STORM -> g { it.copy(storm = 0f, lightning = 0f) }
+        Tool.HAZE -> g { it.copy(haze = 0f, neon = 0f, hazeTint = 0f) }
+        Tool.LENS_RAIN -> g { it.copy(lensRain = 0f) }
+        Tool.SHAKE -> g { it.copy(shake = 0f, shakeType = 0) }
+        Tool.FILMGATE -> g { it.copy(filmGate = 0, filmDamage = 0f) }
+        Tool.POV -> g { it.copy(pov = 0, povAmt = 1f) }
+        Tool.TILT -> g { it.copy(tilt = 0f, tiltY = 0.55f, tiltWidth = 0.12f) }
+        Tool.VFX -> g { it.copy(vfxType = 0, vfx2Type = 0) }
+        Tool.FLARES -> g { it.copy(anamorphic = 0f, flareType = 0, flareFollow = false) }
+        Tool.ATMOSPHERE -> g { it.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f) }
+        Tool.GOLDEN -> g { it.copy(relight = 0f, rimLight = 0f, relightAz = d.relightAz, relightEl = d.relightEl, relightWarm = d.relightWarm, temperature = 0f, highAmt = 0f, shadowAmt = 0f,
+            bloom = 0f, halation = 0f, rays = 0f, skyType = if (it.skyType == 1) 0 else it.skyType) }
+        Tool.FOCUS -> vm.clearCinematicFocus()
+        Tool.MATCH -> if (vm.hasMatch) vm.clearMatch() else back()
+        Tool.SCOPES -> { vm.endCompare(); vm.pickScope(ScopeMode.OFF); vm.note("Scopes are off."); return }
+        Tool.FILM_MOTION -> vm.setFilmMotion(0, false)
+        Tool.DENOISE -> vm.setDenoise(vm.selectedClip?.id, 0f)
+        Tool.DESQUEEZE -> vm.setSqueeze(1f)
+        Tool.MASTER -> if (before.master?.on == true) vm.masterOff()
+        Tool.POWERS -> if (vm.powerClipInfo != null) vm.clearPowers() else back()
+        Tool.CAPTIONS -> if (vm.captionCount > 0) vm.removeCaptions() else back()
+        Tool.MOVIESOUND -> if (vm.filmSounds > 0) vm.removeFilmSounds() else back()
+        Tool.PHOTO3D -> if (vm.cam3dClip?.cam3d != null) vm.setCam3D(-1, 0f) else back()
+        Tool.PLACE -> if (vm.placeOverlay != null) vm.updatePlace { com.cineforge.app.model.NewPlace() } else back()
         Tool.CLIP_TRIM -> vm.selectedClip?.let { vm.setClipTrim(it.id, 0L, if (it.isImage) 3000L else it.sourceDurationMs) }
-        Tool.CLIP_SPEED -> vm.selectedClip?.let { vm.setClipSpeed(it.id, 1f) }
+        Tool.CLIP_SPEED -> vm.selectedClip?.let { if (it.hasRamp) vm.setRampPreset(it.id, 0); vm.setClipSpeed(it.id, 1f) }
         Tool.CLIP_VOLUME -> vm.selectedClip?.let { vm.setClipVolume(it.id, 1f) }
         Tool.AUDIO_VOLUME -> vm.selectedAudio?.let { vm.setAudioVolume(it.id, 1f) }
         Tool.AUDIO_FADE -> vm.selectedAudio?.let { vm.setAudioFades(it.id, 0L, 0L) }
         Tool.AUDIO_TRIM -> vm.selectedAudio?.let { vm.setAudioTrim(it.id, 0L, it.sourceDurationMs) }
         Tool.AUDIO_POSITION -> vm.selectedAudio?.let { vm.setAudioOffset(it.id, 0L) }
-        Tool.VOICE -> Unit
         Tool.TRANSITION -> vm.selectedCut?.let { vm.setTransition(it, null) }
-        Tool.TRANSFORM, Tool.KEYFRAMES, Tool.CROP, Tool.OVERLAY, Tool.KEY, Tool.SHAPE, Tool.SCENE, Tool.DOUBLE, Tool.REFRAME, Tool.TEMPLATES -> Unit
         Tool.STABILIZE -> vm.selectedClip?.let { c -> c.stab?.let { vm.setStab(c.id, StabSettings(data = it.data, rangeStartMs = it.rangeStartMs, rangeEndMs = it.rangeEndMs)) } }
+        Tool.TITLES, Tool.DOUBLE, Tool.FREEZE, Tool.AUTOGRADE, Tool.MOVIE, Tool.SHOTS, Tool.REFRAME_AI, Tool.REMOVE, Tool.BULLET, Tool.MATRIX, Tool.CINEMAGRAPH, Tool.TWINS,
+        Tool.HYPERLAPSE, Tool.TRACKED_TITLE, Tool.DIALOGUE, Tool.ROOM, Tool.MUSICFIT, Tool.EXPLOSION, Tool.SCRIPT, Tool.UPSCALE, Tool.AUTOEDIT, Tool.MULTICAM, Tool.TRAILER, Tool.TRAILER_SFX,
+        Tool.VOICE, Tool.SELFTEST -> back()
     }
+    // Compared without the save time, which every edit changes.
+    val now = vm.project ?: return
+    vm.note(if (now.copy(updatedAt = 0L) == before.copy(updatedAt = 0L)) "Nothing to reset here." else "Reset. Undo brings it back.")
 }
 
 // ---------------------------------------------------------------- shared controls
@@ -294,6 +297,9 @@ fun ValueSlider(
     val def = default ?: if (range.start < 0f && range.endInclusive > 0f) 0f else opened
     val span = (range.endInclusive - range.start).coerceAtLeast(1e-6f)
     val changed = kotlin.math.abs(value - def) > span * 0.002f
+    var mine by remember { mutableStateOf(false) }
+    if (mine) androidx.compose.runtime.SideEffect { Adjusting.show(label, valueText, (value - range.start) / span) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (mine) Adjusting.on = false } }
     val reset = {
         onChange(def.coerceIn(range.start, range.endInclusive))
         onFinished?.invoke()
@@ -330,10 +336,10 @@ fun ValueSlider(
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val t0 = down.uptimeMillis; val x0 = down.position.x
                     var moved = false
-                    while (true) {
+                    try { while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (kotlin.math.abs(ch.position.x - x0) > viewConfiguration.touchSlop) moved = true
+                        if (kotlin.math.abs(ch.position.x - x0) > viewConfiguration.touchSlop && !moved) { moved = true; mine = true; Adjusting.on = true }
                         if (!ch.pressed) {
                             val isTap = !moved && ch.uptimeMillis - t0 < 300
                             if (isTap && t0 - lastTapAt < 350 && kotlin.math.abs(x0 - lastTapX) < 80f) {
@@ -343,7 +349,7 @@ fun ValueSlider(
                             } else if (isTap) { lastTapAt = ch.uptimeMillis; lastTapX = x0 } else lastTapAt = 0L
                             break
                         }
-                    }
+                    } } finally { if (mine) { mine = false; Adjusting.on = false } }
                 }
             },
         )
@@ -469,7 +475,7 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(LutLibrary.REAL) { d ->
                 LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
-                    vm.update(vm.params.copy(lutId = d.id, lutAmount = if (p.lutId == null) 1f else p.lutAmount))
+                    vm.eachGrade { it.copy(lutId = d.id, lutAmount = if (it.lutId == null) 1f else it.lutAmount) }
                 }
             }
         }
@@ -485,7 +491,7 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(LutLibrary.SHUTTERSTOCK) { d ->
                 LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
-                    vm.update(vm.params.copy(lutId = d.id, lutAmount = if (p.lutId == null) 0.8f else p.lutAmount))
+                    vm.eachGrade { it.copy(lutId = d.id, lutAmount = if (it.lutId == null) 0.8f else it.lutAmount) }
                 }
             }
         }
@@ -498,10 +504,10 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             item {
                 LutCard(vm.lutName) { if (vm.lutName == null) lutPicker.launch(arrayOf("*/*")) else vm.removeLut() }
             }
-            item { LutThumbCard(null, "None", thumb, selected = p.lutId == null && vm.lutName == null) { vm.update(vm.params.copy(lutId = null)) } }
+            item { LutThumbCard(null, "None", thumb, selected = p.lutId == null && vm.lutName == null) { vm.eachGrade { it.copy(lutId = null) } } }
             items(LutLibrary.FILM_LUTS) { d ->
                 LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
-                    vm.update(vm.params.copy(lutId = d.id, lutAmount = if (p.lutId == null) 0.7f else p.lutAmount))
+                    vm.eachGrade { it.copy(lutId = d.id, lutAmount = if (it.lutId == null) 0.7f else it.lutAmount) }
                 }
             }
         }
@@ -509,7 +515,7 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
         if (p.look != 0) {
             SectionLabel("Older look on this clip", null)
             Row(Modifier.padding(horizontal = 12.dp)) {
-                Pill("Remove ${LOOKS.firstOrNull { it.id == p.look }?.name ?: "look"}", false) { vm.update(vm.params.copy(look = 0)) }
+                Pill("Remove ${LOOKS.firstOrNull { it.id == p.look }?.name ?: "look"}", false) { vm.eachGrade { it.copy(look = 0) } }
             }
         }
         Spacer(Modifier.height(12.dp))

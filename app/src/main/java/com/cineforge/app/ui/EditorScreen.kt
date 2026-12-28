@@ -47,6 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
@@ -184,8 +187,26 @@ fun EditorScreen(vm: EditorViewModel) {
         }
     }
 
+    // A tool is open: the timeline makes room for the picture (drag the play row up to see it anyway).
+    var peek by remember(tool) { mutableStateOf(false) }
+    val roomy = tool != null && tool !in TIMELINE_TOOLS && !peek
+    // While a slider or wheel is dragged, the panel goes away and the picture fills the screen. The video surface itself
+    // keeps its size (it is only shown larger), so nothing restarts or flickers.
+    var wantBig by remember { mutableStateOf(false) }
+    LaunchedEffect(Adjusting.on) { if (Adjusting.on) wantBig = true else { kotlinx.coroutines.delay(260); wantBig = false } }
+    LaunchedEffect(tool) { if (tool == null) { Adjusting.on = false; wantBig = false } }
+    var room by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var picBox by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    val filmAspect = vm.project?.let { com.cineforge.app.model.Project.aspectRatio(it.aspect) } ?: (16f / 9f)
+    val freeH = room.height - with(density) { 104.dp.toPx() }
+    val growTo = if (picBox.width <= 0f || picBox.height <= 0f || room.width <= 0) 1f else {
+        val fitH = minOf(picBox.height, picBox.width / filmAspect); (minOf(freeH, room.width / filmAspect) / fitH)
+    }
+    val canGrow = tool != null && !vm.fullPreview && growTo >= 1.12f
+    val grow by androidx.compose.animation.core.animateFloatAsState(if (wantBig && canGrow) 1f else 0f, androidx.compose.animation.core.tween(170), label = "grow")
+
     Box(Modifier.fillMaxSize().background(Bg)) {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().onSizeChanged { room = it }) {
             if (!vm.fullPreview) TopBar(vm, onRename = { showRename = true }, onExport = { vm.clearSaved(); showExport = true })
             // Exporting in the background: a small progress chip; tap to see it.
             if (vm.exporting && !showExport) {
@@ -196,10 +217,11 @@ fun EditorScreen(vm: EditorViewModel) {
                     Text("Exporting ${vm.exportProgress}%" + if (vm.exportQueue.isNotEmpty()) " · ${vm.exportQueue.size} queued" else "", fontSize = 12.sp, color = White)
                 }
             }
-            PreviewArea(vm, tool, Modifier.weight(1f))
+            PreviewArea(vm, tool, Modifier.weight(1f).onGloballyPositioned { c -> val o = c.positionInParent(); picBox = androidx.compose.ui.geometry.Rect(o.x, o.y, o.x + c.size.width, o.y + c.size.height) }
+                .graphicsLayer { val k = 1f + (growTo - 1f) * grow; if (grow > 0f) { scaleX = k; scaleY = k; translationY = (freeH / 2f - picBox.center.y) * grow } })
             // Dragging the bar only slides the panel (a draw-time offset, 120 Hz, no layout); the
             // preview is resized once, when the finger lifts, so the video never re-sizes mid-drag.
-            Column(Modifier.fillMaxWidth().graphicsLayer { translationY = barDragPx.floatValue }) {
+            Column(Modifier.fillMaxWidth().graphicsLayer { translationY = barDragPx.floatValue; alpha = 1f - grow }) {
             PlaybackRow(
                 vm,
                 onDrag = { dy ->
@@ -208,14 +230,20 @@ fun EditorScreen(vm: EditorViewModel) {
                     val maxPx = (vm.timelineDp - com.cineforge.app.TIMELINE_MIN_DP) * px
                     barDragPx.floatValue = (barDragPx.floatValue + dy).coerceIn(minPx, maxPx)
                 },
+                onDouble = if (tool == null || tool in TIMELINE_TOOLS) null else ({ peek = !peek }),
                 onDragEnd = {
                     val px = with(density) { 1.dp.toPx() }
+                    if (tool != null && tool !in TIMELINE_TOOLS) {
+                        // With a tool open the row only shows or hides the timeline; its height stays as you left it.
+                        if (barDragPx.floatValue < -20 * px) peek = true else if (barDragPx.floatValue > 20 * px) peek = false
+                        barDragPx.floatValue = 0f; return@PlaybackRow
+                    }
                     vm.setTimelineHeight(vm.timelineDp - barDragPx.floatValue / px, save = true)
                     barDragPx.floatValue = 0f
                 },
             )
             if (!vm.fullPreview) {
-            Timeline(
+            if (roomy) SeekLine(vm) else Timeline(
                 vm,
                 onAddClip = addClips,
                 onAddAudio = { showAudioMenu = true },
@@ -254,6 +282,16 @@ fun EditorScreen(vm: EditorViewModel) {
                 }
             }
             }
+            }
+        }
+
+        if (grow > 0.01f) AdjustingCard(Modifier.align(Alignment.BottomCenter).systemBarsPadding().graphicsLayer { alpha = grow })
+        // Vertical videos in a wide film are a small strip in the middle: offer the right frame.
+        val p0 = vm.project; var keepWide by remember(p0?.id) { mutableStateOf(false) }
+        if (tool == null && !keepWide && !vm.fullPreview && p0 != null && filmAspect > 1.01f && p0.clips.isNotEmpty() && p0.clips.all { it.width in 1 until it.height }) {
+            Row(Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 60.dp).clip(RoundedCornerShape(18.dp)).background(White).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Vertical video: switch to 9:16", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Bg, modifier = Modifier.clickable { vm.setAspect(com.cineforge.app.model.Project.ASPECT_9_16) }.padding(vertical = 9.dp))
+                Box(Modifier.clickable { keepWide = true }.padding(horizontal = 12.dp, vertical = 9.dp)) { GlyphIcon(Glyph.CLOSE, Modifier.size(12.dp), color = Bg) }
             }
         }
 
@@ -573,23 +611,24 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
 }
 
 @Composable
-private fun PlaybackRow(vm: EditorViewModel, onDrag: (Float) -> Unit = {}, onDragEnd: () -> Unit = {}) {
+private fun PlaybackRow(vm: EditorViewModel, onDrag: (Float) -> Unit = {}, onDouble: (() -> Unit)? = null, onDragEnd: () -> Unit = {}) {
+    val drag by androidx.compose.runtime.rememberUpdatedState(onDrag); val dragEnd by androidx.compose.runtime.rememberUpdatedState(onDragEnd); val double by androidx.compose.runtime.rememberUpdatedState(onDouble)
     // This row is also the divider: drag it down for a bigger preview, up for a taller timeline.
     Box(
         Modifier.fillMaxWidth().height(50.dp)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
-                    onDragEnd = { onDragEnd() },
-                    onDragCancel = { onDragEnd() },
+                    onDragEnd = { dragEnd() },
+                    onDragCancel = { dragEnd() },
                 ) { ch, dy ->
                     ch.consume()
-                    onDrag(dy)
+                    drag(dy)
                 }
             }
             .pointerInput(Unit) {
                 detectTapGestures(onDoubleTap = {
                     // Double-tap the bar: big preview ↔ normal.
-                    vm.setTimelineHeight(if (vm.timelineDp > 0f) com.cineforge.app.TIMELINE_MIN_DP else 232f, save = true)
+                    val f = double; if (f != null) f() else vm.setTimelineHeight(if (vm.timelineDp > 0f) com.cineforge.app.TIMELINE_MIN_DP else 232f, save = true)
                 })
             }
             .padding(horizontal = 12.dp),
@@ -1098,7 +1137,8 @@ private fun ToolRow(items: List<ToolItem>, tile: Int = 48) {
 
 @Composable
 private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeedMic: () -> Unit, hasMic: Boolean) {
-    val reset: () -> Unit = { resetTool(vm, t) }
+    val opened = remember(t, vm.project?.id) { vm.project }
+    val reset: () -> Unit = { resetTool(vm, t, opened) }
     val title = if (t in GRADE_TOOLS) "${t.label} · ${vm.gradeTargetLabel}" else t.label
     val firstClip = vm.project?.clips?.firstOrNull()
     val thumb = firstClip?.let { c -> vm.thumbs[c.uri]?.let { it[min(it.size / 2, it.lastIndex)] } }
@@ -1117,66 +1157,66 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         }
         Tool.LENS -> PanelShell(title, reset, onDone) { ParamStrip(vm, LENS_PARAMS) }
         Tool.CINEMA -> PanelShell(title, reset, onDone) { CinemaPanel(vm) }
-        Tool.FOCUS -> PanelShell(title, null, onDone) { FocusPanel(vm) }
-        Tool.AUTOEDIT -> PanelShell(title, null, onDone) { AutoEditPanel(vm) }
-        Tool.MATCH -> PanelShell(title, null, onDone) { MatchPanel(vm) }
-        Tool.FILM -> PanelShell(title, null, onDone) { FilmLooksPanel(vm) }
-        Tool.SCOPES -> PanelShell(title, null, onDone) { ScopesPanel(vm) }
-        Tool.TITLES -> PanelShell(title, null, onDone) { TitlesPanel(vm) }
+        Tool.FOCUS -> PanelShell(title, reset, onDone) { FocusPanel(vm) }
+        Tool.AUTOEDIT -> PanelShell(title, reset, onDone) { AutoEditPanel(vm) }
+        Tool.MATCH -> PanelShell(title, reset, onDone) { MatchPanel(vm) }
+        Tool.FILM -> PanelShell(title, reset, onDone) { FilmLooksPanel(vm) }
+        Tool.SCOPES -> PanelShell(title, reset, onDone) { ScopesPanel(vm) }
+        Tool.TITLES -> PanelShell(title, reset, onDone) { TitlesPanel(vm) }
         Tool.ATMOSPHERE -> PanelShell(title, reset, onDone) { AtmospherePanel(vm) }
         Tool.SKY -> PanelShell(title, reset, onDone) { SkyPanel(vm) }
         Tool.FILM_MOTION -> PanelShell(title, reset, onDone) { FilmMotionPanel(vm) }
         Tool.LOOK_STILL -> PanelShell(title, reset, onDone) { LookStillPanel(vm) }
-        Tool.FREEZE -> PanelShell(title, null, onDone) { FreezePanel(vm) }
-        Tool.AUTOGRADE -> PanelShell(title, null, onDone) { AutoGradePanel(vm) }
-        Tool.MOVIE -> PanelShell(title, null, onDone) { MoviePanel(vm) }
-        Tool.SHOTS -> PanelShell(title, null, onDone) { ShotFinderPanel(vm) }
-        Tool.REFRAME_AI -> PanelShell(title, null, onDone) { SmartReframePanel(vm) }
+        Tool.FREEZE -> PanelShell(title, reset, onDone) { FreezePanel(vm) }
+        Tool.AUTOGRADE -> PanelShell(title, reset, onDone) { AutoGradePanel(vm) }
+        Tool.MOVIE -> PanelShell(title, reset, onDone) { MoviePanel(vm) }
+        Tool.SHOTS -> PanelShell(title, reset, onDone) { ShotFinderPanel(vm) }
+        Tool.REFRAME_AI -> PanelShell(title, reset, onDone) { SmartReframePanel(vm) }
         Tool.DENOISE -> PanelShell(title, reset, onDone) { DenoisePanel(vm) }
         Tool.RELIGHT -> PanelShell(title, reset, onDone) { RelightPanel(vm) }
         Tool.SKIN -> PanelShell(title, reset, onDone) { SkinPanel(vm) }
-        Tool.REMOVE -> PanelShell(title, null, onDone) { RemovePanel(vm) }
+        Tool.REMOVE -> PanelShell(title, reset, onDone) { RemovePanel(vm) }
         Tool.DEPTH -> PanelShell(title, reset, onDone) { DepthPanel(vm) }
-        Tool.RACK -> PanelShell(title, null, onDone) { RackFocusPanel(vm) }
-        Tool.VERTIGO -> PanelShell(title, null, onDone) { VertigoPanel(vm) }
-        Tool.BULLET -> PanelShell(title, null, onDone) { BulletTimePanel(vm) }
-        Tool.MATRIX -> PanelShell(title, null, onDone) { MatrixSlowPanel(vm) }
+        Tool.RACK -> PanelShell(title, reset, onDone) { RackFocusPanel(vm) }
+        Tool.VERTIGO -> PanelShell(title, reset, onDone) { VertigoPanel(vm) }
+        Tool.BULLET -> PanelShell(title, reset, onDone) { BulletTimePanel(vm) }
+        Tool.MATRIX -> PanelShell(title, reset, onDone) { MatrixSlowPanel(vm) }
         Tool.NIGHT -> PanelShell(title, reset, onDone) { DayForNightPanel(vm) }
         Tool.RAYS -> PanelShell(title, reset, onDone) { GodRaysPanel(vm) }
         Tool.LENSES -> PanelShell(title, reset, onDone) { LensesPanel(vm) }
         Tool.DIOPTER -> PanelShell(title, reset, onDone) { DiopterPanel(vm) }
-        Tool.CINEMAGRAPH -> PanelShell(title, null, onDone) { CinemagraphPanel(vm) }
-        Tool.TWINS -> PanelShell(title, null, onDone) { TwinsPanel(vm) }
+        Tool.CINEMAGRAPH -> PanelShell(title, reset, onDone) { CinemagraphPanel(vm) }
+        Tool.TWINS -> PanelShell(title, reset, onDone) { TwinsPanel(vm) }
         Tool.STORM -> PanelShell(title, reset, onDone) { StormPanel(vm) }
         Tool.HAZE -> PanelShell(title, reset, onDone) { HazePanel(vm) }
-        Tool.GOLDEN -> PanelShell(title, null, onDone) { GoldenHourPanel(vm) }
+        Tool.GOLDEN -> PanelShell(title, reset, onDone) { GoldenHourPanel(vm) }
         Tool.LENS_RAIN -> PanelShell(title, reset, onDone) { LensRainPanel(vm) }
         Tool.SHAKE -> PanelShell(title, reset, onDone) { ShakePanel(vm) }
         Tool.FILMGATE -> PanelShell(title, reset, onDone) { FilmGatePanel(vm) }
-        Tool.LETTERBOX -> PanelShell(title, null, onDone) { LetterboxPanel(vm) }
+        Tool.LETTERBOX -> PanelShell(title, reset, onDone) { LetterboxPanel(vm) }
         Tool.POV -> PanelShell(title, reset, onDone) { PovPanel(vm) }
         Tool.TILT -> PanelShell(title, reset, onDone) { TiltShiftPanel(vm) }
-        Tool.DESQUEEZE -> PanelShell(title, null, onDone) { DesqueezePanel(vm) }
+        Tool.DESQUEEZE -> PanelShell(title, reset, onDone) { DesqueezePanel(vm) }
         Tool.VFX -> PanelShell(title, reset, onDone) { VfxElementsPanel(vm) }
         Tool.FLARES -> PanelShell(title, reset, onDone) { FlareLibraryPanel(vm) }
-        Tool.HYPERLAPSE -> PanelShell(title, null, onDone) { HyperlapsePanel(vm) }
-        Tool.TRACKED_TITLE -> PanelShell(title, null, onDone) { TrackedTitlePanel(vm) }
-        Tool.DIALOGUE -> PanelShell(title, null, onDone) { DialogueCleanPanel(vm) }
-        Tool.ROOM -> PanelShell(title, null, onDone) { RoomSpacePanel(vm) }
-        Tool.MUSICFIT -> PanelShell(title, null, onDone) { MusicFitPanel(vm) }
-        Tool.MASTER -> PanelShell(title, null, onDone) { MasterPanel(vm) }
+        Tool.HYPERLAPSE -> PanelShell(title, reset, onDone) { HyperlapsePanel(vm) }
+        Tool.TRACKED_TITLE -> PanelShell(title, reset, onDone) { TrackedTitlePanel(vm) }
+        Tool.DIALOGUE -> PanelShell(title, reset, onDone) { DialogueCleanPanel(vm) }
+        Tool.ROOM -> PanelShell(title, reset, onDone) { RoomSpacePanel(vm) }
+        Tool.MUSICFIT -> PanelShell(title, reset, onDone) { MusicFitPanel(vm) }
+        Tool.MASTER -> PanelShell(title, reset, onDone) { MasterPanel(vm) }
         Tool.SELFTEST -> PanelShell(title, null, onDone) { SelfTestPanel(vm) }
-        Tool.EXPLOSION -> PanelShell(title, null, onDone) { ExplosionPanel(vm) }
-        Tool.POWERS -> PanelShell(title, null, onDone) { PowersPanel(vm) }
-        Tool.CAPTIONS -> PanelShell(title, null, onDone) { CaptionsPanel(vm) }
-        Tool.SCRIPT -> PanelShell(title, null, onDone) { ScriptPanel(vm) }
-        Tool.PLACE -> PanelShell(title, if (vm.placeOverlay != null) reset else null, onDone) { PlacePanel(vm) }
-        Tool.PHOTO3D -> PanelShell(title, null, onDone) { Photo3DPanel(vm) }
-        Tool.MOVIESOUND -> PanelShell(title, null, onDone) { MovieSoundPanel(vm) }
-        Tool.UPSCALE -> PanelShell(title, null, onDone) { UpscalePanel(vm) }
-        Tool.MULTICAM -> PanelShell(title, null, onDone) { MulticamPanel(vm) }
-        Tool.TRAILER_SFX -> PanelShell(title, null, onDone) { TrailerSoundsPanel(vm) }
-        Tool.TRAILER -> PanelShell(title, null, onDone) { TrailerPanel(vm) }
+        Tool.EXPLOSION -> PanelShell(title, reset, onDone) { ExplosionPanel(vm) }
+        Tool.POWERS -> PanelShell(title, reset, onDone) { PowersPanel(vm) }
+        Tool.CAPTIONS -> PanelShell(title, reset, onDone) { CaptionsPanel(vm) }
+        Tool.SCRIPT -> PanelShell(title, reset, onDone) { ScriptPanel(vm) }
+        Tool.PLACE -> PanelShell(title, reset, onDone) { PlacePanel(vm) }
+        Tool.PHOTO3D -> PanelShell(title, reset, onDone) { Photo3DPanel(vm) }
+        Tool.MOVIESOUND -> PanelShell(title, reset, onDone) { MovieSoundPanel(vm) }
+        Tool.UPSCALE -> PanelShell(title, reset, onDone) { UpscalePanel(vm) }
+        Tool.MULTICAM -> PanelShell(title, reset, onDone) { MulticamPanel(vm) }
+        Tool.TRAILER_SFX -> PanelShell(title, reset, onDone) { TrailerSoundsPanel(vm) }
+        Tool.TRAILER -> PanelShell(title, reset, onDone) { TrailerPanel(vm) }
         Tool.PRIMARIES -> PanelShell(title, reset, onDone) { PrimariesPanel(vm) }
         Tool.CURVES -> PanelShell(title, reset, onDone) { CurvesPanel(vm) }
         Tool.MASKS -> PanelShell(title, reset, onDone) { MasksPanel(vm) }
@@ -1188,7 +1228,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.AUDIO_FADE -> vm.selectedAudio?.let { a -> PanelShell(t.label, reset, onDone) { AudioFadePanel(vm, a) } }
         Tool.AUDIO_TRIM -> vm.selectedAudio?.let { a -> PanelShell(t.label, reset, onDone) { AudioTrimPanel(vm, a) } }
         Tool.AUDIO_POSITION -> vm.selectedAudio?.let { a -> PanelShell(t.label, reset, onDone) { AudioPositionPanel(vm, a) } }
-        Tool.VOICE -> PanelShell(t.label, null, onDone) { VoicePanel(vm, onNeedMic, hasMic) }
+        Tool.VOICE -> PanelShell(t.label, reset, onDone) { VoicePanel(vm, onNeedMic, hasMic) }
         Tool.TRANSITION -> vm.selectedCut?.let { id -> PanelShell(t.label, reset, onDone) { TransitionPanel(vm, id) } }
         Tool.TRANSFORM -> vm.selectedClip?.let { c -> PanelShell("Transform · keyframes", reset, onDone) { TransformPanel(vm, c) } }
         Tool.STABILIZE -> vm.selectedClip?.let { c -> PanelShell("Stabilize · ${vm.gradeTargetLabel}", reset, onDone) { StabilizePanel(vm, c) } }

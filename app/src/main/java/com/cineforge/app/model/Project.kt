@@ -10,6 +10,9 @@ import java.util.UUID
 
 fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(10)
 
+@Serializable
+data class ClipBefore(val grade: GradeParams? = null, val transform: ClipTransform = ClipTransform(), val keyframes: List<KeyTrack> = emptyList(), val speed: Float = 1f)
+
 /** A video or photo on the main track. Times are in milliseconds of the SOURCE file. */
 @Serializable
 data class VideoClip(
@@ -57,6 +60,8 @@ data class VideoClip(
     val nest: String? = null,
     /** 3D camera move (photos). */
     val cam3d: Cam3D? = null,
+    /** How the clip was before a template or shot changed it (Reset in Templates goes back to it). */
+    val before: ClipBefore? = null,
 ) {
     /** Source time (µs) for a position [localMs] on the timeline inside this clip. */
     /** True when a preset or custom speed ramp is on. */
@@ -410,6 +415,8 @@ data class Project(
     val nested: List<Project> = emptyList(),
     /** Text read out while recording a voice-over. */
     val script: String = "",
+    /** The film's own grade before a template went on the whole video. */
+    val gradeBefore: GradeParams? = null,
 ) {
     fun overlay(id: String): OverlayClip? = overlays.firstOrNull { it.id == id }
 

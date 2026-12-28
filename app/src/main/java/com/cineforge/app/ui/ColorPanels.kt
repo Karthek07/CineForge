@@ -759,7 +759,7 @@ fun PresetsPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.ImageB
             items(BUILTIN_PRESETS) { pr ->
                 LutThumbCard(pr.lut, pr.name, thumb, selected = vm.params.lutId == pr.lut && pr.lut != null) {
                     // Keep the clip's masks, curves and Log conversion; replace the look.
-                    vm.update(pr.grade.copy(masks = vm.params.masks, curves = vm.params.curves, inputLut = vm.params.inputLut))
+                    vm.eachGrade { pr.grade.copy(masks = it.masks, curves = it.curves, inputLut = it.inputLut) }
                 }
             }
         }

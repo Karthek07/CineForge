@@ -23,12 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /** The tallest a tool panel gets; the picture above keeps the rest. */
-internal const val PANEL_MAX = 396
+internal const val PANEL_MAX = 312
 
 /** Panels that need a set height (canvases, lists); all others fit themselves to what is in them and never shrink while open. */
 @Composable
 internal fun panelHeight(t: Tool): Modifier {
-    val fixed = when (t) { Tool.WHEELS -> 428; Tool.VOICE -> PANEL_MAX; Tool.CURVES, Tool.KEYFRAMES -> 330; else -> 0 }
+    val fixed = when (t) { Tool.WHEELS -> when (gradeTab ?: gradeRoomTab) { 0 -> 288; 3 -> 340; else -> PANEL_MAX }; Tool.VOICE -> PANEL_MAX; Tool.CURVES, Tool.KEYFRAMES -> 330; else -> 0 }
     if (fixed > 0) return Modifier.height(fixed.dp)
     val d = LocalDensity.current; var seen by remember(t) { mutableIntStateOf(0) }
     return Modifier.heightIn(min = with(d) { seen.toDp() }, max = PANEL_MAX.dp).onSizeChanged { if (it.height > seen) seen = it.height }
