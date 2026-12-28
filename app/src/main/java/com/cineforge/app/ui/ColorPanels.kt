@@ -740,7 +740,7 @@ private fun CurveEditor(vm: EditorViewModel, ch: Int, curves: CurveSet, modifier
 fun PresetsPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.ImageBitmap? = null) {
     var showSave by remember { mutableStateOf(false) }
     val clip = vm.gradeClip
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
+    Column(Modifier.panelScroll().padding(top = 12.dp)) {
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { ActionTile(Glyph.COPY, "Copy grade") { vm.copyGrade() } }
             item { ActionTile(Glyph.PASTE, "Paste", enabled = vm.gradeClipboard != null) { vm.pasteGrade() } }

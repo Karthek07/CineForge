@@ -194,7 +194,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
         Text("Hold the photo to compare with the original", fontSize = 10.sp, color = Dim, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp))
 
         // ---- tools
-        Box(Modifier.fillMaxWidth().height(if (tool == null && !looks && !showSave) DOCK_H.dp else if (tool == Tool.MASKS) 330.dp else 300.dp)) {
+        Box(Modifier.fillMaxWidth().then(if (tool == null && !looks && !showSave) Modifier.height(DOCK_H.dp) else if (tool == null) Modifier.heightIn(max = PANEL_MAX.dp) else panelHeight(tool!!))) {
             val t = tool
             when {
                 showSave -> SavePanel(vm, src) { showSave = false }
@@ -441,7 +441,7 @@ private fun PhotoCropPanel(vm: EditorViewModel, src: PhotoRenderer.Decoded?) {
         vm.setPhotoTransform(t.copy(cropAspect = a, cropX0 = (1f - cw) / 2f, cropX1 = (1f + cw) / 2f, cropY0 = (1f - ch) / 2f, cropY1 = (1f + ch) / 2f))
     }
     var str by remember(t.straighten) { mutableFloatStateOf(t.straighten) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Text("Drag the corners or the middle of the frame on the photo.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Free" to 0f, "Original" to fa, "1:1" to 1f, "4:5" to 0.8f, "3:2" to 1.5f, "16:9" to 16f / 9f, "2.39 film" to 2.39f, "9:16" to 9f / 16f, "2:3" to 2f / 3f).forEach { (n, a) ->

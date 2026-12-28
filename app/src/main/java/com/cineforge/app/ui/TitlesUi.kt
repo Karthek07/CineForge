@@ -59,7 +59,7 @@ fun TitlesPanel(vm: EditorViewModel) {
         delay(250)
         value = withContext(Dispatchers.Default) { Titles.preview(ctx, style, l1, l2, aspect)?.asImageBitmap() }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Titles.Style.entries.filter { it != Titles.Style.CAPTION }.forEach { s -> Pill(s.label, style == s) { style = s } }
         }
@@ -103,7 +103,7 @@ fun TitlesPanel(vm: EditorViewModel) {
 /** The trailer sound kit: tap to drop a sound at the playhead. */
 @Composable
 fun TrailerSoundsPanel(vm: EditorViewModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Made in the app, free to use. Hits start at the playhead; risers and swells end on it, right on your cut.")
         TrailerSounds.Kind.entries.forEach { k ->
             Row(Modifier.fillMaxWidth().clickable(enabled = !vm.titleBusy) { vm.addTrailerSound(k) }.padding(horizontal = 20.dp, vertical = 9.dp),
@@ -131,7 +131,7 @@ fun TrailerPanel(vm: EditorViewModel) {
     var end by remember { mutableStateOf("") }
     var len by remember { mutableIntStateOf(30) }
     val g = vm.genres.getOrNull(genre)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("One tap: AI picks your best moments and cuts a trailer as a new project. Each genre has its own look, cards, slow motion, shakes, film burns and sound hits. With a song in the project, every cut lands on the beat. Your project stays unchanged.")
         Label("Genre")
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

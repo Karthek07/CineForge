@@ -70,7 +70,7 @@ private val DURS = listOf(300L, 500L, 800L, 1200L)
 @Composable
 fun OverlayPanel(vm: EditorViewModel, o: OverlayClip) {
     val t = vm.transformOf(o.clip)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp)) {
         ValueSlider("Opacity", "${(t.opacity * 100).roundToInt()}%", t.opacity, 0f..1f, trailing = { KeyControls(vm, "tx.op") }) {
             vm.updateTransform(vm.transformOf(o.clip).copy(opacity = it))
         }
@@ -164,7 +164,7 @@ fun KeyPanel(vm: EditorViewModel, o: OverlayClip) {
     val k = o.key ?: ChromaKey(enabled = false)
     val def = KEY_DEFS[sel]
     fun set(f: (ChromaKey) -> ChromaKey) = vm.updateOverlay(o.id) { it.copy(key = f(it.key ?: ChromaKey())) }
-    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 10.dp)) {
         Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -198,7 +198,7 @@ fun KeyPanel(vm: EditorViewModel, o: OverlayClip) {
 @Composable
 fun ScenePanel(vm: EditorViewModel, o: OverlayClip) {
     fun set(f: (OverlayClip) -> OverlayClip) = vm.updateOverlay(o.id, f = f)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 14.dp)) {
+    Column(Modifier.panelScroll().padding(top = 4.dp, bottom = 14.dp)) {
         Label("Place it")
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("In front", "Behind people", "Inside people").forEachIndexed { i, n -> Pill(n, o.people == i) { set { it.copy(people = i) } } }
@@ -228,7 +228,7 @@ fun DoubleExposurePanel(vm: EditorViewModel, onDone: () -> Unit) {
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) { vm.addDoubleExposure(u, white); onDone() }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 14.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 14.dp)) {
         Text("A landscape or city inside the silhouette of the person in your shot. It follows them. Best with one clear person against a simple background.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp))
         Label("Around them")
@@ -266,7 +266,7 @@ fun ShapePanel(vm: EditorViewModel, o: OverlayClip) {
     val s = o.shape
     val def = SHAPE_DEFS[sel]
     fun set(f: (com.cineforge.app.model.OverlayShape) -> com.cineforge.app.model.OverlayShape) = vm.updateOverlay(o.id) { it.copy(shape = f(it.shape)) }
-    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 10.dp)) {
         Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),

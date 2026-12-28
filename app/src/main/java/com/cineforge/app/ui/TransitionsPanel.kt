@@ -61,7 +61,7 @@ fun TransitionPanel(vm: EditorViewModel, clipId: String) {
     val type = TransitionType.of(current?.type)
     val cutIndex = p.clips.indexOfFirst { it.id == clipId }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+    Column(Modifier.panelScroll().padding(top = 10.dp)) {
         Text(
             when (clipId) {
                 com.cineforge.app.model.Transition.INTRO -> "Opening (into the first clip)"

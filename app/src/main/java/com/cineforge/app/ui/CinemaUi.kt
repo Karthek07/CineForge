@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 @Composable
 fun FilmMotionPanel(vm: EditorViewModel) {
     val p = vm.project ?: return
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Phones and drones use a very fast shutter, so motion looks choppy and \"video\". Film cameras shoot at 180°: every frame holds a little motion blur.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text("Motion blur (shutter angle)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
@@ -47,7 +47,7 @@ fun LookStillPanel(vm: EditorViewModel) {
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) vm.lookFromStill(u)
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Pick a frame from any film you love (a screenshot is fine). The app matches your shot's colour, contrast and tone to it, on top of your grade.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text(if (vm.gradeClip != null) "Applies to the selected clip." else "Applies to all clips (select a clip to change only that one).",
@@ -68,7 +68,7 @@ fun LookStillPanel(vm: EditorViewModel) {
 fun FreezePanel(vm: EditorViewModel) {
     var name by remember { mutableStateOf("") }
     var hold by remember { mutableLongStateOf(2500L) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Freezes the moment at the playhead with a slow push-in, a flash and an impact.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text("Hold", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -91,7 +91,7 @@ fun FreezePanel(vm: EditorViewModel) {
 fun DenoisePanel(vm: EditorViewModel) {
     val c = vm.selectedClip?.takeIf { cl -> vm.project?.clips?.any { it.id == cl.id } == true }
     var v by remember(c?.id) { mutableFloatStateOf(c?.denoise ?: (vm.project?.clips?.firstOrNull { !it.isImage }?.denoise ?: 0f)) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Cleans grain and colour noise from dark shots by combining each frame with the previous clean frame, lined up by motion, so detail stays sharp.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text(if (c != null) "Applies to the selected clip." else "Applies to all clips (select a clip to change only that one).", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp))
@@ -107,7 +107,7 @@ fun DenoisePanel(vm: EditorViewModel) {
 @Composable
 fun RelightPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         if (!vm.depthAvailable) { Text("The depth AI model isn't in this build.", fontSize = 12.sp, color = White, modifier = Modifier.padding(20.dp)); return@Column }
         Text("A virtual light on your subject, shaped by the AI depth map. Works best on people and objects close to the camera.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
@@ -131,7 +131,7 @@ fun RelightPanel(vm: EditorViewModel) {
 @Composable
 fun SkinPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Works only on skin colours: smooths blemishes and texture while keeping edges, eyes and hair sharp, and evens blotchy or red tone toward natural skin.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         ValueSlider("Smooth skin", "${(p.skinSmooth * 100).roundToInt()}", p.skinSmooth, 0f..1f, default = 0f) { vm.update(vm.params.copy(skinSmooth = it)) }
@@ -148,7 +148,7 @@ fun SkinPanel(vm: EditorViewModel) {
 /** Object removal. */
 @Composable
 fun RemovePanel(vm: EditorViewModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Paint over what to remove on the picture above. For locked-off shots (tripod or steady drone hover).",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         ValueSlider("Brush", "${(vm.removeBrush * 100).roundToInt()}", vm.removeBrush, 0.01f..0.12f) { vm.removeBrush = it }
@@ -205,7 +205,7 @@ fun AutoGradePanel(vm: EditorViewModel) {
     var finish by remember { mutableStateOf(p.autoFinish) }
     val applied = p.autoGenre != null
     fun run() = vm.autoGrade(genre, strength, bars, finish)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Tap a style: every shot is measured and corrected (exposure, white balance, contrast) so they all match, then graded in that film style. Night and golden-hour shots get their own version.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text("Style", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
@@ -244,7 +244,7 @@ fun MoviePanel(vm: EditorViewModel) {
     var blur by remember { mutableStateOf(true) }
     var credits by remember { mutableStateOf(true) }
     var bars by remember { mutableStateOf(true) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Picks your best moments, cuts them to the music, steadies shaky shots, adds film motion blur, grades everything in the style you choose, and adds an opening title and end credits. It becomes a new project; this one stays as it is.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

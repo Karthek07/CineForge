@@ -224,7 +224,7 @@ fun EditorScreen(vm: EditorViewModel) {
             // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
             val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, DOCK_H) else 0f
             Box(
-                Modifier.fillMaxWidth().height(if (tool == null) (DOCK_H - toolsCollapse).dp else if (tool == Tool.WHEELS || tool == Tool.SCRIPT || tool == Tool.MOVIESOUND || tool == Tool.VOICE) 396.dp else 288.dp)
+                Modifier.fillMaxWidth().then(if (tool == null) Modifier.height((DOCK_H - toolsCollapse).dp) else panelHeight(tool!!))
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(if (tool == null) Bg else PanelBg),
             ) {
                 val t = tool

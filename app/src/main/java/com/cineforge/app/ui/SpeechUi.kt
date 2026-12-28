@@ -75,7 +75,7 @@ fun CaptionsPanel(vm: EditorViewModel) {
     var style by rememberSaveable { mutableStateOf("") }
     var accent by rememberSaveable { mutableStateOf(ACCENTS[1]) }
     val busy = vm.captionBusy
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         if (!vm.captionsReady) {
             Swipe { Pill(busy ?: "Get the speech model (~80 MB, once)", true) { vm.downloadCaptionModel() } }
             Line("OpenAI Whisper, free. Downloaded once over Wi-Fi; after that it works without internet.")
@@ -109,7 +109,7 @@ fun ScriptPanel(vm: EditorViewModel) {
     var first by remember(vm.project?.clips) { mutableStateOf<Pair<String, Int>?>(null) }
     val busy = vm.captionBusy
     if (vm.scriptOf == null) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp, bottom = 16.dp)) {
+        Column(Modifier.panelScroll().padding(top = 10.dp, bottom = 16.dp)) {
             Line("Writes down everything said in your clips. Then you edit the film like a text: delete a word or a sentence, and that part of the video is gone too.", 0)
             Title("Language")
             Swipe { LANGS.forEach { (k, n) -> Pill(n, lang == k) { lang = k } } }

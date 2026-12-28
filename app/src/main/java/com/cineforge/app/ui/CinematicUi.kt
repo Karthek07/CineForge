@@ -80,7 +80,7 @@ fun RackFocusPanel(vm: EditorViewModel) {
     val p = vm.params
     var dur by remember { mutableLongStateOf(1500L) }
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("A focus puller's move: the focus slides from one subject to another while the rest melts into lens blur. Works from the AI depth of every frame.")
         Head("1 · Tap the two subjects on the picture")
         PillRow {
@@ -104,7 +104,7 @@ fun VertigoPanel(vm: EditorViewModel) {
     val p = vm.params
     var amt by remember { mutableFloatStateOf(-0.7f) }
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("The Hitchcock / Spielberg shot: your subject stays the same size while the world behind them stretches. The AI keeps the subject solid and moves only the background.")
         Head("1 · Tap your subject")
         PillRow { Pill("Tap subject", vm.pickPoint == "vert") { vm.pickPoint = if (vm.pickPoint == "vert") null else "vert" } }
@@ -126,7 +126,7 @@ fun VertigoPanel(vm: EditorViewModel) {
 @Composable
 fun BulletTimePanel(vm: EditorViewModel) {
     var hold by remember { mutableLongStateOf(3000L) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("The Matrix freeze: time stops at the playhead and the camera swings around the frozen moment in 3D (built from the AI depth), with a whoosh.")
         Head("Length")
         PillRow { listOf(2000L, 3000L, 4500L).forEach { d -> Pill("${d / 1000.0}s", hold == d) { hold = d } } }
@@ -141,7 +141,7 @@ fun MatrixSlowPanel(vm: EditorViewModel) {
     var slow by remember { mutableFloatStateOf(0.15f) }
     var hold by remember { mutableLongStateOf(1500L) }
     var green by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("The shot races in, drops into extreme slow motion on the moment at the playhead, then snaps back. Real in-between frames are made for the slow part, with a whoosh in and a boom out.")
         ValueSlider("Slow motion", "${"%.2f".format(slow)}×", slow, 0.1f..0.4f) { slow = it }
         Head("How long it stays slow (in the film)")
@@ -156,7 +156,7 @@ fun MatrixSlowPanel(vm: EditorViewModel) {
 @Composable
 fun DayForNightPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Hollywood's oldest trick (Mad Max: Fury Road, westerns): shoot in daylight, turn it into a moonlit night. The AI finds the sky and darkens it below the land; far things sink into the dark.")
         ValueSlider("Night", "${(p.night * 100).roundToInt()}", p.night, 0f..1f, default = 0f) { vm.update(vm.params.copy(night = it)) }
         ValueSlider("Moonlight", if (p.nightMoon < 0.3f) "neutral" else if (p.nightMoon < 0.7f) "blue" else "deep blue", p.nightMoon, 0f..1f, default = 0.6f) { vm.update(vm.params.copy(nightMoon = it)) }
@@ -174,7 +174,7 @@ fun DayForNightPanel(vm: EditorViewModel) {
 fun GodRaysPanel(vm: EditorViewModel) {
     val p = vm.params
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Beams of light through trees, windows, smoke and haze, coming from the light in the shot.")
         ValueSlider("Rays", "${(p.rays * 100).roundToInt()}", p.rays, 0f..1f, default = 0f) { vm.update(vm.params.copy(rays = it)) }
         ValueSlider("Length", "${(p.rayLen * 100).roundToInt()}", p.rayLen, 0.1f..1f, default = 0.55f) { vm.update(vm.params.copy(rayLen = it)) }
@@ -191,7 +191,7 @@ fun GodRaysPanel(vm: EditorViewModel) {
 @Composable
 fun LensesPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Shoot through a famous cinema lens: distortion, edge softness, the shape of the blur, how it flares and glows, its colour.")
         Lenses.ALL.forEach { l ->
             val on = p.lensType == l.id
@@ -215,7 +215,7 @@ fun LensesPanel(vm: EditorViewModel) {
 fun DiopterPanel(vm: EditorViewModel) {
     val p = vm.params
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("A split diopter is half a magnifying glass over the lens: something close on one side and something far on the other are both sharp, with a soft seam between them (De Palma, Tarantino, Spielberg).")
         Head("1 · Tap the near subject (A) and the far one (B)")
         PillRow {
@@ -234,7 +234,7 @@ fun DiopterPanel(vm: EditorViewModel) {
 
 @Composable
 fun CinemagraphPanel(vm: EditorViewModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Time stops, except in one place: paint what should keep moving (hair in the wind, water, smoke, a candle). The rest of the frame freezes on the moment at the playhead. Needs a tripod shot.")
         ValueSlider("Brush", "${(vm.removeBrush * 100).roundToInt()}", vm.removeBrush, 0.01f..0.12f) { vm.removeBrush = it }
         PillRow {
@@ -247,7 +247,7 @@ fun CinemagraphPanel(vm: EditorViewModel) {
 
 @Composable
 fun TwinsPanel(vm: EditorViewModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Be in the shot twice. Film two takes from the same tripod spot, you on one side, then the other. Put take 1 at the playhead with take 2 right after it.")
         Head("Where take 2 shows")
         PillRow {
@@ -264,7 +264,7 @@ fun TwinsPanel(vm: EditorViewModel) {
 @Composable
 fun StormPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("A storm rolls in: heavy cold light, a dark sky, and lightning that floods the scene for a few flickering frames, with bolts in the sky (behind people and buildings).")
         ValueSlider("Storm", "${(p.storm * 100).roundToInt()}", p.storm, 0f..1f, default = 0f) { vm.update(vm.params.copy(storm = it)) }
         ValueSlider("Lightning", if (p.lightning <= 0.001f) "Off" else "${(p.lightning * 100).roundToInt()}", p.lightning, 0f..1f, default = 0f) { vm.update(vm.params.copy(lightning = it)) }
@@ -279,7 +279,7 @@ fun StormPanel(vm: EditorViewModel) {
 @Composable
 fun HazePanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Blade Runner air: smoky haze lit by the city, neon lights bleeding wide colour into it, thicker in the distance.")
         ValueSlider("Haze", "${(p.haze * 100).roundToInt()}", p.haze, 0f..1f, default = 0f) { vm.update(vm.params.copy(haze = it)) }
         ValueSlider("Neon glow", "${(p.neon * 100).roundToInt()}", p.neon, 0f..1f, default = 0f) { vm.update(vm.params.copy(neon = it)) }
@@ -296,7 +296,7 @@ fun HazePanel(vm: EditorViewModel) {
 @Composable
 fun GoldenHourPanel(vm: EditorViewModel) {
     var sky by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Midday footage relit as the last hour of sun: a low warm light from the side (AI depth relight) with a glowing rim on people, warm highlights against cool shadows, and a soft glow.")
         PillRow { Pill("Also give it a golden sky", sky) { sky = !sky } }
         PillRow {
@@ -311,7 +311,7 @@ fun GoldenHourPanel(vm: EditorViewModel) {
 @Composable
 fun LensRainPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Rain on the glass: drops on the lens, each one a tiny lens bending the scene behind it, coming and going slowly.")
         ValueSlider("Drops", "${(p.lensRain * 100).roundToInt()}", p.lensRain, 0f..1f, default = 0f) { vm.update(vm.params.copy(lensRain = it)) }
         Note("Pairs well with Atmosphere → Rain and Storm.", 8)
@@ -321,7 +321,7 @@ fun LensRainPanel(vm: EditorViewModel) {
 @Composable
 fun ShakePanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Camera shake with real camera character: an operator's handheld breathing, walking steps, the jolt of an explosion, an earthquake, a car's vibration. Pushes in just enough that no edge shows.")
         Head("Style")
         PillRow {
@@ -339,7 +339,7 @@ fun ShakePanel(vm: EditorViewModel) {
 @Composable
 fun FilmGatePanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Real film: the camera gate's rounded corners, dust and dirt on the print, scratches, a hair caught in the gate, and film burns where the stock overexposes.")
         Head("Gate")
         PillRow { listOf("None", "35mm", "16mm", "Super 8").forEachIndexed { i, n -> Pill(n, p.filmGate == i) { vm.update(vm.params.copy(filmGate = i)) } } }
@@ -353,7 +353,7 @@ fun FilmGatePanel(vm: EditorViewModel) {
 @Composable
 fun LetterboxPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Black bars that slide in when the film turns epic and away again after: the moment the frame goes \"cinema\".")
         Head("Bar shape")
         PillRow { listOf(2.39f to "2.39", 2.0f to "2.00", 1.85f to "1.85", 2.76f to "2.76 (Ultra Panavision)").forEach { (a, n) -> Pill(n, p.bars == a) { vm.update(vm.params.copy(bars = a)) } } }
@@ -369,7 +369,7 @@ fun LetterboxPanel(vm: EditorViewModel) {
 @Composable
 fun PovPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("See through someone else's eyes, or a machine's: the looks films use for POV shots and memories.")
         val looks = listOf("None", "Night vision", "Thermal", "CCTV", "VHS found footage", "Flashback / dream")
         looks.chunked(3).forEach { row ->
@@ -384,7 +384,7 @@ fun PovPanel(vm: EditorViewModel) {
 @Composable
 fun TiltShiftPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Miniature world: a thin band in focus with blur above and below, and punchy colour, so a real city looks like a toy model. Best from high up, looking down.")
         ValueSlider("Miniature", "${(p.tilt * 100).roundToInt()}", p.tilt, 0f..1f, default = 0f) { vm.update(vm.params.copy(tilt = it)) }
         ValueSlider("Focus line", "${(p.tiltY * 100).roundToInt()}% down", p.tiltY, 0.1f..0.9f, default = 0.55f) { vm.update(vm.params.copy(tiltY = it)) }
@@ -396,7 +396,7 @@ fun TiltShiftPanel(vm: EditorViewModel) {
 @Composable
 fun DesqueezePanel(vm: EditorViewModel) {
     val cur = (vm.selectedClip ?: vm.project?.clips?.firstOrNull())?.transform?.squeeze ?: 1f
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Filmed through an anamorphic lens adapter (Moment, Sirui, Blazar…)? The picture is squeezed; this stretches it back to its real wide shape. Pick your adapter's factor.")
         PillRow {
             listOf(1f to "Off", 1.33f to "1.33×", 1.55f to "1.55×", 1.6f to "1.6×", 2f to "2×").forEach { (f, n) ->
@@ -413,7 +413,7 @@ fun VfxElementsPanel(vm: EditorViewModel) {
     val p = vm.params
     var slot by remember { mutableIntStateOf(1) }
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Drawn VFX placed in the shot: a fire with flickering light on the scene, a shower of sparks, rising smoke, a muzzle flash. Two at once (slot 1 and 2).")
         PillRow { Pill("Element 1", slot == 1) { slot = 1 }; Pill("Element 2", slot == 2) { slot = 2 } }
         val type = if (slot == 1) p.vfxType else p.vfx2Type
@@ -442,7 +442,7 @@ fun VfxElementsPanel(vm: EditorViewModel) {
 fun FlareLibraryPanel(vm: EditorViewModel) {
     val p = vm.params
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Cinema lens flares on a light in the shot. They can follow the brightest light as the camera moves.")
         val types = listOf("Anamorphic", "80s star", "Sun ring", "Ghost chain", "Blue streak", "Vintage warm")
         types.chunked(3).forEach { row ->
@@ -464,7 +464,7 @@ fun HyperlapsePanel(vm: EditorViewModel) {
     var speed by remember { mutableFloatStateOf(20f) }
     var blend by remember { mutableIntStateOf(4) }
     var defl by remember { mutableStateOf(true) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Speed a walk, a drive or a sky up 10-100×. Every real frame is used: several are blended into each (motion streaks smoothly, like a long-exposure time-lapse) and brightness flicker is evened out.")
         Head("Speed")
         PillRow { listOf(10f, 20f, 40f, 100f).forEach { s -> Pill("${s.toInt()}×", speed == s) { speed = s } } }
@@ -484,7 +484,7 @@ fun TrackedTitlePanel(vm: EditorViewModel) {
     var style by remember { mutableStateOf(com.cineforge.app.engine.Titles.Style.LOCATION) }
     var dur by remember { mutableLongStateOf(4000L) }
     val o = vm.selectedOverlay
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Text that lives in the scene: it sticks to a wall, the ground or the landscape and moves with real perspective as the camera moves (Fincher, Breaking Bad, Zombieland).")
         Head("1 · The title")
         PillRow {
@@ -516,7 +516,7 @@ fun TrackedTitlePanel(vm: EditorViewModel) {
 fun DialogueCleanPanel(vm: EditorViewModel) {
     var amt by remember { mutableFloatStateOf(0.6f) }
     var wind by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Removes steady noise behind voices (traffic, fans, hiss, air conditioning) by learning it from the pauses between words. Wind mode also cuts rumble and gusts.")
         ValueSlider("Strength", "${(amt * 100).roundToInt()}", amt, 0.1f..1f) { amt = it }
         PillRow { Pill("Wind / rumble", wind) { wind = !wind } }
@@ -528,7 +528,7 @@ fun DialogueCleanPanel(vm: EditorViewModel) {
 @Composable
 fun RoomSpacePanel(vm: EditorViewModel) {
     var amt by remember { mutableFloatStateOf(0.7f) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Makes a voice-over sound like it was recorded in the scene. Built on the phone from real room acoustics: early echoes and a decaying tail.")
         ValueSlider("Amount", "${(amt * 100).roundToInt()}", amt, 0.1f..1f) { amt = it }
         com.cineforge.app.engine.AudioLab.Space.values().forEach { sp ->
@@ -545,7 +545,7 @@ fun RoomSpacePanel(vm: EditorViewModel) {
 
 @Composable
 fun MusicFitPanel(vm: EditorViewModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Re-cuts the song so it ends exactly when the film ends, on its real ending: whole bars are removed (or repeated) in the middle, where the music sounds most alike on both sides, joined on the beat.")
         PillRow { Pill(vm.soundBusy ?: "Fit the music to the film", false) { if (vm.soundBusy == null) vm.musicFit() } }
         if (vm.selectedAudio?.original != null) PillRow { Pill("Restore original", false) { vm.restoreOriginalSound() } }
@@ -557,7 +557,7 @@ fun MusicFitPanel(vm: EditorViewModel) {
 fun MasterPanel(vm: EditorViewModel) {
     val m = vm.project?.master
     var eq by remember { mutableStateOf(m?.dialogueEq ?: true) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Finishes the whole mix like a film: measured to the loudness standard where you'll show it, a limiter so nothing ever clips, and an EQ that keeps voices clear.")
         PillRow { Pill("Dialogue EQ", eq) { eq = !eq } }
         Head("Master for")
@@ -575,7 +575,7 @@ fun MasterPanel(vm: EditorViewModel) {
 @Composable
 fun SelfTestPanel(vm: EditorViewModel) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Runs a test picture through the real effects engine on this phone, checks every effect group changes the picture, and reads the GPU's limits. If effects don't apply, this shows why.")
         PillRow {
             Pill(if (vm.selfTestBusy) "Testing…" else "Run the self-test", false) { vm.runSelfTest() }
@@ -600,7 +600,7 @@ fun ExplosionPanel(vm: EditorViewModel) {
     var size by remember { mutableFloatStateOf(0.45f) }
     var gunSize by remember { mutableFloatStateOf(0.12f) }
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Action in one tap at the playhead: picture, camera shake and sound together.")
         Head("Explosion")
         PillRow { Pill("Place it (tap)", vm.pickPoint == "vfx2") { vm.pickPoint = if (vm.pickPoint == "vfx2") null else "vfx2" } }
@@ -629,7 +629,7 @@ fun PowersPanel(vm: EditorViewModel) {
     val busy = vm.powerBusy
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) vm.setPortalImage(u) }
     DisposableEffect(Unit) { onDispose { vm.pickPoint = null } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         if (busy != null) Note(busy + " (keep the app open)")
         Head("Quality")
         val cin = vm.project?.cinemaFx == true

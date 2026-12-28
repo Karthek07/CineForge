@@ -46,7 +46,7 @@ internal fun Name(text: String) = Text(text, fontSize = 12.sp, color = Muted, mo
 fun PlacePanel(vm: EditorViewModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) vm.setPlace(u) }
     val o = vm.placeOverlay; val p = o?.place
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         SwipeRow {
             Pill(if (p == null) "Choose a photo or video" else "Change it", p == null) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
             Backdrops.NAMES.forEachIndexed { i, n -> Pill(n, o?.clip?.uri?.contains("/b_${i}_") == true) { vm.setBackdrop(i) } }
@@ -77,7 +77,7 @@ fun PlacePanel(vm: EditorViewModel) {
 fun Photo3DPanel(vm: EditorViewModel) {
     val c = vm.cam3dClip; val now = c?.cam3d
     var amount by remember(c?.id) { mutableFloatStateOf(now?.amount ?: 0.6f) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         if (c == null) { Small("Put the playhead on a photo in your timeline."); return@Column }
         SwipeRow {
             CAM3D_NAMES.forEachIndexed { i, n -> Pill(n, now?.move == i) { vm.setCam3D(i, amount) } }
@@ -96,7 +96,7 @@ fun Photo3DPanel(vm: EditorViewModel) {
 @Composable
 fun UpscalePanel(vm: EditorViewModel) {
     val c = vm.upscaleClip; val busy = vm.upscaleBusy
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         if (c == null) { Small("Put the playhead on a video clip."); return@Column }
         val k = com.cineforge.app.engine.UpscaleEffect.scaleFor(c.width, c.height); val o = com.cineforge.app.engine.UpscaleEffect.outSize(c.width, c.height, k.coerceAtLeast(1)); val sec = (c.endMs - c.startMs) / 1000f
         if (k == 0) { Small("This clip is ${c.width}×${c.height}: already sharp enough for a 4K film."); return@Column }

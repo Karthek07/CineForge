@@ -48,7 +48,7 @@ import kotlin.math.sqrt
 fun ScopesPanel(vm: EditorViewModel) {
     LaunchedEffect(Unit) { vm.loadStills(); if (vm.scopeMode == ScopeMode.OFF) vm.pickScope(ScopeMode.WAVEFORM) }
     DisposableEffect(Unit) { onDispose { vm.endCompare() } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ScopeMode.entries.forEach { m -> Pill(m.label, vm.scopeMode == m) { vm.pickScope(m) } }
             Pill("False colour", vm.falseColor) { vm.setFalseColour(!vm.falseColor) }
@@ -166,7 +166,7 @@ private fun PointGraph(key: Any, values: List<Float>, lo: Float, hi: Float, heig
 fun PrimariesPanel(vm: EditorViewModel) {
     val p = vm.params
     var hueTab by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Text("Colour management", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Standard", p.toneMap == 0) { vm.update(vm.params.copy(toneMap = 0)) }

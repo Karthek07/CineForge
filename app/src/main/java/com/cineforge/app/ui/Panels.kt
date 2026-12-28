@@ -352,8 +352,8 @@ fun ValueSlider(
 
 @Composable
 fun PanelShell(title: String, onReset: (() -> Unit)?, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).fillMaxWidth(), content = content)
+    Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth(), content = content)
         HorizontalDivider(color = LineColor)
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
@@ -381,7 +381,7 @@ fun ParamStrip(vm: EditorViewModel, defs: List<ParamDef>) {
     var sel by remember(defs) { mutableIntStateOf(0) }
     val def = defs[sel]
     val p = vm.params
-    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+    Column(Modifier.panelScroll().padding(top = 14.dp, bottom = 12.dp)) {
         ValueSlider(def.label, def.fmt(def.get(p)), def.get(p), def.range, trailing = { KeyControls(vm, def.key) }, default = def.default) {
             vm.update(def.set(vm.params, it))
         }
@@ -441,7 +441,7 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
         if (uri != null) vm.loadLut(uri)
     }
     val lutActive = p.lutId != null || vm.lutName != null
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+    Column(Modifier.panelScroll().padding(top = 10.dp)) {
         if (lutActive) {
             ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }, default = 1f) {
                 vm.update(vm.params.copy(lutAmount = it))
@@ -575,7 +575,7 @@ fun HslPanel(vm: EditorViewModel) {
     var band by remember { mutableIntStateOf(0) }
     val p = vm.params
     fun setAt(list: List<Float>, v: Float): List<Float> = list.toMutableList().also { it[band] = v }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
+    Column(Modifier.panelScroll().padding(top = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             HSL_BANDS.forEachIndexed { i, (_, color) ->
                 Box(
@@ -680,7 +680,7 @@ fun CinemaPanel(vm: EditorViewModel) {
         Project.ASPECT_16_9, Project.ASPECT_9_16, Project.ASPECT_239, Project.ASPECT_1_1,
         Project.ASPECT_4_3, Project.ASPECT_3_4, Project.ASPECT_4_5,
     )
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 14.dp, start = 18.dp, end = 18.dp)) {
+    Column(Modifier.panelScroll().padding(top = 14.dp, start = 18.dp, end = 18.dp)) {
         Text("Cinema bars", fontSize = 13.sp, color = Muted)
         Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             bars.forEach { (v, l) -> Pill(l, vm.params.bars == v) { vm.update(vm.params.copy(bars = v)) } }
@@ -699,7 +699,7 @@ fun CinemaPanel(vm: EditorViewModel) {
 fun ClipTrimPanel(vm: EditorViewModel, c: VideoClip) {
     val max = if (c.isImage) 60_000f else c.sourceDurationMs.toFloat()
     var range by remember(c.id, c.startMs, c.endMs) { mutableStateOf(c.startMs.toFloat()..c.endMs.toFloat()) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Column(Modifier.panelScroll().padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row {
             Text("In ${fmtTime(range.start.toLong())}", fontSize = 12.sp, color = Muted)
             Spacer(Modifier.weight(1f))
@@ -735,7 +735,7 @@ fun ClipTrimPanel(vm: EditorViewModel, c: VideoClip) {
 @Composable
 fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
     var v by remember(c.id, c.speed) { mutableFloatStateOf(c.speed) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 14.dp)) {
+    Column(Modifier.panelScroll().padding(top = 14.dp)) {
         ValueSlider("Speed", "%.2f×".format(v), v, 0.25f..4f, onFinished = { vm.setClipSpeed(c.id, v) }) { v = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f).forEach { s ->
@@ -790,7 +790,7 @@ fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
 @Composable
 fun ClipVolumePanel(vm: EditorViewModel, c: VideoClip) {
     var v by remember(c.id, c.volume) { mutableFloatStateOf(c.volume) }
-    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+    Column(Modifier.panelScroll().padding(top = 14.dp, bottom = 12.dp)) {
         ValueSlider("Clip volume", "${(v * 100).roundToInt()}%", v, 0f..1f, onFinished = { vm.setClipVolume(c.id, v) }) { v = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Mute clip", v == 0f) { v = 0f; vm.setClipVolume(c.id, 0f) }
@@ -805,7 +805,7 @@ fun ClipVolumePanel(vm: EditorViewModel, c: VideoClip) {
 @Composable
 fun AudioVolumePanel(vm: EditorViewModel, a: AudioClip) {
     var v by remember(a.id, a.volume) { mutableFloatStateOf(a.volume) }
-    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+    Column(Modifier.panelScroll().padding(top = 14.dp, bottom = 12.dp)) {
         ValueSlider("Volume", "${(v * 100).roundToInt()}%", v, 0f..1f, onFinished = { vm.setAudioVolume(a.id, v) }) { v = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.25f, 0.5f, 0.8f, 1f).forEach { s ->
@@ -824,7 +824,7 @@ fun AudioFadePanel(vm: EditorViewModel, a: AudioClip) {
     val maxFade = (a.lengthMs / 2).coerceIn(500L, 10_000L).toFloat()
     var fi by remember(a.id, a.fadeInMs) { mutableFloatStateOf(a.fadeInMs.toFloat()) }
     var fo by remember(a.id, a.fadeOutMs) { mutableFloatStateOf(a.fadeOutMs.toFloat()) }
-    Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
+    Column(Modifier.panelScroll().padding(top = 12.dp, bottom = 12.dp)) {
         ValueSlider("Fade in", fmtShort(fi.toLong()), fi, 0f..maxFade, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fi = it }
         ValueSlider("Fade out", fmtShort(fo.toLong()), fo, 0f..maxFade, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fo = it }
     }
@@ -834,7 +834,7 @@ fun AudioFadePanel(vm: EditorViewModel, a: AudioClip) {
 @Composable
 fun AudioTrimPanel(vm: EditorViewModel, a: AudioClip) {
     var range by remember(a.id, a.startMs, a.endMs) { mutableStateOf(a.startMs.toFloat()..a.endMs.toFloat()) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Column(Modifier.panelScroll().padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row {
             Text("In ${fmtTime(range.start.toLong())}", fontSize = 12.sp, color = Muted)
             Spacer(Modifier.weight(1f))
@@ -857,7 +857,7 @@ fun AudioTrimPanel(vm: EditorViewModel, a: AudioClip) {
 fun AudioPositionPanel(vm: EditorViewModel, a: AudioClip) {
     val total = vm.durationMs.coerceAtLeast(1000L).toFloat()
     var off by remember(a.id, a.offsetMs) { mutableFloatStateOf(a.offsetMs.toFloat()) }
-    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+    Column(Modifier.panelScroll().padding(top = 14.dp, bottom = 12.dp)) {
         ValueSlider("Starts at", fmtTime(off.toLong()), off, 0f..(total - 300f).coerceAtLeast(1f), onFinished = { vm.setAudioOffset(a.id, off.toLong()) }) { off = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Start of movie", false) { off = 0f; vm.setAudioOffset(a.id, 0L) }
@@ -892,7 +892,7 @@ private val keepSize = Size.Zero
 fun FocusPanel(vm: EditorViewModel) {
     val m = vm.focusMask
     var blur by remember(m?.id) { mutableFloatStateOf(m?.let { -it.sharpness } ?: 0.6f) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+    Column(Modifier.panelScroll().padding(top = 10.dp)) {
         Text(
             if (m == null) "Pick what stays in focus. The background melts into lens blur, and in videos the focus follows the subject as it moves."
             else "In focus: ${m.label.let { _ -> com.cineforge.app.engine.MaskType.of(m.type).label }}. Drag to set how strong the background blur is.",
@@ -934,7 +934,7 @@ fun AutoEditPanel(vm: EditorViewModel) {
     var look by remember { mutableStateOf(looks.firstOrNull()?.name) }
     var pace by remember { mutableIntStateOf(1) }
     var len by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 12.dp)) {
         Text(
             "Uses your clips and the music track: the best moments (sharp, steady, well lit), cut on the beat, with Hollywood transitions and a look. It makes a new project; this one stays as it is.",
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
@@ -971,7 +971,7 @@ fun MatchPanel(vm: EditorViewModel) {
     val ref = vm.selectedClip ?: p?.clips?.firstOrNull { vm.playheadInside(it) }
     val idx = p?.clips?.indexOfFirst { it.id == ref?.id } ?: -1
     var amt by remember { mutableFloatStateOf(p?.clips?.firstOrNull { it.match != null }?.matchAmount ?: 1f) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+    Column(Modifier.panelScroll().padding(top = 10.dp)) {
         Text(
             "Makes clips from different cameras (phone, DJI, Blackmagic) look like one: the other clips take the colour, contrast and exposure of the reference clip. Your grade and looks still apply on top.",
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
@@ -1077,7 +1077,7 @@ fun FilmLooksPanel(vm: EditorViewModel) {
     val p = vm.params
     fun near(a: Float, b: Float) = kotlin.math.abs(a - b) < 0.004f
     val stock = FILM_STOCKS.firstOrNull { it.lut == p.lutId && near(it.grain, p.grain) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 10.dp, bottom = 16.dp)) {
         Text(
             if (vm.gradeClip != null) "Applies to the selected clip." else "Applies to all clips (select a clip to change only that one).",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp),

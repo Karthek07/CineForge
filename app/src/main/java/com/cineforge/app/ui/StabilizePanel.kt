@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
 fun StabilizePanel(vm: EditorViewModel, c: VideoClip) {
     val progress = vm.stabProgress[c.id]
     val st = c.stab
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
+    Column(Modifier.panelScroll().padding(top = 12.dp)) {
         when {
             progress != null -> {
                 Text(

@@ -79,7 +79,7 @@ fun GradeRoom(vm: EditorViewModel) {
 @Composable
 private fun WheelsTab(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+    Column(Modifier.panelScroll().padding(bottom = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             BigWheel("Lift", "shadows", p.lift, Modifier.weight(1f)) { vm.update(vm.params.copy(lift = it)) }
             BigWheel("Gamma", "mids", p.gamma, Modifier.weight(1f)) { vm.update(vm.params.copy(gamma = it)) }
@@ -174,7 +174,7 @@ private fun ZonesTab(vm: EditorViewModel) {
     var sel by rememberSaveable { mutableIntStateOf(1) }
     val now by rememberUpdatedState(p.zoneExp)
     fun put(l: List<Float>, i: Int, v: Float) = List(5) { if (it == i) v else l.getOrElse(it) { 0f } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+    Column(Modifier.panelScroll().padding(bottom = 12.dp)) {
         val lo = -6.3f; val hi = 3.4f; val top = 2f
         Canvas(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(132.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF0E0E0E)).pointerInput(Unit) {
             awaitEachGesture {
@@ -232,7 +232,7 @@ private fun SkinTab(vm: EditorViewModel) {
         vm.scopeInPanel = true; vm.pickScope(ScopeMode.VECTORSCOPE)
         onDispose { vm.pickPoint = null; vm.scopeInPanel = false; vm.pickScope(before) }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+    Column(Modifier.panelScroll().padding(bottom = 12.dp)) {
         Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(124.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF0E0E0E)).padding(5.dp)) { VectorScope(vm, Modifier.fillMaxSize()) }
             Column(Modifier.padding(start = 12.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {

@@ -117,7 +117,7 @@ fun CropPanel(vm: EditorViewModel, c: VideoClip) {
     var mode by remember { mutableIntStateOf(0) }
     val t = vm.transformOf(c)
     val m = CROP_MODES[mode]
-    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 10.dp)) {
         // Aspect presets
         val selectedPreset = ASPECT_PRESETS.indexOfFirst { p ->
             val r = p.ratio(c, t, vm)

@@ -271,7 +271,7 @@ private fun arrow(d: DrawScope, a: Offset, b: Offset, s: Float) {
 
 @Composable
 fun ReframePanel(vm: EditorViewModel) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+    Column(Modifier.panelScroll().padding(top = 10.dp)) {
         Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Finds the face or subject under the playhead and frames it like a camera operator.", fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f))
             if (vm.reframing) CircularProgressIndicator(Modifier.size(18.dp), color = White, strokeWidth = 2.dp)
@@ -470,7 +470,7 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
     var bars by remember { mutableStateOf(false) }
     var whole by remember { mutableStateOf(false) }
     var cat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(TEMPLATE_CATEGORIES.first()) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 12.dp)) {
         // Category tabs (one category at a time), then one row of options.
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (listOf("Mine") + TEMPLATE_CATEGORIES + "Shots").forEach { c ->

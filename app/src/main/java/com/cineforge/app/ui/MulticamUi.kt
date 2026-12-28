@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AtmospherePanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text(if (vm.gradeClip != null) "Applies to the selected clip." else "Applies to all clips (select a clip to change only that one).",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         listOf<Triple<String, Float, (Float) -> com.cineforge.app.engine.GradeParams>>(
@@ -66,7 +66,7 @@ fun MulticamPanel(vm: EditorViewModel) {
         val sources = p.clips.filter { !it.isImage }.distinctBy { it.uri }
         var chosen by remember { mutableStateOf(sources.map { it.uri }.toSet()) }
         var audio by remember { mutableStateOf(sources.firstOrNull { it.hasAudio }?.uri ?: sources.firstOrNull()?.uri) }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+        Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
             Text("Add every camera's full recording to the timeline first (phone, DJI, Blackmagic…). The app lines them up by their sound, then you cut between angles like a TV director.",
                 fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
             if (sources.size < 2) Text("Add at least two recordings of the same moment.", fontSize = 12.sp, color = White, modifier = Modifier.padding(20.dp))
@@ -92,7 +92,7 @@ fun MulticamPanel(vm: EditorViewModel) {
     val ctx = LocalContext.current
     val cur = vm.angleAtPlayhead()
     val tick = vm.positionMs / 400
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text(if (vm.pendingCutCount > 0) "${vm.pendingCutCount} cut${if (vm.pendingCutCount > 1) "s" else ""} recorded: they appear when you stop."
             else "Tap an angle to cut to it at the playhead. While playing, tap along like a live director; the cuts land when you stop.",
             fontSize = 11.sp, color = if (vm.pendingCutCount > 0) White else Muted, modifier = Modifier.padding(horizontal = 20.dp))
@@ -137,7 +137,7 @@ fun SkyPanel(vm: EditorViewModel) {
         if (u != null) vm.setSkyImage(u)
     }
     val onPickPhoto = { picker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("AI finds the sky in every frame and swaps it. The scene below takes a little of the new sky's light.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -159,7 +159,7 @@ fun SkyPanel(vm: EditorViewModel) {
 @Composable
 fun DepthPanel(vm: EditorViewModel) {
     val p = vm.params
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         if (!vm.depthAvailable) {
             Text("The depth AI model isn't in this build.", fontSize = 12.sp, color = White, modifier = Modifier.padding(20.dp))
             return@Column
