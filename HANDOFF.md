@@ -757,3 +757,11 @@ The owner films with several phones and camera apps and wants everything to work
 - `engine/Pictures.kt`: every photo is opened with `Pictures.decode()` (never `ImageDecoder.decodeBitmap` directly). Incomplete file: read once more as a whole; if data is really missing, the part that exists is shown and the user is told once. The log line `[photo]` holds size, first and last bytes of such a file.
 - `OverlaySources`: a source that can't be opened is tried again after 2 s, not on every frame. `Backdrops` files are written to a temp name first.
 - `PictureTest`.
+
+## v9.8.0 (versionCode 112): big picture while editing, Reset everywhere, steadier playback
+- **Picture first** (`ui/Adjusting.kt`, `EditorScreen`): with a tool open the timeline hides (not for `TIMELINE_TOOLS`), a thin `SeekLine` replaces it; drag the play row up or double-tap it to see the timeline (`peek`). While a `ValueSlider` or wheel is dragged (`Adjusting.on`) the panel fades out and the preview is shown larger with a graphicsLayer: the video surface is never resized. No effect when the frame already fills the width (16:9). `PANEL_MAX` 312 dp. Colour wheels: one at a time.
+- **9:16**: a new film made only of vertical videos becomes 9:16; an existing one gets a white "switch to 9:16" button.
+- **Reset** (`resetTool` in Panels.kt): Filters never cleared `lutId`, Templates did nothing, and "All clips" skipped clips with a grade of their own. Now `vm.eachGrade(reset = true) { … }` works on the clip or on the film and all clips and drops the keyframes of what it sets. Clips keep `before` (state before a template or shot). Tools that make things go back to how the film was when the tool was opened. New tools: add a line in `resetTool`.
+- **"All clips" edits** (`update`): changed values also go to clips with a grade of their own (`carryToOwn`).
+- **Playback**: `isPlaying` = what the user asked for (also while loading); at the end the player really pauses; edits within 300 ms reload once; loading for more than 8 s restarts the preview; no redraw of a still frame while playing.
+- `EditTest`: a_reset, b_playing, c_screens.

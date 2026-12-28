@@ -242,7 +242,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool, opened: com.cineforge.app.model.P
             bloom = 0f, halation = 0f, rays = 0f, skyType = if (it.skyType == 1) 0 else it.skyType) }
         Tool.FOCUS -> vm.clearCinematicFocus()
         Tool.MATCH -> if (vm.hasMatch) vm.clearMatch() else back()
-        Tool.SCOPES -> { vm.endCompare(); vm.pickScope(ScopeMode.OFF); vm.note("Scopes are off."); return }
+        Tool.SCOPES -> { vm.endCompare(); vm.pickScope(com.cineforge.app.engine.ScopeMode.OFF); vm.note("Scopes are off."); return }
         Tool.FILM_MOTION -> vm.setFilmMotion(0, false)
         Tool.DENOISE -> vm.setDenoise(vm.selectedClip?.id, 0f)
         Tool.DESQUEEZE -> vm.setSqueeze(1f)
