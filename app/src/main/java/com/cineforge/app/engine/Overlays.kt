@@ -180,16 +180,20 @@ private class ImageSource(context: Context, uri: Uri) : OverlaySource {
  * sync frame. Works the same in the live preview and in the (non-realtime) export.
  */
 private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySource {
-    override val texId: Int = GlUtil.createExternalTexture()
-    override val oes = true
+    /** The decoder's texture. Some drivers show nothing when it is drawn twice without a new frame, so each frame is copied once. */
+    private val ext: Int = GlUtil.createExternalTexture()
+    override val oes = false
+    override val texId: Int get() = pic
+    private var pic = 0; private var fbo = 0; private var ten = false; private var copy: GlProgram? = null
     override val width: Int
     override val height: Int
     override val matrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private val stm = FloatArray(16)
     override var lastUsed = SystemClock.uptimeMillis()
     override val glContext: Any = OverlaySources.owner()
 
     private val thread = HandlerThread("overlay-dec").apply { start() }
-    private val st = SurfaceTexture(texId)
+    private val st = SurfaceTexture(ext)
     private val surface: Surface
     private val ex = MediaExtractor()
     private val codec: MediaCodec
@@ -200,7 +204,6 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
     private var pendIdx = -1
     private var pendPts = 0L
     private var fed = false
-    private var told = 0
     private var spoke = false
     private val csd = ArrayList<java.nio.ByteBuffer>()
     private var config = mutableListOf<java.nio.ByteBuffer>()
@@ -227,6 +230,8 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         if (rot % 180 != 0) { width = h; height = w } else { width = w; height = h }
         format.setInteger(MediaFormat.KEY_ROTATION, rot) // the decoder rotates into the surface
         for (k in listOf("csd-0", "csd-1", "csd-2")) if (format.containsKey(k)) format.getByteBuffer(k)?.let { csd += it.duplicate() }
+        ten = format.containsKey(MediaFormat.KEY_COLOR_TRANSFER) && format.getInteger(MediaFormat.KEY_COLOR_TRANSFER).let { it == 6 || it == 7 } ||
+            format.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_HEVC && format.containsKey(MediaFormat.KEY_PROFILE) && format.getInteger(MediaFormat.KEY_PROFILE) != android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
         codec = VideoFrames.openDecoder(format, surface)
     }
 
@@ -272,9 +277,28 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
             available = false
         }
         st.updateTexImage()
-        st.getTransformMatrix(matrix)
-        if (HdrMix.testCarrier != null && told++ < 14) com.cineforge.app.CrashLog.log("second-picture", "${codec.name} shows $pts, stamp ${st.timestamp / 1000}, matrix ${matrix[0]} ${matrix[5]} ${matrix[12]} ${matrix[13]}")
+        st.getTransformMatrix(stm)
+        keep()
         shownPts = pts
+    }
+
+    /** Copies the decoder's frame into [pic] (10 bits per colour for 10-bit video). */
+    private fun keep() {
+        val was = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, was, 0); val vp = IntArray(4); GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        if (pic == 0) {
+            val t = IntArray(1); GLES20.glGenTextures(1, t, 0); pic = t[0]
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pic)
+            for (p in intArrayOf(GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_TEXTURE_MAG_FILTER)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, p, GLES20.GL_LINEAR)
+            for (p in intArrayOf(GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_TEXTURE_WRAP_T)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, p, GLES20.GL_CLAMP_TO_EDGE)
+            if (ten) GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, android.opengl.GLES30.GL_RGB10_A2, width, height, 0, GLES20.GL_RGBA, android.opengl.GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, null)
+            else GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            fbo = GlUtil.createFboForTexture(pic)
+        }
+        val p = copy ?: GlProgram(PlaceFx.VERTEX, "#extension GL_OES_EGL_image_external : require\nprecision highp float;\nuniform samplerExternalOES uTex; uniform mat4 uM; varying vec2 vTexCoords;\nvoid main() { gl_FragColor = vec4(texture2D(uTex, (uM * vec4(vTexCoords, 0.0, 1.0)).xy).rgb, 1.0); }")
+            .also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE); copy = it }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo); GLES20.glViewport(0, 0, width, height); GLES20.glDisable(GLES20.GL_BLEND)
+        p.use(); p.setSamplerTexIdUniform("uTex", ext, 0); p.setFloatsUniform("uM", stm); p.bindAttributesAndUniforms(); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, was[0]); GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
     }
 
     override fun prepare(srcUs: Long): Boolean {
@@ -309,6 +333,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
                 else codec.releaseOutputBuffer(o, false)
             }
         }
+        if (shownPts == Long.MIN_VALUE) com.cineforge.app.CrashLog.log("second-picture", "${runCatching { codec.name }.getOrNull()} gives no picture")
         return shownPts != Long.MIN_VALUE
     }
 
@@ -319,7 +344,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         runCatching { surface.release() }
         runCatching { st.release() }
         thread.quitSafely()
-        if (glCurrent) runCatching { GlUtil.deleteTexture(texId) }
+        if (glCurrent) { runCatching { GlUtil.deleteTexture(ext) }; runCatching { copy?.delete() }; if (pic != 0) { runCatching { GlUtil.deleteFbo(fbo) }; runCatching { GlUtil.deleteTexture(pic) } } }
     }
 }
 

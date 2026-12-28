@@ -61,9 +61,11 @@ class FormatTest {
         TestKit.main { vm.project?.clips?.firstOrNull()?.let { c = "${it.width}x${it.height} ${it.lengthMs}ms ${it.fps}fps sound ${it.hasAudio}"; n = Uri.parse(it.uri) }; vm.message?.let { TestKit.log("     says $it") } }
         CrashLog.snapshot().lines().filter { it.contains("[import") }.takeLast(4).forEach { TestKit.log("     $it") }
         check(c.startsWith("960x540 1000ms"), "the copy: $c"); TestKit.show(TestKit.frame(n, 500_000, 960, 540), "prores")
-        val s = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, n.toString()); val o = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, u.toString())
+        val s = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, n.toString()); val o = 0.125f
         fun peak(x: com.cineforge.app.engine.AudioLab.Stereo?) = x?.l?.maxOf { abs(it) } ?: 0f
-        check(o != null && peak(o) in 0.08f..0.2f, "24-bit sound is read right (${o?.size}, peak ${peak(o)})"); check(s != null && abs(peak(s) - peak(o)) < 0.05f, "its sound is in the copy (${s?.size}, peak ${peak(s)})")
+        check(s != null && abs(peak(s) - o) < 0.03f && s.size in 46000..52000, "its 24-bit sound is in the copy (${s?.size}, peak ${peak(s)})")
+        val h = com.cineforge.app.engine.MediaImport.open(TestKit.ctx, TestKit.asset("h264_pcm24.mov"), { false }) {}; val hs = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, h.toString())
+        check(hs != null && abs(peak(hs) - o) < 0.03f, "H.264 with 24-bit sound: ${h.lastPathSegment}, ${hs?.size}, peak ${peak(hs)}"); TestKit.frame(h, 300_000)
         export("prores")?.let { check(mean(f(it, 500)) > 40, "exports (${mean(f(it, 500))})") }
         done()
     }

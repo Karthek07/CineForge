@@ -31,7 +31,7 @@ object MediaImport {
     fun open(ctx: Context, uri: Uri, stopped: () -> Boolean, progress: (Int) -> Unit): Uri {
         val mime = runCatching { ctx.contentResolver.getType(uri) }.getOrNull() ?: ""
         if (mime.startsWith("image/") || mime.startsWith("audio/")) return uri
-        if (playable(ctx, uri)) return uri
+        if (playable(ctx, uri)) return withSound(ctx, uri, stopped, progress)
         val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return uri
         pfd.use {
             val mov = Mov(FileInputStream(it.fileDescriptor).channel)
@@ -40,6 +40,37 @@ object MediaImport {
             if (mov.codec in setOf("apch", "apcn", "apcs", "apco", "ap4h", "ap4x")) return Uri.fromFile(prores(ctx, uri, mov, stopped, progress))
             throw CantOpen("This video is ${NAMES[mov.codec] ?: mov.codec}. This phone can't play that kind of video, so it can't be edited.")
         }
+    }
+
+    /** Some files carry uncompressed sound the phone doesn't see: the picture is then copied untouched next to sound it can play. */
+    private fun withSound(ctx: Context, uri: Uri, stopped: () -> Boolean, progress: (Int) -> Unit): Uri {
+        val ex = MediaExtractor()
+        try {
+            ex.setDataSource(ctx, uri, null)
+            if (Pcm.track(ex) != null) return uri
+            val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return uri
+            pfd.use { p ->
+                val mov = Mov(FileInputStream(p.fileDescriptor).channel); if (!runCatching { mov.open() }.getOrDefault(false) || mov.sound == null) return uri
+                val out = File(File(ctx.filesDir, "imports").apply { mkdirs() }, "s_${uri.toString().hashCode().toUInt().toString(16)}_${mov.sizes.size}_${mov.durationUs}.mp4"); if (out.length() > 1000) return Uri.fromFile(out)
+                val s = aac(ctx, uri, mov, stopped) ?: return uri
+                CrashLog.log("import", "sound the phone can't see: ${mov.sound!!.bits} bit, ${mov.sound!!.channels} ch; the picture is copied")
+                val t = (0 until ex.trackCount).first { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/") }; val f = ex.getTrackFormat(t); ex.selectTrack(t)
+                val tmp = File(out.path + ".part"); tmp.delete(); val m = MediaMuxer(tmp.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                try {
+                    m.setOrientationHint(mov.rotation); val vt = m.addTrack(f); val at = m.addTrack(s.first); m.start()
+                    val buf = ByteBuffer.allocateDirect((mov.sizes.maxOrNull() ?: 0) + (1 shl 20)); val info = MediaCodec.BufferInfo(); var i = 0; var n = 0
+                    while (ex.sampleTime >= 0) {
+                        if (stopped()) throw java.util.concurrent.CancellationException()
+                        buf.clear(); val k = ex.readSampleData(buf, 0); val ts = ex.sampleTime; info.set(0, k, ts, if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0); m.writeSampleData(vt, buf, info)
+                        while (i < s.second.size && s.second[i].first <= ts) { val (q, d) = s.second[i++]; info.set(0, d.size, q, 0); m.writeSampleData(at, ByteBuffer.wrap(d), info) }
+                        if (n++ % 30 == 0) progress((n * 100L / mov.sizes.size.coerceAtLeast(1)).toInt().coerceAtMost(99)); if (!ex.advance()) break
+                    }
+                    while (i < s.second.size) { val (q, d) = s.second[i++]; info.set(0, d.size, q, 0); m.writeSampleData(at, ByteBuffer.wrap(d), info) }
+                    m.stop(); check(tmp.renameTo(out)); return Uri.fromFile(out)
+                } finally { runCatching { m.release() }; tmp.delete() }
+            }
+        } catch (e: java.util.concurrent.CancellationException) { throw e }
+        catch (e: Exception) { CrashLog.error("import-sound", e); return uri } finally { ex.release() }
     }
 
     /** True when there is no video in it, or video with a decoder on this phone. */
@@ -71,7 +102,7 @@ object MediaImport {
         val out = File(dir, "pr_${uri.toString().hashCode().toUInt().toString(16)}_${mov.sizes.size}_${mov.durationUs}.mp4")
         if (out.length() > 1000) return out
         val n = mov.sizes.size; val w = mov.width / 2 * 2; val h = mov.height / 2 * 2; val fps = (n * 1_000_000.0 / mov.durationUs.coerceAtLeast(1)).coerceIn(1.0, 240.0)
-        val sound = runCatching { aac(ctx, uri, stopped) }.onFailure { if (!stopped()) CrashLog.error("import-sound", it) }.getOrNull()
+        val sound = runCatching { aac(ctx, uri, mov, stopped) }.onFailure { if (!stopped()) CrashLog.error("import-sound", it) }.getOrNull()
         val e = encoder(w, h); CrashLog.log("import", "ProRes ${mov.codec} ${w}x$h ${"%.2f".format(fps)}fps $n frames -> ${e.name}${if (e.ten) " 10-bit" else " 8-bit"}, sound ${sound?.second?.size}")
         val tmp = File(out.path + ".part"); tmp.delete()
         val cores = Runtime.getRuntime().availableProcessors().coerceIn(2, 8); val pool = Executors.newFixedThreadPool(cores)
@@ -144,9 +175,9 @@ object MediaImport {
     }
 
     /** The file's sound as AAC (320 kb/s): format and (time, data) of every packet, or null when it is silent. */
-    private fun aac(ctx: Context, uri: Uri, stopped: () -> Boolean): Pair<MediaFormat, List<Pair<Long, ByteArray>>>? {
+    private fun aac(ctx: Context, uri: Uri, mov: Mov, stopped: () -> Boolean): Pair<MediaFormat, List<Pair<Long, ByteArray>>>? {
         val ex = MediaExtractor(); val has = try { ex.setDataSource(ctx, uri, null); Pcm.track(ex) != null } finally { ex.release() }
-        if (!has) return null
+        val own = mov.sound; if (!has && own == null) return null
         val rate = AudioLab.RATE
         val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 2).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC); setInteger(MediaFormat.KEY_BIT_RATE, 320_000); setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384) }
         val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC); val out = ArrayList<Pair<Long, ByteArray>>(); var of: MediaFormat? = null
@@ -156,7 +187,12 @@ object MediaImport {
             while (!done) {
                 if (stopped()) return null
                 if (!end) { val i = enc.dequeueInputBuffer(2_000); if (i >= 0) {
-                    if (s == null || p >= s.size) { s = AudioLab.decode(ctx, uri.toString(), win * sec * 1_000_000L, (win + 1) * sec * 1_000_000L - 1, maxSec = sec); p = 0; win++ }
+                    if (s == null || p >= s.size) { s = if (own != null) {
+                            // Read by the app itself, brought to 48 kHz where needed.
+                            val r = own.rate.toDouble() / rate; val a = (win.toLong() * sec * rate * r).toLong(); val y = mov.soundAt(a, (sec * rate * r).toInt() + 2); val k = min((sec * rate).toLong(), ((own.total - a) / r).toLong().coerceAtLeast(0)).toInt()
+                            fun g(j: Int, h: Int): Float { val q = j * r; val i0 = q.toInt(); val t = (q - i0).toFloat(); val u = y.getOrElse(i0 * 2 + h) { 0f }; val v = y.getOrElse(i0 * 2 + 2 + h) { u }; return u + (v - u) * t }
+                            AudioLab.Stereo(FloatArray(k) { g(it, 0) }, FloatArray(k) { g(it, 1) })
+                        } else AudioLab.decode(ctx, uri.toString(), win * sec * 1_000_000L, (win + 1) * sec * 1_000_000L - 1, maxSec = sec); p = 0; win++ }
                     val x = s
                     if (x == null || x.size == 0) { enc.queueInputBuffer(i, 0, 0, fed * 1_000_000L / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM); end = true }
                     else { val b = enc.getInputBuffer(i)!!.order(ByteOrder.nativeOrder()); b.clear(); val k = min(x.size - p, min(1024, b.capacity() / 4)); for (j in 0 until k) { b.putShort((x.l[p + j].coerceIn(-1f, 1f) * 32767).toInt().toShort()); b.putShort((x.r[p + j].coerceIn(-1f, 1f) * 32767).toInt().toShort()) }

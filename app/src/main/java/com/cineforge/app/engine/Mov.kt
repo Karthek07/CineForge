@@ -34,8 +34,49 @@ class Mov(private val ch: FileChannel) {
             p += s
         }
         val m = moov ?: return false; var ok = false
-        boxes(m, 0, m.limit()) { t, a, b -> if (t == "trak" && !ok) ok = trak(m, a, b) }
+        boxes(m, 0, m.limit()) { t, a, b -> if (t == "trak") { if (!ok) ok = trak(m, a, b); if (sound == null) runCatching { sound = pcm(m, a, b) } } }
         return ok
+    }
+
+    /** An uncompressed sound track: where its pieces lie in the file (place, frames). */
+    class Sound(val rate: Int, val channels: Int, val bits: Int, val float: Boolean, val big: Boolean, val at: LongArray, val frames: IntArray) { val step get() = channels * bits / 8; val total get() = frames.sumOf { it.toLong() } }
+    var sound: Sound? = null; private set
+
+    /** Up to [n] frames from frame [from], first two channels, −1..1 (left, right one after the other). */
+    fun soundAt(from: Long, n: Int): FloatArray {
+        val s = sound ?: return FloatArray(0); var skip = from; var i = 0; while (i < s.at.size && skip >= s.frames[i]) { skip -= s.frames[i]; i++ }
+        val out = FloatArray(n * 2); var k = 0
+        while (i < s.at.size && k < n) {
+            val c = minOf(s.frames[i] - skip.toInt(), n - k); val b = read(s.at[i] + skip * s.step, c * s.step); b.order(if (s.big) java.nio.ByteOrder.BIG_ENDIAN else java.nio.ByteOrder.LITTLE_ENDIAN); val w = s.bits / 8; val have = b.limit() / s.step
+            for (f in 0 until minOf(c, have)) for (h in 0..1) { val p = f * s.step + minOf(h, s.channels - 1) * w
+                out[(k + f) * 2 + h] = when { s.float && w == 4 -> b.getFloat(p); s.float -> b.getDouble(p).toFloat(); w == 2 -> b.getShort(p) / 32768f; w == 4 -> b.getInt(p) / 2147483648f; w == 1 -> b.get(p) / 128f
+                    else -> { val x = b.get(p + (if (s.big) 0 else 2)).toInt(); val y = b.get(p + 1).toInt() and 255; val z = b.get(p + (if (s.big) 2 else 0)).toInt() and 255; ((x shl 16) or (y shl 8) or z) / 8388608f } } }
+            k += c; skip = 0; i++
+        }
+        return if (k == n) out else out.copyOf(k * 2)
+    }
+
+    private fun pcm(m: ByteBuffer, a: Int, b: Int): Sound? {
+        var snd = false; var st = -1 to -1
+        boxes(m, a, b) { t, x, y -> if (t == "mdia") boxes(m, x, y) { u, i, j -> if (u == "hdlr" && name(m, i + 8) == "soun") snd = true; if (u == "minf") boxes(m, i, j) { v, k, l -> if (v == "stbl") st = k to l } } }
+        if (!snd || st.first < 0) return null
+        var rate = 0; var ch = 0; var bits = 0; var fl = false; var big = false; var ok = false; var chunks = LongArray(0); var stsc = 0; var fixed = 1
+        boxes(m, st.first, st.second) { t, x, y -> when (t) {
+            "stsd" -> { val e = x + 8; val size = m.getInt(e); val f = name(m, e + 4); val v = m.getShort(e + 16).toInt(); ch = m.getShort(e + 24).toInt(); bits = m.getShort(e + 26).toInt(); rate = m.getInt(e + 32) ushr 16
+                ok = f in setOf("sowt", "twos", "in24", "in32", "fl32", "fl64", "lpcm", "raw ")
+                big = f != "sowt" && f != "lpcm"; when (f) { "in24" -> bits = 24; "in32" -> bits = 32; "fl32" -> { bits = 32; fl = true }; "fl64" -> { bits = 64; fl = true } }
+                if (v == 2) { rate = m.getDouble(e + 40).toInt(); ch = m.getInt(e + 48); bits = m.getInt(e + 56); val g = m.getInt(e + 60); fl = g and 1 != 0; big = g and 2 != 0 }
+                // "enda" says when the numbers are the other way round.
+                for (i in e + 36 until minOf(e + size, y) - 9) if (name(m, i) == "enda") { if (m.getShort(i + 4).toInt() == 1) big = false; break } }
+            "stsz" -> fixed = m.getInt(x + 4)
+            "stco" -> { val c = minOf(m.getInt(x + 4), (y - x - 8) / 4); chunks = LongArray(c) { m.getInt(x + 8 + it * 4).toLong() and 0xFFFFFFFFL } }
+            "co64" -> { val c = minOf(m.getInt(x + 4), (y - x - 8) / 8); chunks = LongArray(c) { m.getLong(x + 8 + it * 8) } }
+            "stsc" -> stsc = x
+        } }
+        if (!ok || rate <= 0 || ch <= 0 || bits < 8 || stsc == 0 || fixed == 0) return null
+        val fr = IntArray(chunks.size); val c = m.getInt(stsc + 4)
+        for (e in 0 until c) { val first = m.getInt(stsc + 8 + e * 12) - 1; val per = m.getInt(stsc + 12 + e * 12); val until = if (e + 1 < c) m.getInt(stsc + 8 + (e + 1) * 12) - 1 else chunks.size; for (k in first until minOf(until, chunks.size)) fr[k] = per }
+        return Sound(rate, ch, bits, fl, big, chunks, fr)
     }
 
     private fun trak(m: ByteBuffer, a: Int, b: Int): Boolean {
