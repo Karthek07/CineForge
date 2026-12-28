@@ -751,3 +751,9 @@ The owner films with several phones and camera apps and wants everything to work
 - Full names: film looks, transitions and slider chips use two lines; camera angle and template cards show all their text; dock tools are 86 dp wide; "Done" sits at the right edge.
 - `PanelTest`: opens every tool, sub-tab, toolbar section, the export sheet, home and the photo editor at 411 dp / 560 dpi (the owner's phone; test.yml picks the pixel_7_pro profile when `only` holds PanelTest), swipes each to its end, and logs CUT / SHORTENED / BROKEN texts with pictures. Run it after any UI change.
 - `ZonesTest`: the colour room's other tabs, on the small emulator. At 1440 x 3120 the emulator process itself died when the HDR zones tab opened (no app crash logged).
+
+## v9.7.2 (versionCode 111): incomplete photos open
+- The owner's phone logged `ImageDecoder: Input was incomplete` for a photo used as overlay: the layer stayed invisible, and it was decoded again for every frame. Seen in the log only; the file itself was not available.
+- `engine/Pictures.kt`: every photo is opened with `Pictures.decode()` (never `ImageDecoder.decodeBitmap` directly). Incomplete file: read once more as a whole; if data is really missing, the part that exists is shown and the user is told once. The log line `[photo]` holds size, first and last bytes of such a file.
+- `OverlaySources`: a source that can't be opened is tried again after 2 s, not on every frame. `Backdrops` files are written to a temp name first.
+- `PictureTest`.

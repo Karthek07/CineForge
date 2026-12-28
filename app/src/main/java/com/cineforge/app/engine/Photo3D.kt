@@ -88,7 +88,7 @@ object Photo3D {
         val d0 = dir(ctx, uri); if (ready(d0)) return d0
         check(OpenCVLoader.initLocal()); d0.mkdirs()
         progress("Looking at the photo…")
-        val src = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(ctx.contentResolver, Uri.parse(uri))) { dec, info, _ ->
+        val src = Pictures.decode(ctx, Uri.parse(uri)) { dec, info ->
             val k = LONG.toFloat() / max(info.size.width, info.size.height)
             dec.setTargetSize((info.size.width * k).roundToInt().coerceAtLeast(16), (info.size.height * k).roundToInt().coerceAtLeast(16)); dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
             dec.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))

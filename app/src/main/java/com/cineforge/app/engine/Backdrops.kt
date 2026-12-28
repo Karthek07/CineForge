@@ -35,7 +35,8 @@ object Backdrops {
             }
             b.setPixels(row, 0, w, 0, y, w, 1)
         }
-        f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }; b.recycle()
+        val t = File(f.path + ".tmp"); val ok = t.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }; b.recycle()
+        if (!ok || !t.renameTo(f)) { t.delete(); error("The phone's storage is full.") }
         return f
     }
 }

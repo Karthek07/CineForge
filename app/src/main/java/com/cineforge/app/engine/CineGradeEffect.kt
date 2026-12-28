@@ -257,8 +257,7 @@ internal class CineGradeShaderProgram(
         if (skyImgTex != 0 && skyImgKey == uri) return skyImgTex
         val ctx = holder.appContext ?: return 0
         val bmp = runCatching {
-            val src = android.graphics.ImageDecoder.createSource(ctx.contentResolver, android.net.Uri.parse(uri))
-            android.graphics.ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+            Pictures.decode(ctx, android.net.Uri.parse(uri)) { dec, info ->
                 val s = 2048f / maxOf(info.size.width, info.size.height)
                 if (s < 1f) dec.setTargetSize((info.size.width * s).toInt().coerceAtLeast(1), (info.size.height * s).toInt().coerceAtLeast(1))
                 dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE

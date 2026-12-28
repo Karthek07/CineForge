@@ -130,8 +130,7 @@ private class ImageSource(context: Context, uri: Uri) : OverlaySource {
     override val glContext: Any = OverlaySources.owner()
 
     init {
-        val src = ImageDecoder.createSource(context.contentResolver, uri)
-        val bmp = ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+        val bmp = Pictures.decode(context, uri) { dec, info ->
             val s = 8192f / max(info.size.width, info.size.height)
             if (s < 1f) dec.setTargetSize((info.size.width * s).roundToInt().coerceAtLeast(1), (info.size.height * s).roundToInt().coerceAtLeast(1))
             dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -357,6 +356,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
 internal object OverlaySources {
     private val map = HashMap<String, OverlaySource>()
     private val failed = HashSet<String>()   // reported once per file
+    private val failedAt = HashMap<String, Long>()
 
     /**
      * Who owns the textures made now: the GL thread together with its context. The context's address alone is
@@ -385,10 +385,11 @@ internal object OverlaySources {
             }
         }
         map[key]?.let { it.lastUsed = now; return it }
+        failedAt[key]?.let { if (now - it < 2_000) return null }   // not again for every frame
         val src = runCatching {
             if (isImage) ImageSource(context, Uri.parse(uri)) else VideoSource(context, Uri.parse(uri), fps)
-        }.onFailure { if (failed.add(uri)) com.cineforge.app.CrashLog.error("second-picture", it) }.getOrNull() ?: return null
-        map[key] = src
+        }.onFailure { if (failed.add(uri)) com.cineforge.app.CrashLog.error("second-picture", it) }.getOrNull() ?: run { if (failedAt.size > 50) failedAt.clear(); failedAt[key] = now; return null }
+        failedAt.remove(key); map[key] = src
         return src
     }
 

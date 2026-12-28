@@ -39,9 +39,8 @@ object SubjectFinder {
 
     private fun grabColor(context: Context, uri: Uri, isImage: Boolean, srcUs: Long): Mat? {
         if (isImage) {
-            val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
             val bmp = runCatching {
-                android.graphics.ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+                Pictures.decode(context, uri) { dec, info ->
                     val s = 960f / max(info.size.width, info.size.height)
                     if (s < 1f) dec.setTargetSize((info.size.width * s).toInt().coerceAtLeast(2), (info.size.height * s).toInt().coerceAtLeast(2))
                     dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE

@@ -36,8 +36,7 @@ object AutoStraighten {
     /** Grey frame of a video at [srcUs] or of a photo, display orientation, long side ≈ 1280. */
     fun grabFrame(context: Context, uri: Uri, isImage: Boolean, srcUs: Long): Mat? {
         if (isImage) {
-            val src = ImageDecoder.createSource(context.contentResolver, uri)
-            val bmp = ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+            val bmp = Pictures.decode(context, uri) { dec, info ->
                 val s = 1280f / max(info.size.width, info.size.height)
                 if (s < 1f) dec.setTargetSize((info.size.width * s).toInt().coerceAtLeast(1), (info.size.height * s).toInt().coerceAtLeast(1))
                 dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE

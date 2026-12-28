@@ -158,6 +158,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val holder = ParamsHolder()
     init {
         viewModelScope.launch(Dispatchers.IO) { delay(20_000); com.cineforge.app.engine.Bake.sweep(ctx) }
+        com.cineforge.app.engine.Pictures.onDamaged = { m -> viewModelScope.launch(Dispatchers.Main) { message = m } }
         holder.appContext = app.applicationContext
         CompositionFactory.appContext = app.applicationContext
         // A live AI mask (videos) finished in the background: show it on the paused frame.
@@ -496,7 +497,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     var w = 0; var h = 0
                     val src = android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)
-                    android.graphics.ImageDecoder.decodeDrawable(src) { dec, i, _ -> w = i.size.width; h = i.size.height; dec.setTargetSize(1, 1) }
+                    android.graphics.ImageDecoder.decodeDrawable(src) { dec, i, _ -> w = i.size.width; h = i.size.height; dec.setTargetSize(1, 1); dec.setOnPartialImageListener { true } }
                     w to h
                 }.getOrNull()
             }
@@ -3561,7 +3562,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val color = withContext(Dispatchers.IO) {
             runCatching {
                 val bmp = if (clip.isImage) {
-                    android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(ctx.contentResolver, Uri.parse(clip.uri))) { d, info, _ ->
+                    com.cineforge.app.engine.Pictures.decode(ctx, Uri.parse(clip.uri)) { d, info ->
                         val k = 1280f / kotlin.math.max(info.size.width, info.size.height)
                         if (k < 1f) d.setTargetSize((info.size.width * k).toInt().coerceAtLeast(1), (info.size.height * k).toInt().coerceAtLeast(1))
                         d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
@@ -4583,8 +4584,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val ref = withContext(Dispatchers.IO) {
-                    val src = android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)
-                    val b = android.graphics.ImageDecoder.decodeBitmap(src) { d, info, _ ->
+                    val b = com.cineforge.app.engine.Pictures.decode(ctx, uri) { d, info ->
                         val s = 320f / maxOf(info.size.width, info.size.height)
                         if (s < 1f) d.setTargetSize((info.size.width * s).toInt().coerceAtLeast(1), (info.size.height * s).toInt().coerceAtLeast(1))
                         d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE

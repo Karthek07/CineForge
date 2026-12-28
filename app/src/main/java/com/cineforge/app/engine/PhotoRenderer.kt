@@ -55,8 +55,7 @@ object PhotoRenderer {
     /** Decodes [uri] with its longest side at most [maxSide] (keeps 10-bit sources in half float). */
     fun decode(ctx: Context, uri: Uri, maxSide: Int): Decoded {
         var w0 = 0; var h0 = 0; var mime: String? = null
-        val src = ImageDecoder.createSource(ctx.contentResolver, uri)
-        val bmp = ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+        val bmp = Pictures.decode(ctx, uri) { dec, info ->
             w0 = info.size.width; h0 = info.size.height; mime = info.mimeType
             val sc = min(1f, maxSide.toFloat() / max(w0, h0).coerceAtLeast(1))
             if (sc < 1f) dec.setTargetSize((w0 * sc).roundToInt().coerceAtLeast(1), (h0 * sc).roundToInt().coerceAtLeast(1))

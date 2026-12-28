@@ -44,7 +44,7 @@ object PhotoExport {
         progress("Opening the photo at full size…")
         var reduced = false
         val src = withContext(Dispatchers.IO) {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
+            Pictures.decode(ctx, uri) { dec, info ->
                 val px = info.size.width.toLong() * info.size.height
                 if (px > budgetPx) {
                     val s = sqrt(budgetPx.toDouble() / px)
