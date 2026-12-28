@@ -745,3 +745,9 @@ The owner films with several phones and camera apps and wants everything to work
 - Log: D-Log and Canon Log 3 added. D-Log M has no published curve (import DJI's LUT).
 - Tests: `FormatTest` (a ProRes + 24-bit, c carried order). b_hdrKinds can't run on the emulator: its graphics crash on 10-bit video. So real HDR output is NOT tested on any device; ask the owner.
 
+## v9.7.1 (versionCode 110): nothing cut off or squeezed
+- `ui/PanelSize.kt`: `panelHeight(tool)` = each tool panel is as tall as its content, up to 396 dp (wheels 428), and never shrinks while open. `Modifier.panelScroll()` = scrolls when there is more, with a fade at the bottom and room under the last row. **Every new panel must use `panelScroll()`**, not `fillMaxSize().verticalScroll()`.
+- `PanelShell`: the bar with the tick always sits at the bottom.
+- Full names: film looks, transitions and slider chips use two lines; camera angle and template cards show all their text; dock tools are 86 dp wide; "Done" sits at the right edge.
+- `PanelTest`: opens every tool, sub-tab, toolbar section, the export sheet, home and the photo editor at 411 dp / 560 dpi (the owner's phone; test.yml picks the pixel_7_pro profile when `only` holds PanelTest), swipes each to its end, and logs CUT / SHORTENED / BROKEN texts with pictures. Run it after any UI change.
+- `ZonesTest`: the colour room's other tabs, on the small emulator. At 1440 x 3120 the emulator process itself died when the HDR zones tab opened (no app crash logged).
