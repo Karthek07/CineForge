@@ -967,7 +967,8 @@ internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (St
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("dock", android.content.Context.MODE_PRIVATE)
     // Opens on the section you used last (kept across launches), so your usual tools are one tap away.
     var sel by androidx.compose.runtime.saveable.rememberSaveable(key) { mutableStateOf(prefs.getInt("tab:$key", 0)) }
-    val idx = sel.coerceIn(0, secs.lastIndex)
+    val idx = (dockTest ?: sel).coerceIn(0, secs.lastIndex)
+    androidx.compose.runtime.SideEffect { dockSections = secs.map { it.name } }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
         Column(
             Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp)).background(Color(0xFF121212))
@@ -1020,6 +1021,10 @@ internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (St
         }
     }
 }
+
+/** Tests: shows this section, and what sections there are. */
+internal var dockTest by mutableStateOf<Int?>(null)
+internal var dockSections: List<String> = emptyList()
 
 /** Where each section's row was left. */
 private val dockScroll = HashMap<String, androidx.compose.foundation.lazy.LazyListState>()

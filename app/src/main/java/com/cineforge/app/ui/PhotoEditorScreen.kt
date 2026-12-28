@@ -67,6 +67,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
     val ctx = LocalContext.current
     val clip = vm.project?.clips?.firstOrNull()
     var tool by remember { mutableStateOf<Tool?>(null) }
+    LaunchedEffect(vm.testTool) { vm.testTool?.let { n -> tool = Tool.entries.firstOrNull { it.name == n } } }
     var looks by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     var src by remember(clip?.uri) { mutableStateOf<PhotoRenderer.Decoded?>(null) }

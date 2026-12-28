@@ -84,6 +84,8 @@ jobs:
           arch: x86_64
           target: google_apis
           ram-size: 3072M
+          # The panel check runs at the size of the owner's phone (411 x 891 dp, 560 dpi).
+          profile: ${{ contains(github.event.inputs.only, 'PanelTest') && 'pixel_7_pro' || '' }}
           disk-size: 3G
           cores: 4
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
