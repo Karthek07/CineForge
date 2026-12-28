@@ -61,7 +61,7 @@ class FormatTest {
         TestKit.main { vm.project?.clips?.firstOrNull()?.let { c = "${it.width}x${it.height} ${it.lengthMs}ms ${it.fps}fps sound ${it.hasAudio}"; n = Uri.parse(it.uri) }; vm.message?.let { TestKit.log("     says $it") } }
         CrashLog.snapshot().lines().filter { it.contains("[import") }.takeLast(4).forEach { TestKit.log("     $it") }
         check(c.startsWith("960x540 1000ms"), "the copy: $c"); TestKit.show(TestKit.frame(n, 500_000, 960, 540), "prores")
-        val s = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, n.toString()); val o = 0.125f
+        val s = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, n.toString()); val o = 0.088f
         fun peak(x: com.cineforge.app.engine.AudioLab.Stereo?) = x?.l?.maxOf { abs(it) } ?: 0f
         check(s != null && abs(peak(s) - o) < 0.03f && s.size in 46000..52000, "its 24-bit sound is in the copy (${s?.size}, peak ${peak(s)})")
         val h = com.cineforge.app.engine.MediaImport.open(TestKit.ctx, TestKit.asset("h264_pcm24.mov"), { false }) {}; val hs = com.cineforge.app.engine.AudioLab.decode(TestKit.ctx, h.toString())

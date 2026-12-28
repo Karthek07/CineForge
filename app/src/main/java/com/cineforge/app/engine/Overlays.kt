@@ -233,6 +233,7 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         ten = format.containsKey(MediaFormat.KEY_COLOR_TRANSFER) && format.getInteger(MediaFormat.KEY_COLOR_TRANSFER).let { it == 6 || it == 7 } ||
             format.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_HEVC && format.containsKey(MediaFormat.KEY_PROFILE) && format.getInteger(MediaFormat.KEY_PROFILE) != android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
         codec = VideoFrames.openDecoder(format, surface)
+        if (ten) com.cineforge.app.CrashLog.log("second-picture", "10-bit video with ${codec.name}")
     }
 
     private var lastIdx = -1
@@ -292,7 +293,11 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
             for (p in intArrayOf(GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_TEXTURE_WRAP_T)) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, p, GLES20.GL_CLAMP_TO_EDGE)
             if (ten) GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, android.opengl.GLES30.GL_RGB10_A2, width, height, 0, GLES20.GL_RGBA, android.opengl.GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, null)
             else GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
-            fbo = GlUtil.createFboForTexture(pic)
+            fbo = runCatching { GlUtil.createFboForTexture(pic) }.getOrElse {
+                // No 10-bit pictures to draw into: half floats keep them just as well.
+                ten = false; GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pic)
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, android.opengl.GLES30.GL_RGBA16F, width, height, 0, GLES20.GL_RGBA, android.opengl.GLES30.GL_HALF_FLOAT, null); GlUtil.createFboForTexture(pic)
+            }
         }
         val p = copy ?: GlProgram(PlaceFx.VERTEX, "#extension GL_OES_EGL_image_external : require\nprecision highp float;\nuniform samplerExternalOES uTex; uniform mat4 uM; varying vec2 vTexCoords;\nvoid main() { gl_FragColor = vec4(texture2D(uTex, (uM * vec4(vTexCoords, 0.0, 1.0)).xy).rgb, 1.0); }")
             .also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE); copy = it }

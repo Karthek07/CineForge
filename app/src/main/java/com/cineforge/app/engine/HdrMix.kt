@@ -84,7 +84,7 @@ private class PictureProgram(private val ctx: Context, private val hdr: Boolean,
             val fb = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, fb, 0)
             val at = holder.anim[clip.id]?.timing?.sourceUs(presentationTimeUs) ?: (clip.startMs * 1000L + presentationTimeUs)
             val s = OverlaySources.getMedia(ctx, "main-${clip.id}", clip.uri, clip.isImage, clip.fps)
-            val ok = s != null && runCatching { s.prepare(at) }.getOrDefault(false)
+            val ok = s != null && runCatching { s.prepare(at) }.onFailure { if (missed < 2) com.cineforge.app.CrashLog.log("hdr-mix", "${it.javaClass.simpleName}: ${it.message} ${it.stackTrace.take(3)}") }.getOrDefault(false)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fb[0]); GLES20.glViewport(0, 0, w, h)
             // A shot that never shows anything must not end up black in the film: stop, the export then goes on as standard video.
             if (ok) seen = true else if (!seen && ++missed > 5) error("no picture from ${clip.name}")
