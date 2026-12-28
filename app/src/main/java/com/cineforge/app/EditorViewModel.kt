@@ -903,6 +903,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- composition & playback
 
+    /**
+     * A fresh preview player. A CompositionPlayer that reported an error once never plays again: Media3 (1.11.1) keeps
+     * the error and stays idle whatever it is given. Before v9.8 the app kept using it, so after one failed edit
+     * nothing played until the project was opened again.
+     */
+    private fun renewPlayer(why: String) {
+        val old = player
+        val playing = old.playWhenReady
+        runCatching { old.removeListener(playerListener) }; runCatching { old.stop() }; runCatching { old.release() }
+        player = newPlayer().also { it.repeatMode = Player.REPEAT_MODE_OFF; it.addListener(playerListener); it.playWhenReady = playing }
+        compositionSet = false
+        CrashLog.log("player", "new player: $why")
+    }
+
     private fun rebuild(seekTo: Long? = null) {
         val p0 = project ?: return
         if (p0.isPhoto) { syncHolder(p0); photoDirty++; return }  // photos render themselves (PhotoRenderer)
@@ -919,15 +933,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         rebuildLater?.cancel(); rebuildLater = null
         holder.hdrWhite = com.cineforge.app.engine.HdrColor.white(p.clips.firstOrNull { it.isHdr }?.colorTransfer)
         val mode = CompositionFactory.hdrMode(p, keepHdr = true)
-        if (playerHdrMode != null && playerHdrMode != mode) {
-            // HDR ↔ SDR: the old player can't switch its output colour; start a fresh one.
-            val old = player
-            val playing = old.playWhenReady
-            runCatching { old.removeListener(playerListener); old.stop(); old.release() }
-            player = newPlayer().also { it.repeatMode = Player.REPEAT_MODE_OFF; it.addListener(playerListener); it.playWhenReady = playing }
-            compositionSet = false
-            CrashLog.log("player", "recreated for HDR mode $playerHdrMode → $mode")
-        }
+        // HDR ↔ SDR: the old player can't switch its output colour; start a fresh one.
+        if (playerHdrMode != null && playerHdrMode != mode) renewPlayer("HDR mode $playerHdrMode → $mode")
+        else if (player.playerError != null) renewPlayer("the old one had failed")
         playerHdrMode = mode
         val comp = CompositionFactory.build(p, holder, 1080, mode, preview = true) { c ->
             com.cineforge.app.engine.Proxies.ready(ctx, c)?.let { android.net.Uri.fromFile(it).toString() }
@@ -946,10 +954,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             errorDuringRebuild = false
             try {
                 player.setComposition(comp, pos)
+                // The old sound and picture didn't let go in time (the GPU was busy): that player is dead for good.
+                if (player.playerError != null) { renewPlayer("it failed while loading an edit"); player.setComposition(comp, pos) }
             } finally {
                 settingComposition = false
             }
-            if (player.playbackState == Player.STATE_IDLE || (errorDuringRebuild && player.playerError != null)) player.prepare()
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
             compositionSet = true
         } catch (e: Exception) {
             message = "Couldn't build the preview: ${e.message}"

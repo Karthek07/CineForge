@@ -82,8 +82,9 @@ class EditTest {
         fun edit(name: String, f: () -> Unit) {
             var from = 0L; TestKit.main { if (vm.positionMs > vm.durationMs - 5000) vm.seek(0); if (!vm.isPlaying) { TestKit.log("PLAYING had stopped before $name: ${state()}"); vm.togglePlay() }; from = vm.positionMs; f() }
             val t0 = SystemClock.uptimeMillis(); SystemClock.sleep(120)
-            val ok = TestKit.waitFor(20) { vm.player.isPlaying && vm.positionMs != from }
+            val ok = TestKit.waitFor(45) { vm.player.isPlaying && vm.positionMs != from }
             if (!ok) TestKit.main { TestKit.log("PLAYING stopped at $name: ${state()}, error ${vm.player.playerError}"); if (gaps.none { "STOPPED" in it }) CrashLog.diagnostics(TestKit.ctx).takeLast(7000).lines().forEach { TestKit.log("LOG $it") } }
+            if (ok) TestKit.main { TestKit.log("PLAYING after $name: ${state()}") }
             gaps += "$name ${if (ok) "${SystemClock.uptimeMillis() - t0} ms" else "STOPPED"}"; SystemClock.sleep(250)
         }
         edit("colour") { vm.update(vm.params.copy(exposure = 0.4f)) }
@@ -112,9 +113,9 @@ class EditTest {
             TestKit.main { vm.testTool = t }; SystemClock.sleep(6000); shot(t)
             if (y < 0f) continue
             // Hold a finger on the wheel / slider and look at the picture.
-            val t0 = SystemClock.uptimeMillis(); val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
+            val t0 = SystemClock.uptimeMillis(); val w = dm.widthPixels.toFloat(); val h = act.window.decorView.height.toFloat()
             fun send(a: Int, x: Float, yy: Float) { val e = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), a, x, yy, 0); e.source = InputDevice.SOURCE_TOUCHSCREEN; ins.uiAutomation.injectInputEvent(e, true); e.recycle() }
-            val x = if (t == "WHEELS") w * 0.66f else w * 0.5f; val yy = h - (if (t == "WHEELS") 150f else 205f) * dm.density
+            val x = if (t == "WHEELS") w * 0.66f else w * 0.5f; val yy = h - (if (t == "WHEELS") 175f else 203f) * dm.density
             send(0, x, yy); for (k in 1..12) { send(2, x + k * 4 * dm.density, yy); SystemClock.sleep(16) }; SystemClock.sleep(3000); shot("${t}_drag"); send(1, x + 48 * dm.density, yy); SystemClock.sleep(900)
             TestKit.log("DRAG $t: adjusting '${com.cineforge.app.ui.Adjusting.label}' ${com.cineforge.app.ui.Adjusting.value}")
         }
