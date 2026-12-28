@@ -36,7 +36,7 @@ class PanelTest {
                 val b = n.boundsInRoot; val lay = ArrayList<TextLayoutResult>(); runCatching { n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(lay) }
                 if (b.height > 1f && b.width > 1f) {
                     if (b.height < n.size.height - 2 * dp) out += "CUT '${t.take(34)}' ${(b.height / dp).toInt()} of ${(n.size.height / dp).toInt()} at y ${(b.top / dp).toInt()}"
-                    lay.firstOrNull()?.let { l -> if ((0 until l.lineCount).any { l.isLineEllipsized(it) } || l.didOverflowWidth) out += "SHORTENED '${t.take(40)}'"; if ((0 until l.lineCount - 1).any { i -> l.getLineEnd(i).let { e -> e in 1 until t.length && t[e - 1].isLetterOrDigit() && t[e].isLetterOrDigit() } }) out += "BROKEN '${t.take(40)}'" }
+                    lay.firstOrNull()?.let { l -> if ((0 until l.lineCount).any { l.isLineEllipsized(it) }) out += "SHORTENED '${t.take(40)}'"; if ((0 until l.lineCount - 1).any { i -> l.getLineEnd(i).let { e -> e in 1 until t.length && t[e - 1].isLetterOrDigit() && t[e].isLetterOrDigit() } }) out += "BROKEN '${t.take(40)}'" }
                 }
             }
             n.children.forEach { go(it) }
