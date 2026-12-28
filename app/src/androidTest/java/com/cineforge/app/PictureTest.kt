@@ -41,7 +41,7 @@ class PictureTest {
         TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(TestKit.asset("person.mp4")), Project.ASPECT_16_9) }
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 1 }); SystemClock.sleep(3000)
         for (f in pics) {
-            TestKit.main { vm.message = null; vm.addOverlays(listOf(Uri.fromFile(f))) }; SystemClock.sleep(5000)
+            TestKit.main { vm.addOverlays(listOf(Uri.fromFile(f))) }; SystemClock.sleep(5000)
             ins.uiAutomation.takeScreenshot()?.let { TestKit.show(it, "photo_${f.extension}", 320) }
         }
         val log = CrashLog.diagnostics(TestKit.ctx)
