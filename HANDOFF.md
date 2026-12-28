@@ -763,5 +763,5 @@ The owner films with several phones and camera apps and wants everything to work
 - **9:16**: a new film made only of vertical videos becomes 9:16; an existing one gets a white "switch to 9:16" button.
 - **Reset** (`resetTool` in Panels.kt): Filters never cleared `lutId`, Templates did nothing, and "All clips" skipped clips with a grade of their own. Now `vm.eachGrade(reset = true) { … }` works on the clip or on the film and all clips and drops the keyframes of what it sets. Clips keep `before` (state before a template or shot). Tools that make things go back to how the film was when the tool was opened. New tools: add a line in `resetTool`.
 - **"All clips" edits** (`update`): changed values also go to clips with a grade of their own (`carryToOwn`).
-- **Playback**: `isPlaying` = what the user asked for (also while loading); at the end the player really pauses; edits within 300 ms reload once; loading for more than 8 s restarts the preview; no redraw of a still frame while playing.
+- **Playback**: `isPlaying` = what the user asked for (also while loading); at the end the player really pauses; edits within 300 ms reload once; loading for more than 15 s restarts the preview; no redraw of a still frame while playing.
 - `EditTest`: a_reset, b_playing, c_screens.

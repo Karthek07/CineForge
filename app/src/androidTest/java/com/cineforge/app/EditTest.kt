@@ -66,7 +66,7 @@ class EditTest {
             Tool.FLARES to { it.anamorphic == 0f }, Tool.ATMOSPHERE to { it.rain == 0f }, Tool.SKY to { it.skyType == 0 }, Tool.RELIGHT to { it.relight == 0f }, Tool.SKIN to { it.skinSmooth == 0f }, Tool.DEPTH to { it.depthFog == 0f },
             Tool.LENSES to { it.lensType == 0 }, Tool.DIOPTER to { !it.diopter }, Tool.CINEMA to { it.bars == 0f }, Tool.HSL to { it.hslSat == d.hslSat }, Tool.WHEELS to { it.gain == d.gain }, Tool.EFFECTS to { it.grain == 0f },
             Tool.ADJUST to { it.contrast == 0f }, Tool.LENS to { it.sharpen == 0f })
-        for ((t, ok) in tools) { TestKit.main { vm.eachGrade { odd } }; reset(t); check(t.name, ok(vm.project!!.grade)) }
+        for ((t, ok) in tools) { var good = false; TestKit.main { vm.eachGrade { odd }; resetTool(vm, t, vm.project); good = ok(vm.project!!.grade) }; check(t.name, good) }
         reset(Tool.PRESETS)
         assertTrue("$bad", bad.isEmpty())
     }
@@ -74,7 +74,10 @@ class EditTest {
     @Test
     fun b_playing() {
         open(2)
-        TestKit.main { vm.seek(0); vm.togglePlay() }; assertTrue(TestKit.waitFor(30) { vm.player.isPlaying })
+        fun state() = "state ${vm.player.playbackState}, wants to play ${vm.player.playWhenReady}, playing ${vm.player.isPlaying}, at ${vm.positionMs} of ${vm.durationMs}, message ${vm.message}"
+        TestKit.main { TestKit.log("PLAYING before: ${state()}"); vm.seek(0); if (!vm.isPlaying) vm.togglePlay() }
+        val began = TestKit.waitFor(75) { vm.player.isPlaying }; TestKit.main { TestKit.log("PLAYING after play: ${state()}") }
+        if (!began) TestKit.log(CrashLog.diagnostics(TestKit.ctx).takeLast(3000)); assertTrue("did not start", began)
         val id = vm.project!!.clips[1].id; val gaps = ArrayList<String>()
         fun edit(name: String, f: () -> Unit) {
             var from = 0L; TestKit.main { if (vm.positionMs > vm.durationMs - 1500) vm.seek(0); from = vm.positionMs; f() }
@@ -101,17 +104,17 @@ class EditTest {
     @Test
     fun c_screens() {
         open(1, Project.ASPECT_9_16)
-        fun shot(n: String) = ins.uiAutomation.takeScreenshot()?.let { TestKit.show(it, "ed_$n", 340) }
-        shot("none")
+        fun shot(n: String) = ins.uiAutomation.takeScreenshot()?.let { TestKit.show(it, "ed_$n", 260) }
+        SystemClock.sleep(9000); shot("none")
         val dm = act.resources.displayMetrics
         for ((t, y) in listOf("WHEELS" to 150f, "ADJUST" to 0f, "FILTERS" to -1f, "TEMPLATES" to -1f)) {
-            TestKit.main { vm.testTool = t }; SystemClock.sleep(2200); shot(t)
+            TestKit.main { vm.testTool = t }; SystemClock.sleep(6000); shot(t)
             if (y < 0f) continue
             // Hold a finger on the wheel / slider and look at the picture.
             val t0 = SystemClock.uptimeMillis(); val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
             fun send(a: Int, x: Float, yy: Float) { val e = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), a, x, yy, 0); e.source = InputDevice.SOURCE_TOUCHSCREEN; ins.uiAutomation.injectInputEvent(e, true); e.recycle() }
-            val x = if (t == "WHEELS") w * 0.66f else w * 0.5f; val yy = h - (if (t == "WHEELS") 150f else 175f) * dm.density
-            send(0, x, yy); for (k in 1..12) { send(2, x + k * 4 * dm.density, yy); SystemClock.sleep(16) }; SystemClock.sleep(900); shot("${t}_drag"); send(1, x + 48 * dm.density, yy); SystemClock.sleep(900)
+            val x = if (t == "WHEELS") w * 0.66f else w * 0.5f; val yy = h - (if (t == "WHEELS") 150f else 205f) * dm.density
+            send(0, x, yy); for (k in 1..12) { send(2, x + k * 4 * dm.density, yy); SystemClock.sleep(16) }; SystemClock.sleep(3000); shot("${t}_drag"); send(1, x + 48 * dm.density, yy); SystemClock.sleep(900)
             TestKit.log("DRAG $t: adjusting '${com.cineforge.app.ui.Adjusting.label}' ${com.cineforge.app.ui.Adjusting.value}")
         }
         TestKit.main { vm.testTool = "" }

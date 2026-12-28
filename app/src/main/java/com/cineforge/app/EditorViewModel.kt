@@ -445,8 +445,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     // Waiting for a picture that never comes (after an edit while playing): start the preview again here.
                     if (player.playWhenReady && st == Player.STATE_BUFFERING) {
                         if (bufferingSince == 0L) bufferingSince = now
-                        else if (now - bufferingSince > 8000 && now - lastRebuildAt > 8000 && bufferingFixes < 2) {
-                            CrashLog.stall("still loading after 8 s at $positionMs ms"); bufferingSince = 0L; bufferingFixes++
+                        else if (now - bufferingSince > 15_000 && now - lastRebuildAt > 15_000 && bufferingFixes < 2) {
+                            CrashLog.stall("still loading after 15 s at $positionMs ms"); bufferingSince = 0L; bufferingFixes++
                             val at = positionMs; player.stop(); compositionSet = false; rebuild(at); player.play()
                         }
                     } else { bufferingSince = 0L; if (st == Player.STATE_READY && player.isPlaying && cur != lastPos) bufferingFixes = 0 }
@@ -1226,7 +1226,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         fun done(c: VideoClip, own: Boolean): VideoClip {
             val base = c.grade ?: if (own) inheritedGrade(c) else null
             val g = base?.let(f)
-            return c.copy(grade = if (c.grade == null && g == base) null else g, keyframes = if (keys.isEmpty()) c.keyframes else c.keyframes.filterNot { it.id in keys },
+            // Same as the film again: the clip simply follows the film.
+            return c.copy(grade = if (own && g == inheritedGrade(c)) null else g, keyframes = if (keys.isEmpty()) c.keyframes else c.keyframes.filterNot { it.id in keys },
                 maskTracks = if (g == null) c.maskTracks else c.maskTracks.filter { l -> g.masks.any { it.id == l.maskId } })
         }
         var next = if (clip != null) p.mapClip(clip.id) { done(it, true) } else p.copy(grade = f(p.grade), clips = p.clips.map { done(it, false) })
