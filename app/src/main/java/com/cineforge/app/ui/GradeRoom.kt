@@ -110,7 +110,7 @@ private fun BigWheel(name: String, what: String, v: List<Float>, modifier: Modif
             Text(what, fontSize = 10.sp, color = Dim)
         }
         val last = remember { longArrayOf(0L, 0L) }
-        Canvas(Modifier.padding(top = 4.dp).width(136.dp).aspectRatio(1f).pointerInput(Unit) {
+        Canvas(Modifier.padding(top = 4.dp).width(124.dp).aspectRatio(1f).pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(); down.consume()
                 val c = Offset(size.width / 2f, size.height / 2f); val r = size.width / 2f; val inner = r - 17.dp.toPx()

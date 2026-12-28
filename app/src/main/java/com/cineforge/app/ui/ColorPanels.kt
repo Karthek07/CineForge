@@ -138,7 +138,7 @@ fun MasksPanel(vm: EditorViewModel) {
     val sel = vm.selectedMask
     var adding by remember { mutableStateOf(false) }
     var partMenu by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+    Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 12.dp)) {
         if (masks.isEmpty() || adding) {
             MaskChooser(vm) { adding = false }
             if (adding) {

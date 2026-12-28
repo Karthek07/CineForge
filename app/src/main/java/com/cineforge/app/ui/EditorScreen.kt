@@ -90,7 +90,7 @@ private val GRADE_TOOLS = setOf(
 fun EditorScreen(vm: EditorViewModel) {
     val context = LocalContext.current
     var tool by remember { mutableStateOf<Tool?>(null) }
-    LaunchedEffect(vm.testTool) { vm.testTool?.let { n -> tool = Tool.entries.firstOrNull { it.name == n } } }
+    LaunchedEffect(vm.testTool) { vm.testTool?.let { n -> showExport = n == "EXPORT"; tool = Tool.entries.firstOrNull { it.name == n } } }
     var showExport by remember { mutableStateOf(false) }
     var showAudioMenu by remember { mutableStateOf(false) }
     var showSounds by remember { mutableStateOf(false) }

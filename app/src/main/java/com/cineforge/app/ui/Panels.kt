@@ -515,9 +515,9 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
 
 @Composable
 private fun SectionLabel(title: String, sub: String?) {
-    Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+    Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp)) {
         Text(title, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold)
-        if (sub != null) Text("  $sub", fontSize = 11.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (sub != null) Text(sub, fontSize = 11.sp, lineHeight = 15.sp, color = Dim, modifier = Modifier.padding(top = 2.dp))
     }
 }
 

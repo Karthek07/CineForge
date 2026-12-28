@@ -78,8 +78,8 @@ fun MyTemplates(vm: EditorViewModel) {
 @Composable
 fun MovieSoundPanel(vm: EditorViewModel) {
     val cues = vm.soundCues; val busy = vm.filmBusy
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
+    Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f, fill = false).panelScroll().padding(top = 8.dp, bottom = 12.dp)) {
             if (cues == null) {
                 Small("Watches your film and suggests its sounds: waves for a beach, traffic for a street, footsteps in time with the walk, a whoosh on a fast move.", 4)
                 Spacer(Modifier.height(12.dp))

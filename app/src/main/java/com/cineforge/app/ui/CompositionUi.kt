@@ -280,14 +280,14 @@ fun ReframePanel(vm: EditorViewModel) {
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(Reframe.entries) { r ->
                 Column(
-                    Modifier.width(84.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !vm.reframing) { vm.reframe(r) }.padding(4.dp),
+                    Modifier.width(118.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !vm.reframing) { vm.reframe(r) }.padding(4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.size(76.dp, 50.dp).clip(RoundedCornerShape(8.dp)).background(ChipBg).padding(9.dp)) {
+                    Box(Modifier.size(96.dp, 62.dp).clip(RoundedCornerShape(8.dp)).background(ChipBg).padding(9.dp)) {
                         ReframeIcon(r, Modifier.fillMaxSize())
                     }
                     Text(r.label, fontSize = 11.sp, color = White, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 5.dp))
-                    Text(r.note, fontSize = 9.5.sp, color = Dim, maxLines = 2, lineHeight = 12.sp)
+                    Text(r.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
                 }
             }
         }
@@ -491,10 +491,10 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
         }
         run {
             Spacer(Modifier.height(12.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TEMPLATES.filter { it.category == cat }.forEach { t ->
                     Column(
-                        Modifier.width(168.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg)
+                        Modifier.width(168.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(ChipBg)
                             .clickable { vm.applyTemplate(t, keep, bars, whole) },
                     ) {
                         // The look on your own frame (the original when "Keep my colours" is on).
@@ -505,11 +505,11 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        Column(Modifier.height(92.dp).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp)) {
                             Text(t.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
-                            Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 2, modifier = Modifier.padding(top = 3.dp))
+                            Text(t.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, modifier = Modifier.padding(top = 3.dp))
                             Spacer(Modifier.weight(1f))
-                            Text(with(TemplateFx) { t.effects() }, fontSize = 10.sp, color = Dim, maxLines = 1)
+                            Text(with(TemplateFx) { t.effects() }, fontSize = 10.sp, lineHeight = 13.sp, color = Dim, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
                 }
@@ -647,14 +647,14 @@ val SHOTS = listOf(
 fun ShotsSection(vm: EditorViewModel) {
     ShotKind.entries.forEach { kind ->
         Text(kind.label, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SHOTS.filter { it.kind == kind }.forEach { s ->
                 Column(
-                    Modifier.width(150.dp).height(104.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg)
+                    Modifier.width(160.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(ChipBg)
                         .clickable { vm.applyShot(s) }.padding(12.dp),
                 ) {
                     Text(s.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
-                    Text(s.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, maxLines = 3, modifier = Modifier.padding(top = 3.dp))
+                    Text(s.note, fontSize = 11.sp, color = Muted, lineHeight = 14.sp, modifier = Modifier.padding(top = 3.dp, bottom = 6.dp))
                     Spacer(Modifier.weight(1f))
                     Text("%.1f s".format(s.seconds), fontSize = 10.sp, color = Dim)
                 }

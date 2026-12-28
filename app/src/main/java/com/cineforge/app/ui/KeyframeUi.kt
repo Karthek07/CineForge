@@ -191,7 +191,7 @@ fun TransformPanel(vm: EditorViewModel, c: VideoClip) {
     var sel by remember { mutableIntStateOf(0) }
     val def = TX_DEFS[sel]
     val t = vm.transformOf(c)
-    Column(Modifier.fillMaxSize().padding(top = 10.dp)) {
+    Column(Modifier.panelScroll().padding(top = 10.dp, bottom = 12.dp)) {
         ValueSlider(def.label, def.fmt(def.get(t)), def.get(t), def.range, trailing = { KeyControls(vm, def.id) }) {
             vm.updateTransform(def.set(vm.transformOf(vm.selectedClip ?: c), it))
         }

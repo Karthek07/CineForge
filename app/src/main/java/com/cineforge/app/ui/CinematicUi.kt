@@ -36,7 +36,7 @@ private fun Head(text: String) =
 
 @Composable
 private fun PillRow(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    Row(Modifier.padding(vertical = 4.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
 /** Taps on the preview place the point the panel asked for; markers show the points already placed. */
 @Composable

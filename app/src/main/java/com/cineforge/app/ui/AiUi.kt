@@ -87,7 +87,7 @@ fun ShotFinderPanel(vm: EditorViewModel) {
 @Composable
 fun SmartReframePanel(vm: EditorViewModel) {
     val cur = vm.project?.aspect
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 16.dp)) {
+    Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text("Pick a new frame shape. AI finds the faces (or the main subject) in every shot and moves the frame to follow them smoothly, like a camera operator.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
