@@ -83,7 +83,7 @@ class EditTest {
             var from = 0L; TestKit.main { if (vm.positionMs > vm.durationMs - 5000) vm.seek(0); if (!vm.isPlaying) { TestKit.log("PLAYING had stopped before $name: ${state()}"); vm.togglePlay() }; from = vm.positionMs; f() }
             val t0 = SystemClock.uptimeMillis(); SystemClock.sleep(120)
             val ok = TestKit.waitFor(20) { vm.player.isPlaying && vm.positionMs != from }
-            if (!ok) TestKit.main { TestKit.log("PLAYING stopped at $name: ${state()}") }
+            if (!ok) TestKit.main { TestKit.log("PLAYING stopped at $name: ${state()}, error ${vm.player.playerError}"); if (gaps.none { "STOPPED" in it }) CrashLog.diagnostics(TestKit.ctx).takeLast(7000).lines().forEach { TestKit.log("LOG $it") } }
             gaps += "$name ${if (ok) "${SystemClock.uptimeMillis() - t0} ms" else "STOPPED"}"; SystemClock.sleep(250)
         }
         edit("colour") { vm.update(vm.params.copy(exposure = 0.4f)) }
