@@ -70,6 +70,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
     LaunchedEffect(vm.testTool) { vm.testTool?.let { n -> tool = Tool.entries.firstOrNull { it.name == n } } }
     var looks by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.testTool) { vm.testTool?.let { looks = it == "LOOKS"; showSave = it == "SAVE" } }
     var src by remember(clip?.uri) { mutableStateOf<PhotoRenderer.Decoded?>(null) }
     var original by remember { mutableStateOf<ImageBitmap?>(null) }
     var thumb by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -196,7 +197,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
         Text("Hold the photo to compare with the original", fontSize = 10.sp, color = Dim, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp))
 
         // ---- tools
-        Box(Modifier.fillMaxWidth().then(if (tool == null && !looks && !showSave) Modifier.height(DOCK_H.dp) else if (tool == null) Modifier.heightIn(max = PANEL_MAX.dp) else panelHeight(tool!!))) {
+        Box(Modifier.fillMaxWidth().then(if (tool == null && !looks && !showSave) Modifier.height(DOCK_H.dp) else if (tool == null) Modifier.heightIn(max = PANEL_MAX.dp) else panelHeight(tool!!)), propagateMinConstraints = tool != null) {
             val t = tool
             when {
                 showSave -> SavePanel(vm, src) { showSave = false }

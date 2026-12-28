@@ -199,7 +199,7 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
 
         val paint = remember { Paint().apply { isAntiAlias = true } }
         val bodyH = (tracks.last().top + tracks.last().h + 8f).dp
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxHeight().panelScroll(Bg, 18, 0)) {
             Box(Modifier.fillMaxWidth().height(bodyH)) {
                 val state = rememberUpdatedState(Touch(vm, p, tracks, lanes, half, px, dp))
                 Canvas(

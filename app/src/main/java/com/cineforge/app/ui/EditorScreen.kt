@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -227,6 +228,7 @@ fun EditorScreen(vm: EditorViewModel) {
             Box(
                 Modifier.fillMaxWidth().then(if (tool == null) Modifier.height((DOCK_H - toolsCollapse).dp) else panelHeight(tool!!))
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(if (tool == null) Bg else PanelBg),
+                propagateMinConstraints = tool != null,
             ) {
                 val t = tool
                 if (t == null) {
@@ -981,7 +983,7 @@ internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (St
                 // One row, swiped sideways; it stays where you left it, also after a tool was open.
                 val list = dockScroll.getOrPut("$key/${secs[i].name}") { androidx.compose.foundation.lazy.LazyListState() }
                 Box(Modifier.fillMaxWidth()) {
-                    LazyRow(state = list, contentPadding = PaddingValues(horizontal = 4.dp)) { items(secs[i].tools) { t -> DockTool(t, Modifier.width(80.dp)) } }
+                    LazyRow(state = list, contentPadding = PaddingValues(horizontal = 4.dp)) { items(secs[i].tools) { t -> DockTool(t, Modifier.width(86.dp)) } }
                     // Soft edges where there is more to swipe to.
                     if (list.canScrollBackward) Box(Modifier.align(Alignment.CenterStart).width(22.dp).height(88.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF121212), Color(0x00121212)))))
                     if (list.canScrollForward) Box(Modifier.align(Alignment.CenterEnd).width(22.dp).height(88.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0x00121212), Color(0xFF121212)))))
@@ -1041,7 +1043,7 @@ private fun DockTool(t: ToolItem, modifier: Modifier) {
         }
         Spacer(Modifier.height(5.dp))
         Text(t.label, fontSize = 12.sp, lineHeight = 14.sp, color = if (t.enabled) Color(0xFFDDDDDD) else Dim, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 3.dp))
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 1.dp))
     }
 }
 
@@ -1050,7 +1052,7 @@ private fun ToolbarWithHeader(title: String, meta: String, onDone: () -> Unit, i
     @Composable
     fun Header(mod: Modifier) {
         Row(mod, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp))
             Spacer(Modifier.width(8.dp))
             Text(meta, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Box(

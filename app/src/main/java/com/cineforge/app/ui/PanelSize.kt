@@ -3,6 +3,7 @@ package com.cineforge.app.ui
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -37,11 +38,11 @@ internal fun panelHeight(t: Tool): Modifier {
  * A panel as tall as what is in it, up to the room it gets; then it scrolls, and fades out at the bottom so a row that
  * goes on below never looks cut off.
  */
-internal fun Modifier.panelScroll(): Modifier = composed {
+internal fun Modifier.panelScroll(over: Color = PanelBg, fade: Int = 34, end: Int = 10): Modifier = composed {
     val s = rememberScrollState()
     fillMaxWidth().drawWithContent {
         drawContent()
-        val h = 34.dp.toPx()
-        if (s.canScrollForward) drawRect(Brush.verticalGradient(listOf(Color.Transparent, PanelBg), startY = size.height - h, endY = size.height), Offset(0f, size.height - h), Size(size.width, h))
-    }.verticalScroll(s)
+        val h = fade.dp.toPx()
+        if (s.canScrollForward) drawRect(Brush.verticalGradient(listOf(over.copy(alpha = 0f), over), startY = size.height - h, endY = size.height), Offset(0f, size.height - h), Size(size.width, h))
+    }.verticalScroll(s).padding(bottom = end.dp)
 }

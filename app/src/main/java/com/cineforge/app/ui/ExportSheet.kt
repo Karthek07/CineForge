@@ -125,7 +125,7 @@ fun ExportSheet(vm: EditorViewModel, onDismiss: () -> Unit) {
 @Composable
 private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
     val (w, h) = vm.exportSize()
-    Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).panelScroll(end = 0)) {
         Text("Export movie", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = White)
         Spacer(Modifier.height(14.dp))
         InfoRow("Resolution", "$w × $h")

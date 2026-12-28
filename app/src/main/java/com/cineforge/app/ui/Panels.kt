@@ -352,8 +352,10 @@ fun ValueSlider(
 
 @Composable
 fun PanelShell(title: String, onReset: (() -> Unit)?, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
+    // The bar with the tick stays at the bottom, also when what is above it gets shorter.
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.SpaceBetween) {
         Column(Modifier.weight(1f, fill = false).fillMaxWidth(), content = content)
+        Column {
         HorizontalDivider(color = LineColor)
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
@@ -371,6 +373,7 @@ fun PanelShell(title: String, onReset: (() -> Unit)?, onDone: () -> Unit, conten
                 Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onDone),
                 contentAlignment = Alignment.Center,
             ) { GlyphIcon(Glyph.CHECK, Modifier.size(24.dp), strokeWidth = 2.4f) }
+        }
         }
     }
 }
@@ -399,7 +402,7 @@ fun ParamStrip(vm: EditorViewModel, defs: List<ParamDef>) {
 @Composable
 fun ParamChip(label: String, value: String, changed: Boolean, selected: Boolean, keyed: Boolean = false, onClick: () -> Unit) {
     Column(
-        Modifier.width(66.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        Modifier.width(70.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -416,7 +419,7 @@ fun ParamChip(label: String, value: String, changed: Boolean, selected: Boolean,
             }
         }
         Spacer(Modifier.height(5.dp))
-        Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (selected) White else Muted)
+        Text(label, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (selected) White else Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

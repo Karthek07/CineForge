@@ -58,14 +58,18 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/** Tests: opens this tab. */
+internal var gradeTab by androidx.compose.runtime.mutableStateOf<Int?>(null)
+
 /** The colour room: four wheels, HDR zones, skin tones and curves behind one row of tabs. */
 @Composable
 fun GradeRoom(vm: EditorViewModel) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var picked by rememberSaveable { mutableIntStateOf(0) }
+    val tab = gradeTab ?: picked
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1A1A)).padding(3.dp)) {
             listOf("Wheels", "HDR zones", "Skin", "Curves").forEachIndexed { i, n ->
-                Box(Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(11.dp)).background(if (tab == i) White else Color.Transparent).clickable { tab = i }, contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(11.dp)).background(if (tab == i) White else Color.Transparent).clickable { picked = i }, contentAlignment = Alignment.Center) {
                     Text(n, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (tab == i) Bg else Muted, maxLines = 1)
                 }
             }
@@ -105,9 +109,9 @@ private fun BigWheel(name: String, what: String, v: List<Float>, modifier: Modif
     val send by rememberUpdatedState(onChange)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold)
+            Text(name, fontSize = 12.sp, lineHeight = 15.sp, color = White, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(5.dp))
-            Text(what, fontSize = 10.sp, color = Dim)
+            Text(what, fontSize = 10.sp, lineHeight = 15.sp, color = Dim)
         }
         val last = remember { longArrayOf(0L, 0L) }
         Canvas(Modifier.padding(top = 4.dp).width(124.dp).aspectRatio(1f).pointerInput(Unit) {
@@ -158,7 +162,7 @@ private fun BigWheel(name: String, what: String, v: List<Float>, modifier: Modif
         }
         Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("Y" to v[3], "R" to v[0] + v[3], "G" to v[1] + v[3], "B" to v[2] + v[3]).forEach { (n, x) ->
-                Text("$n${"%+.2f".format(x)}", fontSize = 9.sp, color = if (x == 0f) Dim else White, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+                Text("$n${"%+.2f".format(x)}", fontSize = 9.sp, lineHeight = 11.sp, color = if (x == 0f) Dim else White, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
             }
         }
     }
