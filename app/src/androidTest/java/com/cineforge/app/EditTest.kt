@@ -73,16 +73,17 @@ class EditTest {
 
     @Test
     fun b_playing() {
-        open(2)
+        open(8)
         fun state() = "state ${vm.player.playbackState}, wants to play ${vm.player.playWhenReady}, playing ${vm.player.isPlaying}, at ${vm.positionMs} of ${vm.durationMs}, message ${vm.message}"
         TestKit.main { TestKit.log("PLAYING before: ${state()}"); vm.seek(0); if (!vm.isPlaying) vm.togglePlay() }
         val began = TestKit.waitFor(75) { vm.player.isPlaying }; TestKit.main { TestKit.log("PLAYING after play: ${state()}") }
         if (!began) TestKit.log(CrashLog.diagnostics(TestKit.ctx).takeLast(3000)); assertTrue("did not start", began)
         val id = vm.project!!.clips[1].id; val gaps = ArrayList<String>()
         fun edit(name: String, f: () -> Unit) {
-            var from = 0L; TestKit.main { if (vm.positionMs > vm.durationMs - 1500) vm.seek(0); from = vm.positionMs; f() }
+            var from = 0L; TestKit.main { if (vm.positionMs > vm.durationMs - 5000) vm.seek(0); if (!vm.isPlaying) { TestKit.log("PLAYING had stopped before $name: ${state()}"); vm.togglePlay() }; from = vm.positionMs; f() }
             val t0 = SystemClock.uptimeMillis(); SystemClock.sleep(120)
             val ok = TestKit.waitFor(20) { vm.player.isPlaying && vm.positionMs != from }
+            if (!ok) TestKit.main { TestKit.log("PLAYING stopped at $name: ${state()}") }
             gaps += "$name ${if (ok) "${SystemClock.uptimeMillis() - t0} ms" else "STOPPED"}"; SystemClock.sleep(250)
         }
         edit("colour") { vm.update(vm.params.copy(exposure = 0.4f)) }
