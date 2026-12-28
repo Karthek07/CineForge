@@ -530,7 +530,7 @@ private fun lookFilter(look: Look): ColorFilter? {
 
 @Composable
 private fun LookCard(look: Look, thumb: ImageBitmap?, selected: Boolean, onClick: () -> Unit) {
-    Column(Modifier.width(66.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(80.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(66.dp).clip(RoundedCornerShape(10.dp))
                 .background(Brush.linearGradient(listOf(Color(look.c1), Color(look.c2))))
@@ -545,7 +545,7 @@ private fun LookCard(look: Look, thumb: ImageBitmap?, selected: Boolean, onClick
             }
         }
         Text(
-            look.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            look.name, fontSize = 11.sp, minLines = 2, maxLines = 2, lineHeight = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis,
             color = if (selected) White else Muted,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier.padding(top = 5.dp),
@@ -555,7 +555,7 @@ private fun LookCard(look: Look, thumb: ImageBitmap?, selected: Boolean, onClick
 
 @Composable
 private fun LutCard(name: String?, onClick: () -> Unit) {
-    Column(Modifier.width(66.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(80.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(66.dp).clip(RoundedCornerShape(10.dp)).background(ChipBg)
                 .border(1.dp, if (name != null) White else LineColor, RoundedCornerShape(10.dp)),

@@ -173,7 +173,7 @@ private fun OptionRow(title: String, options: List<String>, selected: Int, onPic
 @Composable
 private fun TransitionCard(label: String, type: TransitionType?, selected: Boolean, onClick: () -> Unit) {
     Column(
-        Modifier.width(64.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
+        Modifier.width(76.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -185,7 +185,7 @@ private fun TransitionCard(label: String, type: TransitionType?, selected: Boole
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            label, fontSize = 11.sp, minLines = 2, maxLines = 2, lineHeight = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis,
             color = if (selected) White else Muted, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         )
     }

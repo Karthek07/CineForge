@@ -70,7 +70,7 @@ fun rememberLutThumb(thumb: ImageBitmap?, lutId: String?): ImageBitmap? {
 @Composable
 fun LutThumbCard(lutId: String?, name: String, thumb: ImageBitmap?, selected: Boolean, onClick: () -> Unit) {
     val img = rememberLutThumb(thumb, lutId)
-    Column(Modifier.width(66.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(80.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(66.dp).clip(RoundedCornerShape(10.dp)).background(ChipBg)
                 .border(2.dp, if (selected) White else Color.Transparent, RoundedCornerShape(10.dp)),
@@ -83,7 +83,7 @@ fun LutThumbCard(lutId: String?, name: String, thumb: ImageBitmap?, selected: Bo
             }
         }
         Text(
-            name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            name, fontSize = 11.sp, minLines = 2, maxLines = 2, lineHeight = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis,
             color = if (selected) White else Muted, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier.padding(top = 5.dp),
         )
