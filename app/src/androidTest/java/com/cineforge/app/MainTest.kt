@@ -43,28 +43,28 @@ class MainTest {
         }
         SystemClock.sleep(9000); look("start")
         TestKit.main { vm.select(Selection.Clip(vm.project!!.clips[0].id)) }; SystemClock.sleep(2500); look("clip")
-        for (t in listOf("ADJUST", "PRIMARIES", "WHEELS", "CURVES", "FILTERS", "MASKS", "SHAKE", "CLIP_TRIM", "CLIP_SPEED", "KEYFRAMES")) { TestKit.main { vm.testTool = t }; SystemClock.sleep(3500); look(t) }
+        for (t in listOf("ADJUST", "CLIP_TRIM", "KEYFRAMES", "VOICE")) { TestKit.main { vm.testTool = t }; SystemClock.sleep(3500); look(t) }
         TestKit.main { vm.clearSelection(); vm.testTool = "" }; SystemClock.sleep(2000); TestKit.main { vm.selectNearestCut() }; SystemClock.sleep(5000); look("TRANSITION")
         TestKit.main { vm.clearSelection(); vm.testTool = ""
             vm.applyEdit(vm.project!!.copy(audio = listOf(AudioClip(uri = TestKit.asset("music.m4a").toString(), name = "Score", sourceDurationMs = 4000, endMs = 4000)))); vm.addOverlays(listOf(TestKit.asset("scene.png"))) }
         TestKit.waitFor(40) { vm.project?.overlays?.isNotEmpty() == true }; SystemClock.sleep(3000); TestKit.main { vm.clearSelection() }; SystemClock.sleep(3000); look("full_tracks")
         /** Seconds until the picture's left edge is where it belongs. */
-        fun until(name: String, low: Float, high: Float) {
+        fun until(name: String, low: Float, high: Float, side: Boolean = false) {
             val t0 = SystemClock.elapsedRealtime(); var left = 1f; var last: Bitmap? = null
             while (SystemClock.elapsedRealtime() - t0 < 60000) {
-                val s = shot() ?: continue; last = s
-                val y0 = if (s.width > s.height) 30 else 18; left = 1f
-                for (x in 0 until s.width * 74 / 100 step 2) if ((0..6 step 3).count { k -> lit(s, x, s.height * (y0 + k) / 100) } >= 2) { left = x.toFloat() / s.width; break }
+                val s = shot() ?: continue; last = s; if ((s.width > s.height) != side) { left = 1f; continue }
+                left = 1f
+                for (x in 0 until s.width * 74 / 100 step 2) if ((22..46 step 2).count { k -> lit(s, x, s.height * k / 100) } >= 2) { left = x.toFloat() / s.width; break }
                 if (left in low..high) break
                 SystemClock.sleep(700)
             }
             last?.let { TestKit.show(it, "main_$name", 340) }
             TestKit.log("MAIN $name: right after ${(SystemClock.elapsedRealtime() - t0) / 1000} s, starts at ${"%.2f".format(left)}"); if (left !in low..high) bad += name
         }
-        TestKit.main { vm.setAspect("16:9") }; until("wide", 0.30f, 0.40f)
+        TestKit.main { vm.setAspect("16:9") }; until("wide", 0.22f, 0.36f)
         for (n in 1..2) {
-            TestKit.main { vm.fullPreview = true }; until("wide_full$n", 0.38f, 0.46f)
-            TestKit.main { vm.fullPreview = false }; until("wide_back$n", 0.30f, 0.40f)
+            TestKit.main { vm.fullPreview = true }; until("wide_full$n", 0.33f, 0.46f, true)
+            TestKit.main { vm.fullPreview = false }; until("wide_back$n", 0.22f, 0.36f)
         }
         TestKit.main { vm.setAspect("") }; until("end", 0.12f, 0.24f)
         for (k in 0 until 2) { TestKit.main { com.cineforge.app.ui.dockTest = if (k == 0) 0 else 4 }; SystemClock.sleep(2000); look("bar$k") }

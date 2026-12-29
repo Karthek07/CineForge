@@ -43,8 +43,8 @@ internal object Adjusting {
 
 /** Tools that work on the timeline keep it on screen; for all others the picture gets that room. */
 internal val TIMELINE_TOOLS = setOf(
-    Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION, Tool.VOICE, Tool.TRANSITION,
-    Tool.KEYFRAMES, Tool.FREEZE, Tool.MULTICAM, Tool.MUSICFIT, Tool.MOVIESOUND, Tool.CAPTIONS, Tool.SCRIPT, Tool.TITLES, Tool.TRACKED_TITLE,
+    Tool.CLIP_TRIM, Tool.CLIP_SPEED, Tool.AUDIO_VOLUME, Tool.AUDIO_FADE, Tool.AUDIO_TRIM, Tool.AUDIO_POSITION, Tool.TRANSITION,
+    Tool.FREEZE, Tool.MULTICAM, Tool.MUSICFIT, Tool.MOVIESOUND, Tool.CAPTIONS, Tool.SCRIPT, Tool.TITLES, Tool.TRACKED_TITLE,
     Tool.TRAILER, Tool.TRAILER_SFX, Tool.BULLET, Tool.MATRIX, Tool.HYPERLAPSE, Tool.EXPLOSION, Tool.AUTOEDIT, Tool.SHOTS,
 )
 
