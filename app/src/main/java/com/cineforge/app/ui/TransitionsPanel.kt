@@ -126,10 +126,10 @@ private fun TransitionControls(vm: EditorViewModel, clipId: String, t: Transitio
     var dur by remember(t) { mutableFloatStateOf(t.durationMs.toFloat()) }
     var amt by remember(t) { mutableFloatStateOf(t.intensity) }
     Spacer(Modifier.height(8.dp))
-    ValueSlider("Duration", "%.1fs".format(dur / 1000f), dur, TRANSITION_MIN_MS.toFloat()..TRANSITION_MAX_MS.toFloat(),
+    ValueSlider("Duration", "%.1fs".format(dur / 1000f), dur, TRANSITION_MIN_MS.toFloat()..TRANSITION_MAX_MS.toFloat(), default = 600f,
         onFinished = { vm.setTransition(clipId, t.copy(durationMs = (dur / 50f).roundToInt() * 50L), preview = true) },
     ) { dur = it }
-    ValueSlider("Intensity", "${(amt * 100).roundToInt()}", amt, 0.1f..1.5f,
+    ValueSlider("Intensity", "${(amt * 100).roundToInt()}", amt, 0.1f..1.5f, default = 1f,
         onFinished = { vm.setTransition(clipId, t.copy(intensity = amt), preview = true) },
     ) { amt = it }
     if (type.variants.isNotEmpty()) {

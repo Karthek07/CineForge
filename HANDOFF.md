@@ -766,3 +766,6 @@ The owner films with several phones and camera apps and wants everything to work
 - **Playback**: `isPlaying` = what the user asked for (also while loading); at the end the player really pauses; edits within 300 ms reload once; loading for more than 15 s restarts the preview; no redraw of a still frame while playing.
 - **Dead player** (the real cause of "problems in playback while editing", reproduced on the emulator): when the GPU was busy (compiling an effect) while an edit reloaded the preview, ExoPlayer's release timed out, and `CompositionPlayer` never clears an error: idle for good. `renewPlayer()` replaces it, in `rebuild()` before and after `setComposition`.
 - `EditTest`: a_reset, b_playing, c_screens.
+
+## v9.8.1 (versionCode 113): Reset you can see
+- The user couldn't find Reset (it was grey text in the corner). `PanelShell`: outlined white button "Reset all" (the whole tool). `ResetOne`: a round button on every `ValueSlider` and on the open colour wheel, always shown, bright when there is something to reset. Volumes, opacity, speed, fades, transitions etc. now have their real default.

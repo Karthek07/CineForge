@@ -101,6 +101,9 @@ private fun WheelsTab(vm: EditorViewModel) {
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(Modifier.align(Alignment.TopEnd).padding(top = 4.dp)) {
+                    ResetOne(all[wheel].any { it != 0f }) { val z = List(4) { 0f }; val q = vm.params; vm.update(when (wheel) { 0 -> q.copy(lift = z); 1 -> q.copy(gamma = z); 2 -> q.copy(gain = z); else -> q.copy(offset = z) }) }
+                }
                 androidx.compose.runtime.key(wheel) { BigWheel(names[wheel], all[wheel]) { v -> val q = vm.params; vm.update(when (wheel) { 0 -> q.copy(lift = v); 1 -> q.copy(gamma = v); 2 -> q.copy(gain = v); else -> q.copy(offset = v) }) } }
             }
         }

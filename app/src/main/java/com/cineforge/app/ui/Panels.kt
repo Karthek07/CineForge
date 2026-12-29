@@ -373,7 +373,7 @@ fun PanelShell(title: String, onReset: (() -> Unit)?, onDone: () -> Unit, conten
                 ) {
                     ResetIcon(15, White)
                     Spacer(Modifier.width(6.dp))
-                    Text("Reset", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
+                    Text("Reset all", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
                 }
             } else {
                 Spacer(Modifier.width(48.dp))

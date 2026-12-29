@@ -637,11 +637,7 @@ fun CurvesPanel(vm: EditorViewModel) {
                     Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selected || edited) White else Muted)
                 }
             }
-            Text(
-                "Reset", fontSize = 11.sp, color = Muted,
-                modifier = Modifier.clickable { vm.update(vm.params.copy(curves = vm.params.curves.withChannel(ch, Curve()))) }
-                    .padding(vertical = 4.dp, horizontal = 6.dp),
-            )
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { ResetOne(!curves.channel(ch).isIdentity) { vm.update(vm.params.copy(curves = vm.params.curves.withChannel(ch, Curve()))) } }
         }
         Spacer(Modifier.width(10.dp))
         CurveEditor(vm, ch, curves, Modifier.weight(1f).fillMaxHeight())
