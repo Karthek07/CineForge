@@ -774,7 +774,7 @@ The owner films with several phones and camera apps and wants everything to work
 - `ParamChip(onReset)`: a white reset badge on every changed circle. `ResetGrade(vm) { … }` / `ResetOne`: a round reset at the start of every row of choices that changes the film or a tool's setting, and next to the headings in Filters and Primaries. "Reset all" in the footer stays for the whole tool. **New options must get one of these.**
 
 ## v9.8.3 (versionCode 115): the basics of the main screen
-- Video half outside the screen after full screen (seen on the owner's phone): the picture was still drawn for the sideways surface. `attachPreview` redraws a paused picture several times (over ~5 s) after every size change; redraws in the first half second alone could be lost (black preview).
+- Video half outside the screen after full screen (seen on the owner's phone): the picture was still drawn for the sideways surface. `attachPreview` redraws a paused picture several times (over ~5 s) after every size change; redraws in the first half second alone could be lost (black preview). After a turn the SurfaceView is hidden and shown once, for a new surface: otherwise the sideways picture could stay and new ones never show.
 - **Original** frame is the default (`Project.frameSet` false, `Project.original(w, h)`); vertical films in an unasked 16:9 are converted on opening. The frame is chosen from the top bar (`FrameMenu`).
 - The timeline is never lower than 150 dp (a saved smaller height is raised).
 - `MainTest`: vertical film, full screen and back, picture in the middle, at the owner's screen size.

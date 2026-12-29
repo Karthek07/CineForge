@@ -58,6 +58,9 @@ class MainTest {
         TestKit.main { vm.select(Selection.Clip(vm.project!!.clips[0].id)) }; SystemClock.sleep(2500); look("clip")
         for (t in listOf("ADJUST", "PRIMARIES", "SHAKE")) { TestKit.main { vm.testTool = t }; SystemClock.sleep(3500); look(t) }
         TestKit.main { vm.testTool = "" }
+        fun dump(cmd: String, keep: Regex) = android.os.ParcelFileDescriptor.AutoCloseInputStream(ins.uiAutomation.executeShellCommand(cmd)).bufferedReader().readLines().filter { keep.containsMatchIn(it) }.takeLast(60).forEach { TestKit.log("SURF " + it.take(170)) }
+        TestKit.ctx.filesDir.walkTopDown().filter { it.name == "events.txt" }.forEach { f2 -> f2.readLines().filter { "[surface]" in it || "[player]" in it }.takeLast(60).forEach { TestKit.log("SURF ev $it") } }
+        dump("logcat -d -t 6000", Regex("BLASTBufferQueue|rejecting|EGL_BAD|FinalShader|dropping frame"))
         assertTrue("$bad", bad.isEmpty())
     }
 }

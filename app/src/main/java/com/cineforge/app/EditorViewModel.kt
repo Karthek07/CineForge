@@ -2937,12 +2937,24 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         var lastW = 0; var lastH = 0
         surface?.holder?.addCallback(object : android.view.SurfaceHolder.Callback {
             override fun surfaceCreated(h: android.view.SurfaceHolder) {}
-            override fun surfaceDestroyed(h: android.view.SurfaceHolder) { surfaceJob?.cancel() }
+            override fun surfaceDestroyed(h: android.view.SurfaceHolder) { lastH = 0; CrashLog.log("surface", "gone") }
             override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, w: Int, hh: Int) {
                 if (w == lastW && hh == lastH) return
+                val turned = lastW != 0 && w != lastW
                 lastW = w; lastH = hh
+                CrashLog.log("surface", "${w}x$hh${if (turned) " turned" else ""}")
                 surfaceJob?.cancel()
                 surfaceJob = viewModelScope.launch {
+                    if (turned) {
+                        // The phone turned. Pictures made for the other way round can stay on the screen and new ones be
+                        // refused, so once the turn has settled the preview gets a new, empty surface.
+                        delay(350)
+                        withContext(kotlinx.coroutines.NonCancellable) {
+                            surface.visibility = android.view.View.INVISIBLE
+                            delay(60)
+                            surface.visibility = android.view.View.VISIBLE
+                        }
+                    }
                     // The first drawing after a change still goes into the old picture size, and drawings made while the
                     // screen is still changing can be lost (a black preview), so it is drawn again a few times.
                     for (d in longArrayOf(60, 120, 250, 400, 700, 1200, 2000)) { delay(d); redraw() }
