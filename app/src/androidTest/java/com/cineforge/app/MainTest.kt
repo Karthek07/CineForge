@@ -44,14 +44,16 @@ class MainTest {
             var lo = s.width; var hi = 0
             for (y in s.height * 22 / 100..s.height * 32 / 100 step 7) for (x in 0 until s.width * 74 / 100) { val c = s.getPixel(x, y); if (Color.red(c) + Color.green(c) + Color.blue(c) > 110) { lo = minOf(lo, x); hi = maxOf(hi, x) } }
             val left = lo.toFloat() / s.width
-            TestKit.log("MAIN $name: frame ${vm.project?.aspect}, picture starts at ${"%.2f".format(left)}"); if (centre && left !in 0.05f..0.45f) bad += name
+            TestKit.log("MAIN $name: frame ${vm.project?.aspect}, picture starts at ${"%.2f".format(left)}"); if (centre && (left > 0.45f || left < 0.05f && !name.startsWith("full"))) bad += name
         }
         if (vm.project?.aspect != "9:16") bad += "frame ${vm.project?.aspect}"
         look("start")
         for (a in listOf("16:9", "")) {
             TestKit.main { vm.setAspect(a) }; SystemClock.sleep(6000); look("frame_${a.ifEmpty { "original" }}".replace(":", "x"))
-            TestKit.main { vm.fullPreview = true }; SystemClock.sleep(6000); look("full_${a.replace(":", "x")}", false)
-            TestKit.main { vm.fullPreview = false }; SystemClock.sleep(6000); look("back_${a.replace(":", "x")}")
+            for (n in 1..3) {
+                TestKit.main { vm.fullPreview = true }; SystemClock.sleep(8000); look("full_${a.replace(":", "x")}_$n")
+                TestKit.main { vm.fullPreview = false }; SystemClock.sleep(8000); look("back_${a.replace(":", "x")}_$n")
+            }
         }
         TestKit.main { vm.select(Selection.Clip(vm.project!!.clips[0].id)) }; SystemClock.sleep(2500); look("clip")
         for (t in listOf("ADJUST", "PRIMARIES", "SHAKE")) { TestKit.main { vm.testTool = t }; SystemClock.sleep(3500); look(t) }

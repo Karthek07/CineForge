@@ -2940,13 +2940,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             override fun surfaceDestroyed(h: android.view.SurfaceHolder) { surfaceJob?.cancel() }
             override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, w: Int, hh: Int) {
                 if (w == lastW && hh == lastH) return
-                val turned = lastW != 0 && w != lastW
                 lastW = w; lastH = hh
                 surfaceJob?.cancel()
                 surfaceJob = viewModelScope.launch {
-                    if (turned) { delay(80); runCatching { player.clearVideoSurfaceView(surface); player.setVideoSurfaceView(surface) } }
-                    // The first drawing after a change still goes into the old picture size; the next ones are right.
-                    for (d in longArrayOf(60, 120, 300)) { delay(d); redraw() }
+                    // The first drawing after a change still goes into the old picture size, and drawings made while the
+                    // screen is still changing can be lost (a black preview), so it is drawn again a few times.
+                    for (d in longArrayOf(60, 120, 250, 400, 700, 1200, 2000)) { delay(d); redraw() }
                 }
             }
         })
