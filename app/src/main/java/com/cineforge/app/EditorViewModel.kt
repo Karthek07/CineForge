@@ -365,6 +365,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun going() = player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
     private var rebuildLater: Job? = null
     private var bufferingSince = 0L
+    /** When the player last had its picture, and whether a redraw was asked for before that. */
+    private var readyAt = 0L
+    private var redrawWanted = false
     private var bufferingFixes = 0
 
     private val playerListener: Player.Listener = object : Player.Listener {
@@ -374,6 +377,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = going() }
             override fun onPlaybackStateChanged(state: Int) {
                 isPlaying = going()
+                if (state == Player.STATE_READY) { readyAt = System.currentTimeMillis(); if (redrawWanted) redraw() }
                 // At the end it stops for real. Before, moving the playhead back started it by itself.
                 if (state == Player.STATE_ENDED && !settingComposition && !releasing) viewModelScope.launch { if (player.playbackState == Player.STATE_ENDED) player.pause() }
             }
@@ -1016,9 +1020,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             redrawPending = true
             return
         }
+        // A redraw empties the player's picture pipeline. While an edit or a seek is still loading that throws away the
+        // new first picture, and the old one stays on the screen: so it waits until the player has its picture.
+        if (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_IDLE) { redrawWanted = true; return }
+        redrawWanted = false
         redrawJob = viewModelScope.launch {
+            val young = 150 - (System.currentTimeMillis() - readyAt)
+            if (young > 0) delay(young)
             do {
                 redrawPending = false
+                if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_ENDED) { redrawWanted = true; break }
                 runCatching { player.experimentalRedrawLastFrame() }
                 delay(40)
             } while (redrawPending)

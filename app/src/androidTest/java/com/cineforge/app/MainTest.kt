@@ -61,12 +61,15 @@ class MainTest {
             last?.let { TestKit.show(it, "main_$name", 340) }
             TestKit.log("MAIN $name: right after ${(SystemClock.elapsedRealtime() - t0) / 1000} s, starts at ${"%.2f".format(left)}"); if (left !in low..high) bad += name
         }
-        TestKit.main { vm.setAspect("16:9") }; until("wide", 0.22f, 0.36f)
-        for (n in 1..2) {
-            TestKit.main { vm.fullPreview = true }; until("wide_full$n", 0.33f, 0.46f, true)
-            TestKit.main { vm.fullPreview = false }; until("wide_back$n", 0.22f, 0.36f)
+        // The frame's shape, back and forth, with a colour change right behind it (a redraw while it still loads).
+        for (n in 1..4) {
+            TestKit.main { vm.setAspect("16:9"); vm.update(vm.params.copy(exposure = 0.02f * n)) }; SystemClock.sleep(120); TestKit.main { vm.update(vm.params.copy(exposure = 0.03f * n)) }; until("wide$n", 0.22f, 0.36f)
+            TestKit.main { vm.setAspect(""); vm.update(vm.params.copy(exposure = 0.01f * n)) }; SystemClock.sleep(400); TestKit.main { vm.update(vm.params.copy(exposure = 0f)) }; until("tall$n", 0.12f, 0.215f)
         }
-        TestKit.main { vm.setAspect("") }; until("end", 0.12f, 0.24f)
+        TestKit.main { vm.setAspect("16:9") }; until("wide", 0.22f, 0.36f)
+        TestKit.main { vm.fullPreview = true }; until("wide_full", 0.33f, 0.46f, true)
+        TestKit.main { vm.fullPreview = false }; until("wide_back", 0.22f, 0.36f)
+        TestKit.main { vm.setAspect("") }; until("end", 0.12f, 0.215f)
         for (k in 0 until 2) { TestKit.main { com.cineforge.app.ui.dockTest = if (k == 0) 0 else 4 }; SystemClock.sleep(2000); look("bar$k") }
         TestKit.main { com.cineforge.app.ui.dockTest = null }
         assertTrue("$bad", bad.isEmpty())
