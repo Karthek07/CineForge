@@ -48,8 +48,8 @@ private fun clock(ms: Long) = "%d:%04.1f".format(java.util.Locale.US, ms / 60000
 internal fun TransportBar(vm: EditorViewModel, modifier: Modifier) {
     Box(modifier.fillMaxWidth()) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.Bottom) {
-            Text(clock(vm.positionMs), fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1, softWrap = false)
-            Text(" / " + clock(vm.durationMs), fontSize = 12.sp, lineHeight = 16.sp, color = Muted, maxLines = 1, softWrap = false)
+            Text(clock(vm.positionMs), fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1, softWrap = false)
+            Text(" / " + clock(vm.durationMs), fontSize = 11.sp, lineHeight = 16.sp, color = Muted, maxLines = 1, softWrap = false)
         }
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Tap(Glyph.TO_CUT) { vm.toPreviousCut() }

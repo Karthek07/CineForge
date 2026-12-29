@@ -114,7 +114,7 @@ private const val EMPTY = 4
 
 private val GHOSTS = listOf("Tap to add music or sound", "Tap to add text", "Tap to add a video or photo on top")
 
-private fun isText(o: OverlayClip) = o.clip.uri.contains("/titles/") || o.letters.isNotEmpty()
+private fun isText(o: OverlayClip) = !o.adjust && (o.clip.uri.contains("/titles/") || o.letters.isNotEmpty())
 
 /** The height the whole timeline of [p] needs, so nothing of it is cut off. */
 internal fun timelineBody(p: Project): Float = tracksOf(p, TimelineOps.audioLanes(p), -1).last().let { it.top + it.h } + 6f
@@ -247,6 +247,8 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
             }
         }
 
+        // Rows scrolled up pass behind the ruler, their icons too.
+        Box(Modifier.align(Alignment.TopStart).size(HEAD_W, RULER.dp).background(Bg))
         // Fixed centre playhead
         Box(Modifier.align(Alignment.TopCenter).padding(top = 16.dp).width(2.dp).fillMaxHeight().background(White))
         Box(Modifier.align(Alignment.TopCenter).padding(top = 12.dp).size(10.dp).clip(CircleShape).background(White))
@@ -268,7 +270,7 @@ private fun Heads(vm: EditorViewModel, p: Project, tracks: List<Track>, modifier
         tracks.forEach { t ->
             val off = t.key in p.trackOff; val lock = t.key in p.trackLock; val solo = t.key in p.trackSolo
             val text = t.kind == EMPTY && t.n == 1 || t.kind == OVER && p.overlays.filter { it.layer == t.n }.let { l -> l.isNotEmpty() && l.all { isText(it) } }
-            val icon = when { t.kind == VIDEO -> Glyph.CINEMA; t.kind == SOUND || t.kind == EMPTY && t.n == 0 -> Glyph.MUSIC; text -> Glyph.TEXT; t.label == "FX" -> Glyph.ADJUST; else -> Glyph.LAYERS }
+            val icon = when { t.kind == VIDEO -> Glyph.CINEMA; t.kind == SOUND || t.kind == EMPTY && t.n == 0 -> Glyph.MUSIC; text -> Glyph.TITLE; t.label == "FX" -> Glyph.ADJUST; else -> Glyph.LAYERS }
             Column(Modifier.offset(y = t.top.dp).height((t.h - 4f).dp).fillMaxWidth()) {
                 Box(
                     Modifier.fillMaxWidth().weight(1f).clickable { when (t.kind) { EMPTY -> onAdd(t.n); VIDEO -> onAdd(-1); else -> menu = t.key } },

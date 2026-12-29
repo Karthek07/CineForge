@@ -933,7 +933,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
                             ToolItem("Captions", Glyph.CAPTION, enabled = hasClips) { vm.clearSelection(); onTool(Tool.CAPTIONS) },
                             ToolItem("Edit by text", Glyph.TEXT, enabled = hasClips) { vm.clearSelection(); onTool(Tool.SCRIPT) },
-                            ToolItem("Titles", Glyph.CINEMA, enabled = hasClips) { onTool(Tool.TITLES) },
+                            ToolItem("Titles", Glyph.TITLE, enabled = hasClips) { onTool(Tool.TITLES) },
                             ToolItem("Trailer", Glyph.PLAY, enabled = hasClips) { onTool(Tool.TRAILER) },
                         )),
                         Sec("Look", Glyph.FILTERS, listOf(

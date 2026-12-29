@@ -126,7 +126,7 @@ class TimelineTest {
         val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(one, two), Project.ASPECT_16_9) }
         check(TestKit.waitFor(60) { vm.project?.clips?.size == 2 }, "project open")
-        TestKit.main { vm.setTimelineHeight(260f)
+        TestKit.main { vm.setTimelineHeight(0f)
             vm.applyEdit(vm.project!!.copy(audio = listOf(AudioClip(uri = m.toString(), name = "Score", sourceDurationMs = 4000, endMs = 4000), AudioClip(uri = m.toString(), name = "Hit", kind = "sfx", sourceDurationMs = 4000, endMs = 900, offsetMs = 2500)), markers = listOf(1500L)))
             vm.testSetPosition(500); vm.addAdjustLayer(); vm.clearSelection(); vm.seek(2000) }
         SystemClock.sleep(3000); TestKit.main { vm.testClearMessage() }
@@ -136,7 +136,9 @@ class TimelineTest {
         // Where the main track is on the screen: found through the view model's selection.
         val half = dm.widthPixels / 2f
         var y = 0f
-        for (k in 20 until 90) { val yy = dm.heightPixels * k / 100f; TestKit.main { vm.clearSelection() }; touch(listOf(half + 24 * dp to yy)); var hit = false; TestKit.main { hit = (vm.selection as? Selection.Clip)?.id == vm.project!!.clips[0].id }; if (hit) { y = yy; break } }
+        // The film is the lowest row, right above the toolbar (74 dp): its pictures are about 62 dp higher.
+        val inset = act.window.decorView.rootWindowInsets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+        for (k in 0 until 6) { val yy = act.window.decorView.height - inset - (74 + 58 + k * 3) * dp; TestKit.main { vm.clearSelection() }; touch(listOf(half + 24 * dp to yy)); var hit = false; TestKit.main { hit = (vm.selection as? Selection.Clip)?.id == vm.project!!.clips[0].id }; if (hit) { y = yy; break } }
         check(y > 0, "tap selects the main clip (y ${y.toInt()} of ${dm.heightPixels})")
         TestKit.show(screen(), "tl_selected", 420)
         fun x(ms: Long): Float { var q = 0f; TestKit.main { q = half + (ms - vm.positionMs) * 64f * dp * vm.tlZoom / 1000f }; return q }
@@ -162,7 +164,7 @@ class TimelineTest {
         TestKit.main { check(vm.project!!.clips[1].id == first, "hold and drag changes the order") ; vm.undo(); check(vm.project!!.clips[0].id == first, "undo") }
         // Scrub and steps.
         TestKit.main { vm.tlZoom = 1f; vm.seek(2000) }; SystemClock.sleep(500)
-        touch(listOf(half + 60 * dp to y - 62 * dp, half - 4 * dp to y - 62 * dp))
+        touch(listOf(half + 60 * dp to y - 50 * dp, half - 4 * dp to y - 50 * dp))
         TestKit.main { check(vm.positionMs in 2700..3700, "scroll scrubs (${vm.positionMs})"); val p = vm.project!!; val f = TimelineOps.frameAt(p, vm.positionMs); vm.stepFrame(1); check(TimelineOps.frameAt(p, vm.positionMs) == f + 1, "one frame on"); vm.stepFrame(-1); check(TimelineOps.frameAt(p, vm.positionMs) == f, "one frame back"); vm.fitTimeline(); vm.startPicking(); vm.pickAll() }
         SystemClock.sleep(3500)
         TestKit.show(screen(), "tl_pick", 420)
