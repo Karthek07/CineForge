@@ -312,11 +312,10 @@ fun ValueSlider(
         ) {
             Text(label, fontSize = 13.sp, color = Muted)
             Spacer(Modifier.weight(1f))
-            if (changed) {
-                // Reset just this one (Lightroom-style; double-tap the slider does the same).
-                Text("↺", fontSize = 16.sp, color = Muted, modifier = Modifier.clip(CircleShape).clickable { reset() }.padding(horizontal = 8.dp, vertical = 2.dp))
-            }
             Text(valueText, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (changed) White else Muted)
+            Spacer(Modifier.width(8.dp))
+            // Reset just this one (double-tap on the slider does the same).
+            ResetOne(changed) { reset() }
             if (trailing != null) {
                 Spacer(Modifier.width(6.dp))
                 trailing()
@@ -368,19 +367,45 @@ fun PanelShell(title: String, onReset: (() -> Unit)?, onDone: () -> Unit, conten
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onReset != null) {
-                TextButton(onClick = onReset) { Text("Reset", color = Muted) }
+                Row(
+                    Modifier.padding(start = 8.dp).height(36.dp).clip(RoundedCornerShape(18.dp)).background(ChipBg).border(1.dp, Color(0xFF6A6A6A), RoundedCornerShape(18.dp)).clickable(onClick = onReset).padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ResetIcon(15, White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reset", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
+                }
             } else {
-                Spacer(Modifier.width(64.dp))
+                Spacer(Modifier.width(48.dp))
             }
-            Spacer(Modifier.weight(1f))
-            Text(title, fontWeight = FontWeight.Bold, color = White, fontSize = 14.sp)
-            Spacer(Modifier.weight(1f))
+            Text(title, fontWeight = FontWeight.Bold, color = White, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
             Box(
                 Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onDone),
                 contentAlignment = Alignment.Center,
             ) { GlyphIcon(Glyph.CHECK, Modifier.size(24.dp), strokeWidth = 2.4f) }
         }
         }
+    }
+}
+
+/** An arrow turning back round. */
+@Composable
+internal fun ResetIcon(size: Int, color: Color) {
+    Canvas(Modifier.size(size.dp)) {
+        val w = 1.8.dp.toPx(); val r = this.size.minDimension / 2 - w; val c = center
+        drawArc(color, -60f, 300f, false, androidx.compose.ui.geometry.Offset(c.x - r, c.y - r), androidx.compose.ui.geometry.Size(2 * r, 2 * r), style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        // The arrow head at the top left end of the arc.
+        val a = Math.toRadians(240.0); val x = c.x + r * kotlin.math.cos(a).toFloat(); val y = c.y + r * kotlin.math.sin(a).toFloat(); val h = r * 0.75f
+        drawLine(color, androidx.compose.ui.geometry.Offset(x, y), androidx.compose.ui.geometry.Offset(x - h * 0.15f, y - h), w, androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(color, androidx.compose.ui.geometry.Offset(x, y), androidx.compose.ui.geometry.Offset(x - h, y + h * 0.1f), w, androidx.compose.ui.graphics.StrokeCap.Round)
+    }
+}
+
+/** Reset of one control: always there, bright when there is something to reset. */
+@Composable
+internal fun ResetOne(changed: Boolean, onReset: () -> Unit) {
+    Box(Modifier.size(30.dp).clip(CircleShape).background(ChipBg).border(1.dp, if (changed) White else Color(0xFF3A3A3A), CircleShape).clickable(onClick = onReset), contentAlignment = Alignment.Center) {
+        ResetIcon(14, if (changed) White else Color(0xFF6A6A6A))
     }
 }
 
@@ -745,7 +770,7 @@ fun ClipTrimPanel(vm: EditorViewModel, c: VideoClip) {
 fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
     var v by remember(c.id, c.speed) { mutableFloatStateOf(c.speed) }
     Column(Modifier.panelScroll().padding(top = 14.dp)) {
-        ValueSlider("Speed", "%.2f×".format(v), v, 0.25f..4f, onFinished = { vm.setClipSpeed(c.id, v) }) { v = it }
+        ValueSlider("Speed", "%.2f×".format(v), v, 0.25f..4f, default = 1f, onFinished = { vm.setClipSpeed(c.id, v) }) { v = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f).forEach { s ->
                 Pill("${if (s % 1f == 0f) s.toInt().toString() else s.toString()}×", v == s) { v = s; vm.setClipSpeed(c.id, s) }
@@ -800,7 +825,7 @@ fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
 fun ClipVolumePanel(vm: EditorViewModel, c: VideoClip) {
     var v by remember(c.id, c.volume) { mutableFloatStateOf(c.volume) }
     Column(Modifier.panelScroll().padding(top = 14.dp, bottom = 12.dp)) {
-        ValueSlider("Clip volume", "${(v * 100).roundToInt()}%", v, 0f..1f, onFinished = { vm.setClipVolume(c.id, v) }) { v = it }
+        ValueSlider("Clip volume", "${(v * 100).roundToInt()}%", v, 0f..1f, default = 1f, onFinished = { vm.setClipVolume(c.id, v) }) { v = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Mute clip", v == 0f) { v = 0f; vm.setClipVolume(c.id, 0f) }
             Pill("Mute all clips", false) { vm.setAllClipsVolume(0f) }
@@ -815,7 +840,7 @@ fun ClipVolumePanel(vm: EditorViewModel, c: VideoClip) {
 fun AudioVolumePanel(vm: EditorViewModel, a: AudioClip) {
     var v by remember(a.id, a.volume) { mutableFloatStateOf(a.volume) }
     Column(Modifier.panelScroll().padding(top = 14.dp, bottom = 12.dp)) {
-        ValueSlider("Volume", "${(v * 100).roundToInt()}%", v, 0f..1f, onFinished = { vm.setAudioVolume(a.id, v) }) { v = it }
+        ValueSlider("Volume", "${(v * 100).roundToInt()}%", v, 0f..1f, default = 1f, onFinished = { vm.setAudioVolume(a.id, v) }) { v = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.25f, 0.5f, 0.8f, 1f).forEach { s ->
                 Pill("${(s * 100).roundToInt()}%", v == s) { v = s; vm.setAudioVolume(a.id, s) }
@@ -834,8 +859,8 @@ fun AudioFadePanel(vm: EditorViewModel, a: AudioClip) {
     var fi by remember(a.id, a.fadeInMs) { mutableFloatStateOf(a.fadeInMs.toFloat()) }
     var fo by remember(a.id, a.fadeOutMs) { mutableFloatStateOf(a.fadeOutMs.toFloat()) }
     Column(Modifier.panelScroll().padding(top = 12.dp, bottom = 12.dp)) {
-        ValueSlider("Fade in", fmtShort(fi.toLong()), fi, 0f..maxFade, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fi = it }
-        ValueSlider("Fade out", fmtShort(fo.toLong()), fo, 0f..maxFade, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fo = it }
+        ValueSlider("Fade in", fmtShort(fi.toLong()), fi, 0f..maxFade, default = 0f, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fi = it }
+        ValueSlider("Fade out", fmtShort(fo.toLong()), fo, 0f..maxFade, default = 0f, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fo = it }
     }
 }
 
@@ -867,7 +892,7 @@ fun AudioPositionPanel(vm: EditorViewModel, a: AudioClip) {
     val total = vm.durationMs.coerceAtLeast(1000L).toFloat()
     var off by remember(a.id, a.offsetMs) { mutableFloatStateOf(a.offsetMs.toFloat()) }
     Column(Modifier.panelScroll().padding(top = 14.dp, bottom = 12.dp)) {
-        ValueSlider("Starts at", fmtTime(off.toLong()), off, 0f..(total - 300f).coerceAtLeast(1f), onFinished = { vm.setAudioOffset(a.id, off.toLong()) }) { off = it }
+        ValueSlider("Starts at", fmtTime(off.toLong()), off, 0f..(total - 300f).coerceAtLeast(1f), default = 0f, onFinished = { vm.setAudioOffset(a.id, off.toLong()) }) { off = it }
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Start of movie", false) { off = 0f; vm.setAudioOffset(a.id, 0L) }
             Pill("At playhead", false) { off = vm.positionMs.toFloat(); vm.setAudioOffset(a.id, vm.positionMs) }
@@ -994,7 +1019,7 @@ fun MatchPanel(vm: EditorViewModel) {
             if (vm.hasMatch) Pill("Remove match", false) { vm.clearMatch() }
         }
         if (vm.hasMatch) {
-            ValueSlider("Match strength", "${(amt * 100).roundToInt()}%", amt, 0f..1f, onFinished = { vm.setMatchAmount(amt) }) { amt = it }
+            ValueSlider("Match strength", "${(amt * 100).roundToInt()}%", amt, 0f..1f, default = 1f, onFinished = { vm.setMatchAmount(amt) }) { amt = it }
         }
     }
 }

@@ -427,11 +427,11 @@ fun VfxElementsPanel(vm: EditorViewModel) {
             val key = if (slot == 1) "vfx1" else "vfx2"
             PillRow { Pill("Place it (tap)", vm.pickPoint == key) { vm.pickPoint = if (vm.pickPoint == key) null else key } }
             val size = if (slot == 1) p.vfxSize else p.vfx2Size
-            ValueSlider("Size", "${(size * 100).roundToInt()}", size, 0.05f..1f) { vm.update(if (slot == 1) vm.params.copy(vfxSize = it) else vm.params.copy(vfx2Size = it)) }
+            ValueSlider("Size", "${(size * 100).roundToInt()}", size, 0.05f..1f, default = 0.3f) { vm.update(if (slot == 1) vm.params.copy(vfxSize = it) else vm.params.copy(vfx2Size = it)) }
             if (type == 4) PillRow { Pill("Flash at the playhead", false) { vm.muzzleFlash(slot) } }
             else {
                 val amt = if (slot == 1) p.vfxAmt else p.vfx2Amt
-                ValueSlider("Amount", "${(amt * 100).roundToInt()}", amt, 0f..1f) { vm.update(if (slot == 1) vm.params.copy(vfxAmt = it) else vm.params.copy(vfx2Amt = it)) }
+                ValueSlider("Amount", "${(amt * 100).roundToInt()}", amt, 0f..1f, default = 1f) { vm.update(if (slot == 1) vm.params.copy(vfxAmt = it) else vm.params.copy(vfx2Amt = it)) }
             }
         }
         Note("Tap the base of the fire / smoke, or the gun's muzzle. Animate Amount in Keyframes (VFX 1 / 2) to light or put out a fire. Best on steady shots.", 8)

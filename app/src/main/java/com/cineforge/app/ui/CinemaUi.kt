@@ -95,7 +95,7 @@ fun DenoisePanel(vm: EditorViewModel) {
         Text("Cleans grain and colour noise from dark shots by combining each frame with the previous clean frame, lined up by motion, so detail stays sharp.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text(if (c != null) "Applies to the selected clip." else "Applies to all clips (select a clip to change only that one).", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp))
-        ValueSlider("Strength", if (v == 0f) "Off" else "${(v * 100).roundToInt()}", v, 0f..1f, onFinished = { vm.setDenoise(c?.id, v) }) { v = it }
+        ValueSlider("Strength", if (v == 0f) "Off" else "${(v * 100).roundToInt()}", v, 0f..1f, default = 0f, onFinished = { vm.setDenoise(c?.id, v) }) { v = it }
         Row(Modifier.padding(start = 18.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Off" to 0f, "Light" to 0.35f, "Night" to 0.65f, "Very dark" to 0.9f).forEach { (n, a) -> Pill(n, v == a) { v = a; vm.setDenoise(c?.id, a) } }
         }

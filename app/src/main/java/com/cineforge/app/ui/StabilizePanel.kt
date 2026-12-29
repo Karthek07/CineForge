@@ -85,14 +85,14 @@ fun StabilizePanel(vm: EditorViewModel, c: VideoClip) {
                     fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
                 )
                 if (st.mode == StabSettings.MODE_SMOOTH) {
-                    ValueSlider("Smoothness", plainPct(st.strength), st.strength, 0f..1f) {
+                    ValueSlider("Smoothness", plainPct(st.strength), st.strength, 0f..1f, default = StabSettings().strength) {
                         vm.setStab(c.id, (vm.selectedClip?.stab ?: st).copy(strength = it))
                     }
                 }
                 if (st.mode != StabSettings.MODE_OFF) {
                     ValueSlider(
                         "Crop margin", "${(st.crop * 100).roundToInt()}%", st.crop,
-                        StabSettings.CROP_MIN..StabSettings.CROP_MAX,
+                        StabSettings.CROP_MIN..StabSettings.CROP_MAX, default = StabSettings().crop,
                     ) { vm.setStab(c.id, (vm.selectedClip?.stab ?: st).copy(crop = it)) }
                     Text(
                         "More margin = steadier shot, slightly tighter frame.",

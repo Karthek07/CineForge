@@ -71,7 +71,7 @@ private val DURS = listOf(300L, 500L, 800L, 1200L)
 fun OverlayPanel(vm: EditorViewModel, o: OverlayClip) {
     val t = vm.transformOf(o.clip)
     Column(Modifier.panelScroll().padding(top = 8.dp)) {
-        ValueSlider("Opacity", "${(t.opacity * 100).roundToInt()}%", t.opacity, 0f..1f, trailing = { KeyControls(vm, "tx.op") }) {
+        ValueSlider("Opacity", "${(t.opacity * 100).roundToInt()}%", t.opacity, 0f..1f, default = 1f, trailing = { KeyControls(vm, "tx.op") }) {
             vm.updateTransform(vm.transformOf(o.clip).copy(opacity = it))
         }
         if (o.words.isNotEmpty()) {
@@ -184,7 +184,7 @@ fun KeyPanel(vm: EditorViewModel, o: OverlayClip) {
         }
         Spacer(Modifier.height(6.dp))
         val v = def.get(k)
-        ValueSlider(def.label, if (def.range.start < 0f) signedPct(v) else plainPct(v), v, def.range) { nv -> set { def.set(it, nv).copy(enabled = true) } }
+        ValueSlider(def.label, if (def.range.start < 0f) signedPct(v) else plainPct(v), v, def.range, default = def.get(com.cineforge.app.model.ChromaKey())) { nv -> set { def.set(it, nv).copy(enabled = true) } }
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(KEY_DEFS) { i, d ->
                 val dv = d.get(k)
@@ -284,7 +284,7 @@ fun ShapePanel(vm: EditorViewModel, o: OverlayClip) {
         }
         Spacer(Modifier.height(6.dp))
         val v = def.get(s)
-        ValueSlider(def.label, plainPct(v / def.max), v, 0f..def.max) { nv -> set { def.set(it, nv) } }
+        ValueSlider(def.label, plainPct(v / def.max), v, 0f..def.max, default = def.get(com.cineforge.app.model.OverlayShape())) { nv -> set { def.set(it, nv) } }
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(SHAPE_DEFS) { i, d ->
                 val dv = d.get(s)
