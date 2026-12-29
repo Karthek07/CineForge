@@ -778,3 +778,10 @@ The owner films with several phones and camera apps and wants everything to work
 - **Original** frame is the default (`Project.frameSet` false, `Project.original(w, h)`); vertical films in an unasked 16:9 are converted on opening. The frame is chosen from the top bar (`FrameMenu`).
 - The timeline is never lower than 150 dp (a saved smaller height is raised).
 - `MainTest`: vertical film, full screen and back, picture in the middle, at the owner's screen size.
+
+## v9.9.0 (versionCode 116): a big picture everywhere, a clear timeline, one row of tools
+Asked for with a VN screenshot: the video as large as there (about 47% of the screen high for 9:16), on the main screen and while a tool is open.
+- `EditorScreen`: `PICTURE` = the picture's share of the room; `picDp` (less for wide films, which use the full width), `timeH`, `panelMost` are worked out from it. The title bar goes away while a tool is open. `vm.timelineDp` 0 = automatic (new pref `timeline_h`); double-tap the play row goes back to it.
+- `Timeline`: rows from top to bottom are sound, text, pictures on top, the film. Empty rows (`EMPTY`) say what goes there and add it on a tap. `Heads` is icons only, with a menu (add, hide / mute, solo, lock). The ruler stays put when the rows scroll.
+- `FloatingDock` is one row: sections, then a section's tools with ‹. Magnet, fit, frame steps, scopes, grid, compare and Self-test are in the section View. The trim mode is a tool of the selected clip. The photo editor uses the same row.
+- `MainTest` measures the picture's height on the main screen and in tools with a real vertical video (`tall.mp4`).

@@ -135,7 +135,7 @@ enum class ExportQuality(val label: String, val bitsPerPixel: Float) {
 }
 
 /** Below the timeline's minimum (60 dp) the toolbar slides down out of the way (to −92 = hidden). */
-const val TIMELINE_MIN_DP = 150f
+const val TIMELINE_MIN_DP = 120f
 const val TIMELINE_MAX_DP = 460f
 
 sealed interface Selection {
@@ -2856,12 +2856,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var fullPreview by mutableStateOf(false)
 
     /** Timeline height (dp) set by dragging the bar under the preview: smaller = bigger preview. */
-    var timelineDp by mutableStateOf(prefs.getFloat("timeline_dp", 232f).coerceIn(TIMELINE_MIN_DP, TIMELINE_MAX_DP))
+    var timelineDp by mutableStateOf(prefs.getFloat("timeline_h", 0f))
         private set
 
     fun setTimelineHeight(dp: Float, save: Boolean = false) {
-        timelineDp = dp.coerceIn(TIMELINE_MIN_DP, TIMELINE_MAX_DP)
-        if (save) prefs.edit().putFloat("timeline_dp", timelineDp).apply()
+        // 0 = by itself: as high as its rows need, the picture gets the rest.
+        timelineDp = if (dp <= 0f) 0f else dp.coerceIn(TIMELINE_MIN_DP, TIMELINE_MAX_DP)
+        if (save) prefs.edit().putFloat("timeline_h", timelineDp).apply()
     }
 
     fun setView(z: Float, px: Float, py: Float) {
@@ -7223,8 +7224,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var picking by mutableStateOf(false)
     val gapUri: String get() = gapFile
 
-    /** Is there a line under the timeline (trim modes, or what's ticked)? */
-    val showsStrip: Boolean get() = picking || (selection as? Selection.Clip)?.let { s -> project?.clips?.any { it.id == s.id && !it.gap } } == true
 
     fun pick(id: String) { picked = if (id in picked) picked - id else picked + id }
     fun startPicking() { picked = setOfNotNull((selection as? Selection.Clip)?.id ?: (selection as? Selection.Audio)?.id); selection = Selection.None; picking = true }
@@ -7254,7 +7253,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Whole film on screen; again: back to normal size. */
     fun fitTimeline() { val f = tlFit?.invoke() ?: return; tlZoom = if (abs(tlZoom / f - 1f) < 0.02f) 1f else f }
 
-    private fun lockedNote() { note("This track is locked. Tap its lock on the left to change it.") }
+    private fun lockedNote() { note("This track is locked. Tap its icon on the left (hold the speaker for the film itself) to unlock it.") }
 
     private fun deleteIds(ids: Set<String>): Boolean {
         val p = project ?: return false
@@ -7327,6 +7326,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun playFrom(ms: Long) { seek(ms); if (compositionSet && !player.isPlaying) player.play() }
 
     /** To the cut before the playhead (or the start). */
+    fun toNextCut() {
+        val p = project ?: return
+        pause()
+        seek(p.clips.indices.map { p.clipStartMs(it) }.firstOrNull { it > positionMs + 40 } ?: (p.totalMs() - 1).coerceAtLeast(0L))
+    }
+
     fun toPreviousCut() {
         val p = project ?: return
         pause()

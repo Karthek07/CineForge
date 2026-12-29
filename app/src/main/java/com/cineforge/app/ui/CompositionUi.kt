@@ -152,9 +152,13 @@ private fun DrawScope.spiral(r: Rect, turn: Int, color: Color, sw: Float) {
 
 
 /** Top-right preview button: guides, frame lines, safe areas. */
+/** The grid's choices are open (also from the toolbar: View › Grid). */
+internal val guidesOpen = mutableStateOf(false)
+internal fun guidesOn(vm: EditorViewModel) = vm.guide != Guide.NONE || vm.frameLine > 0f || vm.safeAreas
+
 @Composable
 fun GuidesButton(vm: EditorViewModel) {
-    var open by remember { mutableStateOf(false) }
+    var open by guidesOpen
     val on = vm.guide != Guide.NONE || vm.frameLine > 0f || vm.safeAreas
     Box {
         Box(

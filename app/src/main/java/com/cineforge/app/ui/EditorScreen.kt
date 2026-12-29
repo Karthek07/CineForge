@@ -76,8 +76,12 @@ import com.cineforge.app.engine.createPlayerView
 import com.cineforge.app.model.AudioClip
 import kotlin.math.min
 
-/** Height of the floating-dock toolbar (tool card + dock). */
-internal const val DOCK_H = 226f
+/** Heights (dp) of the toolbar, the title bar and the play row. */
+internal const val DOCK_H = 74f
+private const val TOP_H = 48f
+private const val PLAY_H = 46f
+/** The picture's share of the screen, always: while editing too. */
+private const val PICTURE = 0.51f
 
 internal class ToolItem(val label: String, val glyph: Glyph, val enabled: Boolean = true, val onClick: () -> Unit)
 
@@ -131,8 +135,6 @@ fun EditorScreen(vm: EditorViewModel) {
     val openVoice = { if (hasMic) tool = Tool.VOICE else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
 
     LaunchedEffect(vm.selection) {
-        // Selecting something brings the slid-away toolbar back.
-        if (vm.selection != Selection.None && vm.timelineDp < 60f) vm.setTimelineHeight(60f, save = true)
         val t = tool
         if (t in CLIP_TOOLS && vm.selection !is Selection.Clip) tool = null
         if (t in AUDIO_TOOLS && vm.selection !is Selection.Audio) tool = null
@@ -183,6 +185,7 @@ fun EditorScreen(vm: EditorViewModel) {
             vm.bakeBusy != null -> vm.cancelBake()
             vm.picking -> vm.stopPicking()
             vm.selection != Selection.None -> vm.clearSelection()
+            (dockOpen["main"] ?: -1) >= 0 -> dockOpen["main"] = -1
             else -> vm.closeProject()
         }
     }
@@ -198,6 +201,15 @@ fun EditorScreen(vm: EditorViewModel) {
     var room by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var picBox by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     val filmAspect = vm.project?.let { com.cineforge.app.model.Project.aspectRatio(it.aspect) } ?: (16f / 9f)
+    // The picture comes first: half of the screen (or all the width, for a wide film). The timeline is as high as its rows
+    // need, the tools share what is left.
+    val roomDp = if (room.height > 0) room.height / density.density else androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat()
+    val picDp = minOf(roomDp * PICTURE, (if (room.width > 0) room.width / density.density else 411f) / filmAspect + 14f)
+    val spare = roomDp - TOP_H - PLAY_H - DOCK_H
+    val timeH = if (vm.timelineDp > 0f) vm.timelineDp.coerceIn(com.cineforge.app.TIMELINE_MIN_DP, maxOf(com.cineforge.app.TIMELINE_MIN_DP, spare - 140f))
+    else minOf(vm.project?.let { timelineBody(it) } ?: 210f, spare - picDp).coerceAtLeast(com.cineforge.app.TIMELINE_MIN_DP)
+    val panelMost = (roomDp - PLAY_H - (if (tool in TIMELINE_TOOLS) 110f else 24f) - picDp).coerceIn(200f, PANEL_MAX.toFloat()).toInt()
+    LaunchedEffect(tool) { if (vm.comparing) vm.setCompare(false) }
     val freeH = room.height - with(density) { 104.dp.toPx() }
     val growTo = if (picBox.width <= 0f || picBox.height <= 0f || room.width <= 0) 1f else {
         val fitH = minOf(picBox.height, picBox.width / filmAspect); (minOf(freeH, room.width / filmAspect) / fitH)
@@ -207,7 +219,7 @@ fun EditorScreen(vm: EditorViewModel) {
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.fillMaxSize().systemBarsPadding().onSizeChanged { room = it }) {
-            if (!vm.fullPreview) TopBar(vm, onRename = { showRename = true }, onExport = { vm.clearSaved(); showExport = true })
+            if (!vm.fullPreview && tool == null) TopBar(vm, onRename = { showRename = true }, onExport = { vm.clearSaved(); showExport = true })
             // Exporting in the background: a small progress chip; tap to see it.
             if (vm.exporting && !showExport) {
                 Row(
@@ -226,8 +238,8 @@ fun EditorScreen(vm: EditorViewModel) {
                 vm,
                 onDrag = { dy ->
                     val px = with(density) { 1.dp.toPx() }
-                    val minPx = (vm.timelineDp - com.cineforge.app.TIMELINE_MAX_DP) * px
-                    val maxPx = (vm.timelineDp - com.cineforge.app.TIMELINE_MIN_DP) * px
+                    val minPx = (timeH - com.cineforge.app.TIMELINE_MAX_DP) * px
+                    val maxPx = (timeH - com.cineforge.app.TIMELINE_MIN_DP) * px
                     barDragPx.floatValue = (barDragPx.floatValue + dy).coerceIn(minPx, maxPx)
                 },
                 onDouble = if (tool == null || tool in TIMELINE_TOOLS) null else ({ peek = !peek }),
@@ -238,7 +250,7 @@ fun EditorScreen(vm: EditorViewModel) {
                         if (barDragPx.floatValue < -20 * px) peek = true else if (barDragPx.floatValue > 20 * px) peek = false
                         barDragPx.floatValue = 0f; return@PlaybackRow
                     }
-                    vm.setTimelineHeight(vm.timelineDp - barDragPx.floatValue / px, save = true)
+                    if (kotlin.math.abs(barDragPx.floatValue) > 4 * px) vm.setTimelineHeight(timeH - barDragPx.floatValue / px, save = true)
                     barDragPx.floatValue = 0f
                 },
             )
@@ -247,21 +259,17 @@ fun EditorScreen(vm: EditorViewModel) {
                 vm,
                 onAddClip = addClips,
                 onAddAudio = { showAudioMenu = true },
-                // The strip under it takes its room from the timeline, so selecting a clip never resizes the picture.
-                modifier = Modifier.fillMaxWidth().height(if (tool == null) (maxOf(vm.timelineDp, 60f) - if (vm.timelineDp >= 130f && vm.showsStrip) 38f else 0f).dp else minOf(maxOf(vm.timelineDp, 60f), 128f).dp),
+                onAddText = { vm.clearSelection(); tool = Tool.TITLES },
+                onAddOverlay = { showOverlayGallery = true },
+                modifier = Modifier.fillMaxWidth().height(if (tool == null) timeH.dp else 110.dp),
             )
-            if (tool == null && vm.timelineDp >= 130f) TrimStrip(vm)
-            // Dragging the bar under the preview past the timeline's minimum slides the toolbar down too.
-            val toolsCollapse = if (tool == null) (60f - vm.timelineDp).coerceIn(0f, DOCK_H) else 0f
             Box(
-                Modifier.fillMaxWidth().then(if (tool == null) Modifier.height((DOCK_H - toolsCollapse).dp) else panelHeight(tool!!))
+                Modifier.fillMaxWidth().then(if (tool == null) Modifier.height(DOCK_H.dp) else panelHeight(tool!!, panelMost))
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(if (tool == null) Bg else PanelBg),
                 propagateMinConstraints = tool != null,
             ) {
                 val t = tool
                 if (t == null) {
-                    // Keep the toolbar its full size and let the panel clip it as it slides down.
-                    Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(DOCK_H.dp)) {
                     ContextToolbar(
                         vm,
                         onTool = { tool = it },
@@ -270,7 +278,6 @@ fun EditorScreen(vm: EditorViewModel) {
                         onAi = { showAi = true },
                         onOverlay = { showOverlayGallery = true },
                     )
-                    }
                 } else {
                     ToolContent(vm, t, onDone = {
                         if (vm.isRecording) vm.stopRecording()
@@ -387,7 +394,7 @@ fun EditorScreen(vm: EditorViewModel) {
 private fun TopBar(vm: EditorViewModel, onRename: () -> Unit, onExport: () -> Unit) {
     val p = vm.project
     Row(
-        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
+        Modifier.fillMaxWidth().height(TOP_H.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -573,9 +580,11 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                     .background(Color(0xB3000000)).padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
+        val helpers = tool != null || vm.fullPreview
         // Zoom read-out (tap = back to fit) and full screen.
         Row(Modifier.align(Alignment.TopEnd).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GuidesButton(vm)
+            // On the main screen only the picture; the helpers are in the toolbar under View and come back while a tool is open.
+            if (helpers || guidesOpen.value || guidesOn(vm)) GuidesButton(vm)
             if (vm.viewZoom > 1.01f) {
                 Text(
                     "%.1f×  ·  Fit".format(vm.viewZoom), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White,
@@ -584,14 +593,10 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                         .clickable { vm.resetView() }.padding(horizontal = 12.dp, vertical = 7.dp),
                 )
             }
-            Box(
-                Modifier.size(34.dp).clip(CircleShape).background(Color(0xB3000000)).border(1.dp, Color(0xFF333333), CircleShape)
-                    .clickable { vm.fullPreview = !vm.fullPreview },
-                contentAlignment = Alignment.Center,
-            ) { GlyphIcon(if (vm.fullPreview) Glyph.CLOSE else Glyph.EXPAND, Modifier.size(16.dp)) }
+            if (helpers) FullButton(vm)
         }
         ScopeOverlay(vm, Modifier.align(Alignment.TopStart).padding(8.dp))
-        if (vm.project?.clips?.isNotEmpty() == true) {
+        if ((helpers || vm.scopeMode != com.cineforge.app.engine.ScopeMode.OFF) && vm.project?.clips?.isNotEmpty() == true) {
             ScopeButton(vm, Modifier.align(Alignment.BottomStart).padding(12.dp))
         }
         if (vm.project?.clips?.isEmpty() == true) {
@@ -614,7 +619,8 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
                     .background(Color(0xAA000000)).padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
-        Box(
+        if (!helpers) Box(Modifier.align(Alignment.BottomEnd).padding(12.dp)) { FullButton(vm) }
+        else Box(
             Modifier.align(Alignment.BottomEnd).padding(12.dp).size(42.dp).clip(CircleShape)
                 .background(Color(0xB3000000)).border(1.dp, Color(0xFF333333), CircleShape)
                 .pointerInput(Unit) {
@@ -630,11 +636,17 @@ private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
 }
 
 @Composable
+private fun FullButton(vm: EditorViewModel) = Box(
+    Modifier.size(38.dp).clip(CircleShape).background(Color(0xB3000000)).border(1.dp, Color(0xFF444444), CircleShape).clickable { vm.fullPreview = !vm.fullPreview },
+    contentAlignment = Alignment.Center,
+) { GlyphIcon(if (vm.fullPreview) Glyph.CLOSE else Glyph.EXPAND, Modifier.size(18.dp)) }
+
+@Composable
 private fun PlaybackRow(vm: EditorViewModel, onDrag: (Float) -> Unit = {}, onDouble: (() -> Unit)? = null, onDragEnd: () -> Unit = {}) {
     val drag by androidx.compose.runtime.rememberUpdatedState(onDrag); val dragEnd by androidx.compose.runtime.rememberUpdatedState(onDragEnd); val double by androidx.compose.runtime.rememberUpdatedState(onDouble)
     // This row is also the divider: drag it down for a bigger preview, up for a taller timeline.
     Box(
-        Modifier.fillMaxWidth().height(50.dp)
+        Modifier.fillMaxWidth().height(PLAY_H.dp)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragEnd = { dragEnd() },
@@ -646,15 +658,15 @@ private fun PlaybackRow(vm: EditorViewModel, onDrag: (Float) -> Unit = {}, onDou
             }
             .pointerInput(Unit) {
                 detectTapGestures(onDoubleTap = {
-                    // Double-tap the bar: big preview ↔ normal.
-                    val f = double; if (f != null) f() else vm.setTimelineHeight(if (vm.timelineDp > 200f) com.cineforge.app.TIMELINE_MIN_DP else 300f, save = true)
+                    // Double-tap the bar: back to the normal sizes.
+                    val f = double; if (f != null) f() else vm.setTimelineHeight(0f, save = true)
                 })
             }
             .padding(horizontal = 12.dp),
     ) {
         // grabber
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 3.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF3A3A3A)))
-        TransportBar(vm, Modifier.align(Alignment.Center).padding(top = 5.dp))
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 1.dp).width(30.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF3A3A3A)))
+        TransportBar(vm, Modifier.align(Alignment.Center).padding(top = 3.dp))
     }
 }
 
@@ -668,19 +680,21 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
     when {
         vm.picking -> {
             val n = vm.picked.size
-            FloatingDock("pick", listOf(Sec("Ticked pieces", Glyph.PICK, listOf(
+            FloatingDock("pick", listOf(Sec("$n ticked", Glyph.PICK, listOf(
+                ToolItem("Done ($n)", Glyph.CHECK) { vm.stopPicking() },
+                ToolItem("All", Glyph.PICK) { vm.pickAll() },
+                ToolItem("From playhead", Glyph.RIGHT) { vm.pickFromHere() },
+                ToolItem("None", Glyph.CLOSE, enabled = n > 0) { vm.picked = emptySet() },
                 ToolItem("Copy", Glyph.COPY, enabled = n > 0) { vm.copyPieces() },
                 ToolItem("Compound", Glyph.COMPOUND, enabled = vm.project?.clips?.any { it.id in vm.picked } == true) { vm.makeCompound() },
                 ToolItem("Same look", Glyph.WHEELS, enabled = n > 1) { vm.matchPicked() },
                 ToolItem("Delete", Glyph.DELETE, enabled = n > 0) { vm.deletePicked() },
-                ToolItem("Done", Glyph.CHECK) { vm.stopPicking() },
-            ))))
+            ))), onLeave = { vm.stopPicking() })
         }
-        overlay?.adjust == true -> ToolbarWithHeader(
-            title = "Adjustment layer",
-            meta = fmtShort(overlay.clip.lengthMs) + " · changes everything below it",
-            onDone = { vm.clearSelection() },
-            tabs = listOf(
+        overlay?.adjust == true -> FloatingDock(
+            "sel:adjust",
+            onLeave = { vm.clearSelection() },
+            secs = listOf(
                 Sec("Look", Glyph.FILTERS, listOf(
                     ToolItem(listOf("On: everything", "On: background", "On: people")[overlay.people.coerceIn(0, 2)], Glyph.MASK) { vm.updateOverlay(overlay.id) { it.copy(people = (it.people + 1) % 3) } },
                     ToolItem("Strength & fade", Glyph.FADE) { onTool(Tool.OVERLAY) },
@@ -711,12 +725,10 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
         overlay != null -> {
             val c = overlay.clip
             val n = (vm.project?.overlays?.indexOfFirst { it.id == overlay.id } ?: 0) + 1
-            ToolbarWithHeader(
-                title = "Overlay $n",
-                meta = "${fmtShort(c.lengthMs)} · track ${overlay.layer + 1} · ${com.cineforge.app.model.OverlayClip.BLEND_NAMES[overlay.blend]}" +
-                    (if (overlay.key?.enabled == true) " · keyed" else "") + (if (c.grade != null) " · own grade" else ""),
-                onDone = { vm.clearSelection() },
-                tabs = listOf(
+            FloatingDock(
+                "sel:over",
+                onLeave = { vm.clearSelection() },
+                secs = listOf(
                     Sec("Layer", Glyph.TRANSFORM, listOf(
                         ToolItem("Overlay", Glyph.TRANSFORM) { onTool(Tool.OVERLAY) },
                         ToolItem("Green screen", Glyph.MASK) { onTool(Tool.KEY) },
@@ -753,12 +765,10 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
             val idx = vm.project?.clips?.indexOfFirst { it.id == clip.id } ?: 0
             val count = vm.project?.clips?.size ?: 0
             val v = !clip.isImage
-            ToolbarWithHeader(
-                title = if (clip.isImage) "Photo ${idx + 1}" else "Clip ${idx + 1}",
-                meta = "${fmtShort(clip.lengthMs)} · ${"%.2g".format(clip.speed)}× · vol ${(clip.volume * 100).toInt()}%" +
-                    if (clip.grade != null) " · own grade" else "",
-                onDone = { vm.clearSelection() },
-                tabs = listOf(
+            FloatingDock(
+                "sel:clip",
+                onLeave = { vm.clearSelection() },
+                secs = listOf(
                     Sec("Edit", Glyph.SPLIT, (if (clip.nest != null) listOf(
                         ToolItem("Open", Glyph.COMPOUND) { vm.openCompound() },
                         ToolItem("Break apart", Glyph.EXTRACT) { vm.breakApart() },
@@ -766,6 +776,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Split", Glyph.SPLIT) { vm.splitAtPlayhead() },
                         ToolItem(if (vm.visionBusy != null) "Working…" else "Scene split", Glyph.AI, enabled = v && vm.visionBusy == null) { vm.splitScenes() },
                         ToolItem("Trim", Glyph.TRIM) { onTool(Tool.CLIP_TRIM) },
+                        ToolItem(trimModeName(vm), Glyph.TRIM) { nextTrimMode(vm) },
                         ToolItem("Speed", Glyph.SPEED, enabled = v) { onTool(Tool.CLIP_SPEED) },
                         ToolItem("Volume", Glyph.VOLUME, enabled = v) { onTool(Tool.CLIP_VOLUME) },
                         ToolItem("Detach sound", Glyph.EXTRACT, enabled = v && clip.hasAudio) { vm.detachSound() },
@@ -851,11 +862,10 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                 ),
             )
         }
-        audio != null -> ToolbarWithHeader(
-            title = audio.name,
-            meta = "starts ${fmtTime(audio.offsetMs)} · ${fmtShort(audio.lengthMs)} · vol ${(audio.volume * 100).toInt()}%",
-            onDone = { vm.clearSelection() },
-            tabs = listOf(
+        audio != null -> FloatingDock(
+            "sel:sound",
+            onLeave = { vm.clearSelection() },
+            secs = listOf(
                 Sec("Edit", Glyph.SPLIT, listOf(
                     ToolItem("Trim", Glyph.TRIM) { onTool(Tool.AUDIO_TRIM) },
                     ToolItem("Position", Glyph.POSITION) { onTool(Tool.AUDIO_POSITION) },
@@ -892,7 +902,6 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                     listOf(
                         Sec("Edit", Glyph.SPLIT, listOf(
                             ToolItem("Add clip", Glyph.ADD, onClick = onAddClip),
-                            ToolItem("Self-test", Glyph.CHECK) { onTool(Tool.SELFTEST) },
                             ToolItem("Make it a movie", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.MOVIE) },
                             ToolItem("Split", Glyph.SPLIT, enabled = hasClips) { vm.splitAtPlayhead() },
                             ToolItem("Marker", Glyph.MARKER, enabled = hasClips) { vm.toggleMarker() },
@@ -1010,6 +1019,16 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                                 vm.cycleTransitionSfx()
                             },
                         )),
+                        Sec("View", Glyph.EYE, listOf(
+                            ToolItem(if (vm.comparing) "Show edit" else "Show original", Glyph.COMPARE, enabled = hasClips) { vm.setCompare(!vm.comparing) },
+                            ToolItem("Grid", Glyph.CROP) { guidesOpen.value = true },
+                            ToolItem("Scopes", Glyph.CURVES, enabled = hasClips) { vm.cycleScope() },
+                            ToolItem(if (vm.project?.magnetic != false) "Magnet: on" else "Magnet: off", Glyph.MAGNET, enabled = hasClips) { vm.setMagnetic(vm.project?.magnetic == false) },
+                            ToolItem("Fit timeline", Glyph.FIT, enabled = hasClips) { vm.fitTimeline() },
+                            ToolItem("Frame back", Glyph.STEP_BACK, enabled = hasClips) { vm.stepFrame(-1) },
+                            ToolItem("Frame on", Glyph.STEP_FWD, enabled = hasClips) { vm.stepFrame(1) },
+                            ToolItem("Self-test", Glyph.CHECK) { onTool(Tool.SELFTEST) },
+                        )),
                     ),
                 )
             }
@@ -1020,68 +1039,39 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
 internal class Sec(val name: String, val glyph: Glyph, val tools: List<ToolItem>)
 
 /**
- * Floating dock: the sections sit in a floating pill at thumb height (the active one is a white
- * circle); only that section's tools show, in one row above it that is swiped sideways.
+ * The toolbar: one row, swiped sideways. It shows the sections; tap one and the same row shows its tools, with ‹ to go
+ * back. For something selected it starts in its first section, and [onLeave] (✕ among the sections) lets go of it.
  */
 @Composable
-internal fun FloatingDock(key: String, secs: List<Sec>, header: (@Composable (String) -> Unit)? = null) {
-    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("dock", android.content.Context.MODE_PRIVATE)
-    // Opens on the section you used last (kept across launches), so your usual tools are one tap away.
-    var sel by androidx.compose.runtime.saveable.rememberSaveable(key) { mutableStateOf(prefs.getInt("tab:$key", 0)) }
-    val idx = (dockTest ?: sel).coerceIn(0, secs.lastIndex)
+internal fun FloatingDock(key: String, secs: List<Sec>, onLeave: (() -> Unit)? = null) {
+    val one = secs.size == 1
+    val open = (dockTest ?: if (one) 0 else dockOpen[key] ?: if (onLeave != null) 0 else -1).coerceIn(-1, secs.lastIndex)
     androidx.compose.runtime.SideEffect { dockSections = secs.map { it.name } }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(top = 6.dp, bottom = 8.dp)) {
-        Column(
-            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp)).background(Color(0xFF121212))
-                .border(0.5.dp, Color(0xFF2C2C2C), RoundedCornerShape(22.dp)).padding(horizontal = 6.dp, vertical = 8.dp),
-        ) {
-            if (header != null) header(secs[idx].name)
-            else Text(secs[idx].name.uppercase(), fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp))
-            androidx.compose.animation.Crossfade(targetState = idx, label = "dockTools") { i ->
-                // One row, swiped sideways; it stays where you left it, also after a tool was open.
-                val list = dockScroll.getOrPut("$key/${secs[i].name}") { androidx.compose.foundation.lazy.LazyListState() }
-                Box(Modifier.fillMaxWidth()) {
-                    LazyRow(state = list, contentPadding = PaddingValues(horizontal = 4.dp)) { items(secs[i].tools) { t -> DockTool(t, Modifier.width(86.dp)) } }
-                    // Soft edges where there is more to swipe to.
-                    if (list.canScrollBackward) Box(Modifier.align(Alignment.CenterStart).width(22.dp).height(88.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF121212), Color(0x00121212)))))
-                    if (list.canScrollForward) Box(Modifier.align(Alignment.CenterEnd).width(22.dp).height(88.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0x00121212), Color(0xFF121212)))))
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF242424)))
+        androidx.compose.animation.Crossfade(targetState = open, animationSpec = androidx.compose.animation.core.tween(140), label = "dock") { i ->
+            val list = dockScroll.getOrPut("$key/$i") { androidx.compose.foundation.lazy.LazyListState() }
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                val back: (() -> Unit)? = if (i >= 0 && !one) ({ dockOpen[key] = -1 }) else onLeave
+                if (back != null) Box(Modifier.padding(start = 6.dp).size(40.dp, 56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1A1A)).clickable(onClick = back), contentAlignment = Alignment.Center) {
+                    GlyphIcon(if (i >= 0 && !one) Glyph.BACK else Glyph.CLOSE, Modifier.size(18.dp), strokeWidth = 2.4f)
                 }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        // The sections: as wide as they need, swiped sideways, each with its name.
-        val bar = dockScroll.getOrPut("bar/$key") { androidx.compose.foundation.lazy.LazyListState() }
-        androidx.compose.runtime.LaunchedEffect(idx) {
-            // The chosen section is always fully in view, with a bit of the next one.
-            val v = bar.layoutInfo; val it0 = v.visibleItemsInfo.firstOrNull { it.index == idx }
-            if (it0 == null) bar.animateScrollToItem((idx - 1).coerceAtLeast(0))
-            else if (it0.offset < 0) bar.animateScrollToItem((idx - 1).coerceAtLeast(0))
-            else if (it0.offset + it0.size * 3 / 2 > v.viewportEndOffset) bar.animateScrollToItem((v.visibleItemsInfo.first().index + 1).coerceAtMost(secs.lastIndex))
-        }
-        Box(
-            Modifier.align(Alignment.CenterHorizontally).height(60.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF161616))
-                .border(0.5.dp, Color(0xFF333333), RoundedCornerShape(24.dp)),
-        ) {
-            LazyRow(state = bar, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(secs.size) { i ->
-                    val sec = secs[i]; val on = i == idx
-                    val bg by androidx.compose.animation.animateColorAsState(if (on) White else Color.Transparent, label = "dockBg")
-                    val fg by androidx.compose.animation.animateColorAsState(if (on) Bg else Color(0xFFB8B8B8), label = "dockFg")
-                    Column(
-                        Modifier.width(72.dp).height(50.dp).clip(RoundedCornerShape(19.dp)).background(bg).clickable { sel = i; prefs.edit().putInt("tab:$key", i).apply() },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-                    ) {
-                        GlyphIcon(sec.glyph, Modifier.size(23.dp), color = fg)
-                        Spacer(Modifier.height(3.dp))
-                        Text(sec.name, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.weight(1f)) {
+                    LazyRow(Modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        if (i < 0) items(secs.size) { k -> DockTool(ToolItem(secs[k].name, secs[k].glyph) { dockOpen[key] = k }) }
+                        else items(secs[i].tools) { t -> DockTool(t) }
                     }
+                    // Soft edges where there is more to swipe to.
+                    if (list.canScrollBackward) Box(Modifier.align(Alignment.CenterStart).width(18.dp).height(64.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Bg, Color.Transparent))))
+                    if (list.canScrollForward) Box(Modifier.align(Alignment.CenterEnd).width(26.dp).height(64.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, Bg))))
                 }
             }
-            if (bar.canScrollBackward) Box(Modifier.align(Alignment.CenterStart).width(26.dp).height(60.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF161616), Color(0x00161616)))))
-            if (bar.canScrollForward) Box(Modifier.align(Alignment.CenterEnd).width(26.dp).height(60.dp).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0x00161616), Color(0xFF161616)))))
         }
     }
 }
+
+/** The section each toolbar is in (−1: the list of sections); stays while the app runs, also after a tool was open. */
+private val dockOpen = androidx.compose.runtime.mutableStateMapOf<String, Int>()
 
 /** Tests: shows this section, and what sections there are. */
 internal var dockTest by mutableStateOf<Int?>(null)
@@ -1091,66 +1081,14 @@ internal var dockSections: List<String> = emptyList()
 private val dockScroll = HashMap<String, androidx.compose.foundation.lazy.LazyListState>()
 
 @Composable
-private fun DockTool(t: ToolItem, modifier: Modifier) {
+private fun DockTool(t: ToolItem) {
     Column(
-        modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = t.enabled, onClick = t.onClick).padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        Modifier.height(60.dp).widthIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = t.enabled, onClick = t.onClick).padding(horizontal = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(54.dp).clip(RoundedCornerShape(27.dp)).background(Color(0xFF1F1F1F)), contentAlignment = Alignment.Center) {
-            GlyphIcon(t.glyph, Modifier.size(26.dp), color = if (t.enabled) White else Dim)
-        }
-        Spacer(Modifier.height(5.dp))
-        Text(t.label, fontSize = 12.sp, lineHeight = 14.sp, color = if (t.enabled) Color(0xFFDDDDDD) else Dim, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 1.dp))
-    }
-}
-
-@Composable
-private fun ToolbarWithHeader(title: String, meta: String, onDone: () -> Unit, items: List<ToolItem> = emptyList(), tabs: List<Sec>? = null) {
-    @Composable
-    fun Header(mod: Modifier) {
-        Row(mod, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(meta, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Box(
-                Modifier.height(26.dp).clip(RoundedCornerShape(13.dp)).background(White).clickable(onClick = onDone).padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text("Done", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Bg) }
-        }
-    }
-    if (tabs != null) {
-        FloatingDock("sel:" + title.substringBefore(' '), tabs) { _ ->
-            Header(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp))
-        }
-    } else {
-        Column(Modifier.fillMaxSize().padding(top = 10.dp)) {
-            Header(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 8.dp))
-            ToolRow(items, tile = 44)
-        }
-    }
-}
-
-@Composable
-private fun ToolRow(items: List<ToolItem>, tile: Int = 48) {
-    LazyRow(contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        items(items) { t ->
-            Column(
-                Modifier.width(70.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = t.enabled, onClick = t.onClick)
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    Modifier.size(tile.dp).clip(RoundedCornerShape(16.dp)).background(ChipBg)
-                        .border(0.6.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    GlyphIcon(t.glyph, Modifier.size((tile * 0.48f).dp), color = if (t.enabled) White else Dim)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(t.label, fontSize = 11.sp, color = if (t.enabled) Color(0xFFE6E6E6) else Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        GlyphIcon(t.glyph, Modifier.size(25.dp), color = if (t.enabled) White else Dim)
+        Spacer(Modifier.height(6.dp))
+        Text(t.label, fontSize = 12.sp, lineHeight = 14.sp, color = if (t.enabled) Color(0xFFDDDDDD) else Dim, maxLines = 1, softWrap = false)
     }
 }
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,39 +41,31 @@ import com.cineforge.app.EditorViewModel
 import com.cineforge.app.Selection
 import com.cineforge.app.model.TimelineOps
 
-/** Timecode, transport, magnet, fit, undo / redo. */
+private fun clock(ms: Long) = "%d:%04.1f".format(java.util.Locale.US, ms / 60000, (ms % 60000) / 1000f)
+
+/** Time, play, undo and redo; everything else sits in the toolbar under View. */
 @Composable
 internal fun TransportBar(vm: EditorViewModel, modifier: Modifier) {
-    val p = vm.project
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(66.dp)) {
-            Text(if (p != null) TimelineOps.timecode(p, vm.positionMs) else "", fontSize = 12.sp, lineHeight = 14.sp, color = White, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
-            Text(if (p != null) TimelineOps.timecode(p, vm.durationMs) else "", fontSize = 10.sp, lineHeight = 12.sp, color = Dim, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+    Box(modifier.fillMaxWidth()) {
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.Bottom) {
+            Text(clock(vm.positionMs), fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1, softWrap = false)
+            Text(" / " + clock(vm.durationMs), fontSize = 12.sp, lineHeight = 16.sp, color = Muted, maxLines = 1, softWrap = false)
         }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Tap(Glyph.TO_CUT) { vm.toPreviousCut() }
-            Tap(Glyph.STEP_BACK) { vm.stepFrame(-1) }
-            Box(Modifier.size(42.dp).clip(CircleShape).clickable { vm.togglePlay() }, contentAlignment = Alignment.Center) { GlyphIcon(if (vm.isPlaying) Glyph.PAUSE else Glyph.PLAY, Modifier.size(22.dp)) }
-            Tap(Glyph.STEP_FWD) { vm.stepFrame(1) }
+            Box(Modifier.size(42.dp).clip(CircleShape).clickable { vm.togglePlay() }, contentAlignment = Alignment.Center) { GlyphIcon(if (vm.isPlaying) Glyph.PAUSE else Glyph.PLAY, Modifier.size(26.dp)) }
+            Tap(Glyph.TO_CUT, turned = true) { vm.toNextCut() }
         }
-        val mag = p?.magnetic != false
-        Box(
-            Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(if (mag) White else Color.Transparent).border(1.dp, if (mag) White else Dim, RoundedCornerShape(9.dp)).clickable { vm.setMagnetic(!mag) },
-            contentAlignment = Alignment.Center,
-        ) { GlyphIcon(Glyph.MAGNET, Modifier.size(17.dp), color = if (mag) Bg else White) }
-        Tap(Glyph.FIT) { vm.fitTimeline() }
-        Tap(Glyph.UNDO, vm.canUndo) { vm.undo() }
-        Tap(Glyph.REDO, vm.canRedo) { vm.redo() }
+        Row(Modifier.align(Alignment.CenterEnd)) {
+            Tap(Glyph.UNDO, vm.canUndo) { vm.undo() }
+            Tap(Glyph.REDO, vm.canRedo) { vm.redo() }
+        }
     }
 }
 
 @Composable
-private fun Tap(g: Glyph, on: Boolean = true, onClick: () -> Unit) =
-    Box(Modifier.size(35.dp).clip(CircleShape).clickable(enabled = on, onClick = onClick), contentAlignment = Alignment.Center) { GlyphIcon(g, Modifier.size(19.dp), color = if (on) White else Dim) }
-
-@Composable
-private fun Strip(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.fillMaxWidth().height(38.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+private fun Tap(g: Glyph, on: Boolean = true, turned: Boolean = false, onClick: () -> Unit) =
+    Box(Modifier.size(38.dp).clip(CircleShape).clickable(enabled = on, onClick = onClick), contentAlignment = Alignment.Center) { GlyphIcon(g, Modifier.size(20.dp).graphicsLayer { scaleX = if (turned) -1f else 1f }, color = if (on) White else Dim) }
 
 @Composable
 private fun Small(text: String, on: Boolean, onClick: () -> Unit) =
@@ -86,26 +79,9 @@ private val MODES = listOf(
     "Slide" to "Drag the clip: neighbours adapt",
 )
 
-/** Under the timeline: how trimming works for the selected clip, or what's ticked. Nothing otherwise. */
-@Composable
-internal fun TrimStrip(vm: EditorViewModel) {
-    val p = vm.project ?: return
-    if (vm.picking) Strip {
-        Text("${vm.picked.size} ticked", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White)
-        Small("All", false) { vm.pickAll() }
-        Small("From playhead", false) { vm.pickFromHere() }
-        Small("None", false) { vm.picked = emptySet() }
-        Small("Done", true) { vm.stopPicking() }
-    } else {
-        val id = (vm.selection as? Selection.Clip)?.id ?: return
-        val c = p.clips.firstOrNull { it.id == id } ?: return
-        if (c.gap) return
-        Strip {
-            MODES.forEachIndexed { i, (n, _) -> Small(n, vm.trimMode == i) { vm.trimMode = i } }
-            Text(MODES[vm.trimMode].second, fontSize = 10.sp, color = Muted, maxLines = 1)
-        }
-    }
-}
+/** How trimming works for the selected clip; each tap goes to the next way and says what it does. */
+internal fun trimModeName(vm: EditorViewModel) = "Trim: " + MODES[vm.trimMode].first.lowercase()
+internal fun nextTrimMode(vm: EditorViewModel) { vm.trimMode = (vm.trimMode + 1) % MODES.size; vm.note(MODES[vm.trimMode].first + ". " + MODES[vm.trimMode].second + ".") }
 
 /** The two frames at the cut, over the preview, while an edge is dragged. */
 @Composable

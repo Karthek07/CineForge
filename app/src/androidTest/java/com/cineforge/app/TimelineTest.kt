@@ -162,7 +162,7 @@ class TimelineTest {
         TestKit.main { check(vm.project!!.clips[1].id == first, "hold and drag changes the order") ; vm.undo(); check(vm.project!!.clips[0].id == first, "undo") }
         // Scrub and steps.
         TestKit.main { vm.tlZoom = 1f; vm.seek(2000) }; SystemClock.sleep(500)
-        touch(listOf(half + 60 * dp to y + 70 * dp, half - 4 * dp to y + 70 * dp))
+        touch(listOf(half + 60 * dp to y - 62 * dp, half - 4 * dp to y - 62 * dp))
         TestKit.main { check(vm.positionMs in 2700..3700, "scroll scrubs (${vm.positionMs})"); val p = vm.project!!; val f = TimelineOps.frameAt(p, vm.positionMs); vm.stepFrame(1); check(TimelineOps.frameAt(p, vm.positionMs) == f + 1, "one frame on"); vm.stepFrame(-1); check(TimelineOps.frameAt(p, vm.positionMs) == f, "one frame back"); vm.fitTimeline(); vm.startPicking(); vm.pickAll() }
         SystemClock.sleep(3500)
         TestKit.show(screen(), "tl_pick", 420)

@@ -85,6 +85,7 @@ import com.cineforge.app.model.VideoClip
 import com.cineforge.app.model.VolPoint
 import kotlin.math.abs
 import kotlin.math.max
+import androidx.compose.ui.graphics.drawscope.translate
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -92,7 +93,9 @@ import kotlin.math.roundToLong
 private val HEAD_W = 58.dp
 private const val RULER = 24f
 private const val LANE = 38f
-private const val MAIN = 68f
+private const val MAIN = 76f
+/** An empty row that says what goes there. */
+private const val GHOST = 34f
 private const val AUDIO = 40f
 /** The selected sound's track: room for its volume line. */
 private const val AUDIO_BIG = 84f
@@ -107,15 +110,28 @@ private class Track(val key: String, val label: String, val kind: Int, val n: In
 private const val OVER = 1
 private const val VIDEO = 2
 private const val SOUND = 3
+private const val EMPTY = 4
+
+private val GHOSTS = listOf("Tap to add music or sound", "Tap to add text", "Tap to add a video or photo on top")
+
+private fun isText(o: OverlayClip) = o.clip.uri.contains("/titles/") || o.letters.isNotEmpty()
+
+/** The height the whole timeline of [p] needs, so nothing of it is cut off. */
+internal fun timelineBody(p: Project): Float = tracksOf(p, TimelineOps.audioLanes(p), -1).last().let { it.top + it.h } + 6f
 
 private fun tracksOf(p: Project, lanes: Map<String, Int>, big: Int): List<Track> {
+    // Sound on top, then text, then pictures over the film, and the film itself always at the bottom.
     val out = ArrayList<Track>(); var y = RULER
+    fun ghost(n: Int) { out += Track("g$n", "", EMPTY, n, y, GHOST); y += GHOST }
+    for (a in 0..(lanes.values.maxOrNull() ?: -1)) { val h = if (a == big) AUDIO_BIG else AUDIO; out += Track("a$a", "A${a + 1}", SOUND, a, y, h); y += h }
+    if (lanes.isEmpty()) ghost(0)
+    if (p.overlays.none { isText(it) }) ghost(1)
     for (l in TimelineOps.overlayTracks(p) - 1 downTo 0) {
         val on = p.overlays.filter { it.layer == l }
         out += Track("o$l", if (on.isNotEmpty() && on.all { it.adjust }) "FX" else "V${l + 2}", OVER, l, y, LANE); y += LANE
     }
-    out += Track("v", "V1", VIDEO, 0, y, MAIN); y += MAIN
-    for (a in 0..(lanes.values.maxOrNull() ?: -1)) { val h = if (a == big) AUDIO_BIG else AUDIO; out += Track("a$a", "A${a + 1}", SOUND, a, y, h); y += h }
+    if (p.overlays.all { isText(it) }) ghost(2)
+    out += Track("v", "V1", VIDEO, 0, y, MAIN)
     return out
 }
 
@@ -131,7 +147,8 @@ private class Lift(val id: String, val kind: Int, val len: Long, val at: Long, v
  * edges to trim (frame by frame, snapping to cuts, beats, markers and the playhead), hold to move.
  */
 @Composable
-fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit, modifier: Modifier) {
+fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit, onAddText: () -> Unit, onAddOverlay: () -> Unit, modifier: Modifier) {
+    val onAdd by rememberUpdatedState<(Int) -> Unit>({ n -> when { n < 0 || vm.project?.clips.isNullOrEmpty() -> onAddClip(); n == 0 -> onAddAudio(); n == 1 -> onAddText(); else -> onAddOverlay() } })
     val base = vm.project ?: return
     val p = vm.draft ?: base
     val density = LocalDensity.current
@@ -198,40 +215,35 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
         }
 
         val paint = remember { Paint().apply { isAntiAlias = true } }
-        val bodyH = (tracks.last().top + tracks.last().h + 8f).dp
-        Column(Modifier.fillMaxHeight().panelScroll(Bg, 18, 0)) {
+        val bodyH = (tracks.last().top + tracks.last().h + 6f).dp
+        // More rows than fit: the film (at the bottom) stays in view, or the sound being worked on.
+        val rows = androidx.compose.foundation.rememberScrollState(Int.MAX_VALUE)
+        LaunchedEffect(bodyH, big, constraints.maxHeight) {
+            androidx.compose.runtime.withFrameNanos { }
+            val t = tracks.firstOrNull { it.kind == SOUND && it.n == big }
+            rows.animateScrollTo(if (t != null) ((t.top - RULER) * dp).toInt() else rows.maxValue)
+        }
+        Column(Modifier.fillMaxHeight().verticalScroll(rows)) {
             Box(Modifier.fillMaxWidth().height(bodyH)) {
-                val state = rememberUpdatedState(Touch(vm, p, tracks, lanes, half, px, dp))
+                val state = rememberUpdatedState(Touch(vm, p, tracks, lanes, half, px, dp, { rows.value.toFloat() }))
                 Canvas(
                     Modifier.fillMaxSize()
                         .scrollable(scroll, Orientation.Horizontal)
                         .pointerInput(Unit) {
-                            touches({ state.value }, { at }, { at = it }, { editing = it }, { lift = it }, { snapAt = it }, { bubble = it }, view, onAddClip)
+                            touches({ state.value }, { at }, { at = it }, { editing = it }, { lift = it }, { snapAt = it }, { bubble = it }, view, { onAdd(it) })
                         },
                 ) {
                     val c = Drawer(this, vm, p, tracks, lanes, paint, half, px, dp, at)
-                    c.ruler(total)
                     c.pieces(lift)
                     c.cuts(total)
                     if (p.clips.isEmpty()) c.empty()
-                    c.markers()
+                    // The ruler stays at the top when the rows are scrolled.
+                    translate(0f, rows.value.toFloat()) { drawRect(Bg, Offset.Zero, Size(size.width, RULER * dp)); c.ruler(total); c.markers() }
                     lift?.let { c.lifted(it) }
                     snapAt?.let { c.snapLine(it) }
-                    bubble?.let { c.bubble(it.first, it.second) }
+                    bubble?.let { translate(0f, rows.value.toFloat()) { c.bubble(it.first, it.second) } }
                 }
-                Heads(vm, base, tracks, Modifier.align(Alignment.TopStart))
-            }
-            Row(Modifier.padding(start = 14.dp, top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(15.dp)).border(1.dp, Color(0xFF555555), RoundedCornerShape(15.dp))
-                        .clickable(onClick = onAddAudio).padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    GlyphIcon(Glyph.ADD, Modifier.size(14.dp), color = Color(0xFFBDBDBD), strokeWidth = 2.4f)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add audio layer", fontSize = 11.sp, color = Color(0xFFBDBDBD), fontWeight = FontWeight.SemiBold)
-                }
-                Text("Pinch to zoom · hold a clip to move it", fontSize = 10.sp, color = Dim, maxLines = 1)
+                Heads(vm, base, tracks, Modifier.align(Alignment.TopStart)) { onAdd(it) }
             }
         }
 
@@ -239,41 +251,51 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
         Box(Modifier.align(Alignment.TopCenter).padding(top = 16.dp).width(2.dp).fillMaxHeight().background(White))
         Box(Modifier.align(Alignment.TopCenter).padding(top = 12.dp).size(10.dp).clip(CircleShape).background(White))
 
-        if (p.clips.isNotEmpty() && !editing) {
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(top = 30.dp, end = 8.dp).size(36.dp)
-                    .clip(RoundedCornerShape(10.dp)).background(White).clickable(onClick = onAddClip),
-                contentAlignment = Alignment.Center,
-            ) { GlyphIcon(Glyph.ADD, Modifier.size(18.dp), color = Bg, strokeWidth = 2.6f) }
-        }
     }
 }
 
 // ---------------------------------------------------------------- track headers
 
-/** Left column: every track's name with eye / speaker and lock. Hold a track to solo it. */
+/**
+ * Left column: what each row is for. An empty row's icon (with a +) adds to it; a track's icon opens its choices
+ * (add, hide or mute, solo, lock), and shows at a glance when it is off or locked.
+ */
 @Composable
-private fun Heads(vm: EditorViewModel, p: Project, tracks: List<Track>, modifier: Modifier) {
-    Box(modifier.width(HEAD_W).fillMaxHeight().background(Color(0xF2000000))) {
+private fun Heads(vm: EditorViewModel, p: Project, tracks: List<Track>, modifier: Modifier, onAdd: (Int) -> Unit) {
+    var menu by remember { mutableStateOf<String?>(null) }
+    Box(modifier.width(HEAD_W).fillMaxHeight().padding(top = RULER.dp).background(Color(0xF2000000)))
+    Box(modifier.width(HEAD_W).fillMaxHeight()) {
         tracks.forEach { t ->
             val off = t.key in p.trackOff; val lock = t.key in p.trackLock; val solo = t.key in p.trackSolo
-            Column(
-                Modifier.offset(y = t.top.dp).padding(start = 3.dp, end = 3.dp, bottom = 4.dp).height((t.h - 4f).dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(7.dp)).background(if (solo) White else Color(0xFF151515)),
-            ) {
-                val ink = if (solo) Bg else White
-                Text(
-                    if (solo) "${t.label} solo" else t.label, fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = if (off) Dim else ink, maxLines = 1,
-                    modifier = Modifier.padding(start = 6.dp, top = 2.dp),
-                )
-                Row(Modifier.fillMaxWidth().weight(1f)) {
+            val text = t.kind == EMPTY && t.n == 1 || t.kind == OVER && p.overlays.filter { it.layer == t.n }.let { l -> l.isNotEmpty() && l.all { isText(it) } }
+            val icon = when { t.kind == VIDEO -> Glyph.CINEMA; t.kind == SOUND || t.kind == EMPTY && t.n == 0 -> Glyph.MUSIC; text -> Glyph.TEXT; t.label == "FX" -> Glyph.ADJUST; else -> Glyph.LAYERS }
+            Column(Modifier.offset(y = t.top.dp).height((t.h - 4f).dp).fillMaxWidth()) {
+                Box(
+                    Modifier.fillMaxWidth().weight(1f).clickable { when (t.kind) { EMPTY -> onAdd(t.n); VIDEO -> onAdd(-1); else -> menu = t.key } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(icon, Modifier.size(21.dp), color = if (off && t.kind != VIDEO) Dim else White, strokeWidth = 1.9f)
+                    val mark = when { t.kind == EMPTY || t.kind == VIDEO -> Glyph.ADD; lock -> Glyph.LOCK; off -> if (t.kind == OVER) Glyph.EYE_OFF else Glyph.MUTE; else -> null }
+                    if (mark != null) GlyphIcon(mark, Modifier.align(Alignment.Center).offset(x = 18.dp, y = 7.dp).size(11.dp), strokeWidth = if (mark == Glyph.ADD) 3.4f else 2.6f)
+                    else if (solo) Text("S", fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = White, modifier = Modifier.align(Alignment.Center).offset(x = 18.dp, y = 6.dp))
+                }
+                // The film's own sound: tap to mute.
+                if (t.kind == VIDEO) Box(Modifier.fillMaxWidth().height(30.dp).pointerInput(Unit) { detectTapGestures(onLongPress = { menu = "v" }, onTap = { vm.toggleTrackOff("v") }) }, contentAlignment = Alignment.Center) {
+                    GlyphIcon(if (off) Glyph.MUTE else Glyph.VOLUME, Modifier.size(20.dp), color = if (off) Dim else White)
+                    if (lock) GlyphIcon(Glyph.LOCK, Modifier.offset(x = 18.dp, y = 4.dp).size(11.dp), strokeWidth = 2.6f)
+                }
+            }
+            if (menu == t.key) Box(Modifier.offset(y = t.top.dp)) {
+                androidx.compose.material3.DropdownMenu(true, { menu = null }, containerColor = Color(0xFF1C1C1C)) {
                     @Composable
-                    fun Key(g: Glyph, bright: Boolean, onTap: () -> Unit) = Box(
-                        Modifier.weight(1f).fillMaxHeight().pointerInput(t.key) { detectTapGestures(onLongPress = { vm.toggleTrackSolo(t.key) }, onTap = { onTap() }) },
-                        contentAlignment = Alignment.Center,
-                    ) { GlyphIcon(g, Modifier.size(15.dp), color = if (bright) ink else Dim) }
-                    Key(if (t.kind == OVER) (if (off) Glyph.EYE_OFF else Glyph.EYE) else (if (off) Glyph.MUTE else Glyph.VOLUME), !off) { vm.toggleTrackOff(t.key) }
-                    Key(if (lock) Glyph.LOCK else Glyph.UNLOCK, lock) { vm.toggleTrackLock(t.key) }
+                    fun One(g: Glyph, name: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(name, fontSize = 14.sp, color = White) }, leadingIcon = { GlyphIcon(g, Modifier.size(18.dp)) }, onClick = { menu = null; f() })
+                    if (t.kind == SOUND) One(Glyph.ADD, "Add another sound") { onAdd(0) }
+                    if (t.kind == OVER) One(Glyph.ADD, if (text) "Add another text" else "Add another video or photo") { onAdd(if (text) 1 else 2) }
+                    if (t.kind == OVER) One(if (off) Glyph.EYE else Glyph.EYE_OFF, if (off) "Show" else "Hide") { vm.toggleTrackOff(t.key) }
+                    else One(if (off) Glyph.VOLUME else Glyph.MUTE, if (off) "Sound on" else "Mute") { vm.toggleTrackOff(t.key) }
+                    One(Glyph.PERSON, if (solo) "Stop solo" else "Solo: only this one") { vm.toggleTrackSolo(t.key) }
+                    One(if (lock) Glyph.UNLOCK else Glyph.LOCK, if (lock) "Unlock" else "Lock") { vm.toggleTrackLock(t.key) }
                 }
             }
         }
@@ -282,12 +304,13 @@ private fun Heads(vm: EditorViewModel, p: Project, tracks: List<Track>, modifier
 
 // ---------------------------------------------------------------- touch
 
-private class Touch(val vm: EditorViewModel, val p: Project, val tracks: List<Track>, val lanes: Map<String, Int>, val half: Float, val px: Float, val dp: Float) {
+private class Touch(val vm: EditorViewModel, val p: Project, val tracks: List<Track>, val lanes: Map<String, Int>, val half: Float, val px: Float, val dp: Float, val scrolled: () -> Float) {
     fun x(ms: Long, at: Double) = (half + (ms - at) * px).toFloat()
     fun ms(x: Float, at: Double) = (at + (x - half) / px).toLong()
     fun track(y: Float) = tracks.firstOrNull { y >= it.top * dp && y < (it.top + it.h) * dp }
 
     fun pieces(t: Track): List<Piece> = when (t.kind) {
+        EMPTY -> emptyList()
         VIDEO -> p.clips.mapIndexed { i, c -> Piece(c.id, VIDEO, p.clipStartMs(i), c.lengthMs, null) }
         OVER -> p.overlays.filter { it.layer == t.n }.map { Piece(it.id, OVER, it.offsetMs, it.clip.lengthMs, null) }
         else -> p.audio.filter { lanes[it.id] == t.n }.map { Piece(it.id, SOUND, it.offsetMs, it.lengthMs, null) }
@@ -335,7 +358,7 @@ private class Touch(val vm: EditorViewModel, val p: Project, val tracks: List<Tr
 
 private suspend fun PointerInputScope.touches(
     now: () -> Touch, at: () -> Double, setAt: (Double) -> Unit, setEditing: (Boolean) -> Unit, setLift: (Lift?) -> Unit,
-    setSnap: (Long?) -> Unit, setBubble: (Pair<Long, String>?) -> Unit, view: android.view.View, onAddClip: () -> Unit,
+    setSnap: (Long?) -> Unit, setBubble: (Pair<Long, String>?) -> Unit, view: android.view.View, onAdd: (Int) -> Unit,
 ) = awaitEachGesture {
     val down = awaitFirstDown()
     val s = now(); val vm = s.vm; val base = s.p
@@ -384,7 +407,7 @@ private suspend fun PointerInputScope.touches(
         while (true) {
             val e = awaitPointerEvent(); val c = e.changes.firstOrNull { it.id == down.id } ?: break
             if (e.changes.count { it.pressed } > 1) { if (started) { vm.draft = null; vm.endTrim(); setAt(at0) }; started = false; break }
-            if (!c.pressed) { if (!started) tapped(s, down.position, at(), onAddClip); break }
+            if (!c.pressed) { if (!started) tapped(s, down.position, at(), onAdd); break }
             if (c.isConsumed) break
             val dx = c.position.x - down.position.x; val dy = c.position.y - down.position.y
             if (!started) {
@@ -435,7 +458,7 @@ private suspend fun PointerInputScope.touches(
         while (true) {
             val e = awaitPointerEvent(); val c = e.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
             if (e.changes.count { it.pressed } > 1 || c.isConsumed) return@withTimeoutOrNull false
-            if (!c.pressed) { tapped(s, down.position, at(), onAddClip); return@withTimeoutOrNull false }
+            if (!c.pressed) { tapped(s, down.position, at(), onAdd); return@withTimeoutOrNull false }
             if ((c.position - down.position).getDistance() > slop) return@withTimeoutOrNull false
         }
         @Suppress("UNREACHABLE_CODE") false
@@ -473,7 +496,7 @@ private suspend fun PointerInputScope.touches(
         val y = pos.y / s.dp
         val tr = when (hit.kind) {
             OVER -> s.tracks.filter { it.kind == OVER }.let { o -> o.firstOrNull { y >= it.top && y < it.top + it.h }?.n ?: if (y < main.top) o.size else 0 }
-            SOUND -> s.tracks.filter { it.kind == SOUND }.let { o -> o.firstOrNull { y >= it.top && y < it.top + it.h }?.n ?: if (y > main.top + main.h) o.size else 0 }
+            SOUND -> s.tracks.filter { it.kind == SOUND }.let { o -> o.firstOrNull { y >= it.top && y < it.top + it.h }?.n ?: if (o.isNotEmpty() && y >= o.last().top + o.last().h) o.size else 0 }
             else -> 0
         }
         val cut = if (hit.kind == VIDEO && base.magnetic) {
@@ -507,10 +530,12 @@ private suspend fun PointerInputScope.touches(
     vm.applyEdit(next, at().toLong().coerceIn(0L, max(0L, next.totalMs() - 1)))
 }
 
-private fun tapped(s: Touch, o: Offset, at: Double, onAddClip: () -> Unit) {
+private fun tapped(s: Touch, o: Offset, at: Double, onAdd: (Int) -> Unit) {
     val vm = s.vm
-    if (s.p.clips.isEmpty()) { if (s.track(o.y)?.kind == VIDEO) onAddClip(); return }
-    if (o.y < RULER * s.dp) {
+    if (s.p.clips.isEmpty()) { if (s.track(o.y)?.kind == VIDEO || s.track(o.y)?.kind == EMPTY) onAdd(-1); return }
+    val ruler = o.y - s.scrolled() < RULER * s.dp
+    if (!ruler) s.track(o.y)?.takeIf { it.kind == EMPTY && !vm.picking }?.let { onAdd(it.n); return }
+    if (ruler) {
         // Ruler: a marker close by, or that moment.
         val t = s.ms(o.x, at)
         vm.pause(); vm.seek(s.p.markers.minByOrNull { abs(it - t) }?.takeIf { abs(it - t) * s.px < 14f * s.dp } ?: t)
@@ -609,10 +634,17 @@ private class Drawer(
     fun pieces(lift: Lift?) {
         for (t in tracks) {
             val top = t.top * dp; val h = (t.h - 4f) * dp
+            if (t.kind == EMPTY) {
+                // Stays put while the film scrolls under the playhead, so its words can always be read.
+                d.drawRoundRect(Color(0xFF181818), Offset(HEAD_W.value * dp + 2 * dp, top), Size(w, h), CornerRadius(6 * dp))
+                text(GHOSTS[t.n], HEAD_W.value * dp + 14 * dp, top + h / 2 + 4 * dp, 11.5f, Color(0xFF8E8E8E), bold = false)
+                continue
+            }
             if (t.kind != VIDEO) d.drawRect(Color(0xFF0B0B0B), Offset(max(0f, x(0)), top), Size((min(w, x(p.totalMs())) - max(0f, x(0))).coerceAtLeast(0f), h))
             val dim = t.key in p.trackOff
             when (t.kind) {
                 VIDEO -> { var s = 0L; for (c in p.clips) { piece(c.id, s, c.lengthMs, top, h, c, null, null, dim, lift?.id == c.id); s += c.lengthMs } }
+                EMPTY -> Unit
                 OVER -> p.overlays.forEach { if (it.layer == t.n) piece(it.id, it.offsetMs, it.clip.lengthMs, top, h, it.clip, it, null, dim, lift?.id == it.id) }
                 else -> p.audio.forEach { if (lanes[it.id] == t.n) piece(it.id, it.offsetMs, it.lengthMs, top, h, null, null, it, dim, lift?.id == it.id) }
             }
@@ -791,7 +823,7 @@ private class Drawer(
         if (f.cut != null) { val cx = x(f.cut); drawLine(White, Offset(cx, main.top * dp - 5 * dp), Offset(cx, (main.top + MAIN) * dp), 3.5f * dp) }
         else {
             val t = tracks.firstOrNull { it.kind == f.kind && it.n == f.track }
-            val y = if (t != null) t.top * dp else if (f.kind == OVER) (RULER - 6f) * dp else size.height - 7 * dp
+            val y = if (t != null) t.top * dp else if (f.kind == OVER) ((tracks.firstOrNull { it.kind == OVER } ?: main).top - 5f) * dp else ((tracks.lastOrNull { it.kind == SOUND }?.let { it.top + it.h } ?: RULER) - 4f) * dp
             val lh = if (t != null) h else 5 * dp
             drawRoundRect(if (t != null) White else White, Offset(x(f.at), y), Size(f.len * px, lh), CornerRadius(6 * dp), style = if (t != null) Stroke(1.6f * dp, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5 * dp, 4 * dp))) else androidx.compose.ui.graphics.drawscope.Fill)
             if (f.fresh) text("New track", max(x(f.at), HEAD_W.toPx() + 6 * dp), if (f.kind == OVER) y + 16 * dp else y - 5 * dp, 10f, White, plate = Color(0xCC000000))
