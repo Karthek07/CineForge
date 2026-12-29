@@ -137,7 +137,7 @@ private fun TransitionControls(vm: EditorViewModel, clipId: String, t: Transitio
             vm.setTransition(clipId, t.copy(direction = it), preview = true)
         }
     }
-    OptionRow("Easing", EASINGS, t.easing) { vm.setTransition(clipId, t.copy(easing = it), preview = true) }
+    OptionRow("Easing", EASINGS, t.easing, 1) { vm.setTransition(clipId, t.copy(easing = it), preview = true) }
     Spacer(Modifier.height(6.dp))
     Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
@@ -150,13 +150,14 @@ private fun TransitionControls(vm: EditorViewModel, clipId: String, t: Transitio
 }
 
 @Composable
-private fun OptionRow(title: String, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+private fun OptionRow(title: String, options: List<String>, selected: Int, default: Int = 0, onPick: (Int) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, fontSize = 12.sp, color = Muted, modifier = Modifier.width(68.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            ResetOne(selected != default) { onPick(default) }
             options.forEachIndexed { i, o ->
                 Text(
                     o, fontSize = 11.sp,

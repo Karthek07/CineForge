@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.engine.GradeParams
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,11 +85,12 @@ fun RackFocusPanel(vm: EditorViewModel) {
         Note("A focus puller's move: the focus slides from one subject to another while the rest melts into lens blur. Works from the AI depth of every frame.")
         Head("1 · Tap the two subjects on the picture")
         PillRow {
+            ResetGrade(vm) { it.copy(rackAx = -1f, rackBx = -1f) }
             Pill(if (p.rackAx >= 0f) "A ✓" else "Set A", vm.pickPoint == "rackA") { vm.pickPoint = if (vm.pickPoint == "rackA") null else "rackA" }
             Pill(if (p.rackBx >= 0f) "B ✓" else "Set B", vm.pickPoint == "rackB") { vm.pickPoint = if (vm.pickPoint == "rackB") null else "rackB" }
         }
         Head("2 · How long the pull takes")
-        PillRow { listOf(800L, 1500L, 2500L, 4000L).forEach { d -> Pill("${d / 1000.0}s", dur == d) { dur = d } } }
+        PillRow { ResetOne(dur != 1500L) { dur = 1500L }; listOf(800L, 1500L, 2500L, 4000L).forEach { d -> Pill("${d / 1000.0}s", dur == d) { dur = d } } }
         Head("3 · Add it")
         PillRow {
             Pill("Pull focus from the playhead", false) { vm.rackFocus(dur) }
@@ -129,7 +131,7 @@ fun BulletTimePanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("The Matrix freeze: time stops at the playhead and the camera swings around the frozen moment in 3D (built from the AI depth), with a whoosh.")
         Head("Length")
-        PillRow { listOf(2000L, 3000L, 4500L).forEach { d -> Pill("${d / 1000.0}s", hold == d) { hold = d } } }
+        PillRow { ResetOne(hold != 3000L) { hold = 3000L }; listOf(2000L, 3000L, 4500L).forEach { d -> Pill("${d / 1000.0}s", hold == d) { hold = d } } }
         Head("Add")
         PillRow { Pill("Freeze & orbit here", false) { vm.freezeFrame(3, "", hold) } }
         Note("Put the playhead on the peak of the action (a jump, a punch, a splash). Shape the swing in Keyframes → Graph (Parallax X).", 8)
@@ -145,7 +147,7 @@ fun MatrixSlowPanel(vm: EditorViewModel) {
         Note("The shot races in, drops into extreme slow motion on the moment at the playhead, then snaps back. Real in-between frames are made for the slow part, with a whoosh in and a boom out.")
         ValueSlider("Slow motion", "${"%.2f".format(slow)}×", slow, 0.1f..0.4f) { slow = it }
         Head("How long it stays slow (in the film)")
-        PillRow { listOf(800L, 1500L, 2500L).forEach { d -> Pill("${d / 1000.0}s", hold == d) { hold = d } } }
+        PillRow { ResetOne(hold != 1500L) { hold = 1500L }; listOf(800L, 1500L, 2500L).forEach { d -> Pill("${d / 1000.0}s", hold == d) { hold = d } } }
         PillRow { Pill("Matrix green grade", green) { green = !green } }
         Head("Add")
         PillRow { Pill("Slow-mo at the playhead", false) { vm.matrixSlowMo(slow, hold, green) } }
@@ -161,6 +163,7 @@ fun DayForNightPanel(vm: EditorViewModel) {
         ValueSlider("Night", "${(p.night * 100).roundToInt()}", p.night, 0f..1f, default = 0f) { vm.update(vm.params.copy(night = it)) }
         ValueSlider("Moonlight", if (p.nightMoon < 0.3f) "neutral" else if (p.nightMoon < 0.7f) "blue" else "deep blue", p.nightMoon, 0f..1f, default = 0.6f) { vm.update(vm.params.copy(nightMoon = it)) }
         PillRow {
+            ResetGrade(vm) { it.copy(night = 0f, nightMoon = 0.6f) }
             Pill("Moonlit", false) { vm.update(vm.params.copy(night = 1f, nightMoon = 0.6f)) }
             Pill("Deep night", false) { vm.update(vm.params.copy(night = 1f, nightMoon = 0.95f)) }
             Pill("Dusk", false) { vm.update(vm.params.copy(night = 0.55f, nightMoon = 0.4f)) }
@@ -181,6 +184,7 @@ fun GodRaysPanel(vm: EditorViewModel) {
         ValueSlider("Colour", if (p.rayWarm < 0.33f) "cool" else if (p.rayWarm < 0.66f) "daylight" else "golden", p.rayWarm, 0f..1f, default = 0.6f) { vm.update(vm.params.copy(rayWarm = it)) }
         Head("Where the light is")
         PillRow {
+            ResetGrade(vm) { it.copy(rayX = -1f) }
             Pill("Follow the brightest light", p.rayX < 0f) { vm.pickPoint = null; vm.update(vm.params.copy(rayX = -1f)) }
             Pill("Place it (tap)", vm.pickPoint == "ray") { vm.pickPoint = if (vm.pickPoint == "ray") null else "ray" }
         }
@@ -219,11 +223,13 @@ fun DiopterPanel(vm: EditorViewModel) {
         Note("A split diopter is half a magnifying glass over the lens: something close on one side and something far on the other are both sharp, with a soft seam between them (De Palma, Tarantino, Spielberg).")
         Head("1 · Tap the near subject (A) and the far one (B)")
         PillRow {
+            ResetGrade(vm) { it.copy(rackAx = -1f, rackBx = -1f) }
             Pill(if (p.rackAx >= 0f) "A ✓" else "Set A", vm.pickPoint == "rackA") { vm.pickPoint = if (vm.pickPoint == "rackA") null else "rackA" }
             Pill(if (p.rackBx >= 0f) "B ✓" else "Set B", vm.pickPoint == "rackB") { vm.pickPoint = if (vm.pickPoint == "rackB") null else "rackB" }
         }
         Head("2 · Turn it on")
         PillRow {
+            ResetGrade(vm) { it.copy(diopter = false) }
             Pill("Split diopter", p.diopter) { vm.update(if (p.diopter) vm.params.copy(diopter = false) else vm.params.copy(diopter = true, depthBlur = maxOf(vm.params.depthBlur, 0.5f))) }
         }
         ValueSlider("Seam angle", "${p.diopterAngle.roundToInt()}°", p.diopterAngle, -60f..60f, default = 0f) { vm.update(vm.params.copy(diopterAngle = it)) }
@@ -285,6 +291,7 @@ fun HazePanel(vm: EditorViewModel) {
         ValueSlider("Neon glow", "${(p.neon * 100).roundToInt()}", p.neon, 0f..1f, default = 0f) { vm.update(vm.params.copy(neon = it)) }
         ValueSlider("Air colour", if (p.hazeTint < 0.33f) "teal" else if (p.hazeTint < 0.66f) "amber" else "magenta", p.hazeTint, 0f..1f, default = 0f) { vm.update(vm.params.copy(hazeTint = it)) }
         PillRow {
+            ResetGrade(vm) { it.copy(haze = 0f, neon = 0f, hazeTint = 0f, temperature = if (it.temperature == 0.25f) 0f else it.temperature) }
             Pill("Blade Runner 2049", false) { vm.update(vm.params.copy(haze = 0.7f, neon = 0.3f, hazeTint = 0.5f, temperature = 0.25f)) }
             Pill("Neon night", false) { vm.update(vm.params.copy(haze = 0.5f, neon = 0.8f, hazeTint = 0.9f)) }
             Pill("Teal smog", false) { vm.update(vm.params.copy(haze = 0.6f, neon = 0.4f, hazeTint = 0.1f)) }
@@ -300,6 +307,7 @@ fun GoldenHourPanel(vm: EditorViewModel) {
         Note("Midday footage relit as the last hour of sun: a low warm light from the side (AI depth relight) with a glowing rim on people, warm highlights against cool shadows, and a soft glow.")
         PillRow { Pill("Also give it a golden sky", sky) { sky = !sky } }
         PillRow {
+            ResetOne(vm.params.relight != 0f || vm.params.rimLight != 0f) { vm.goldenHour(0, false) }
             Pill("Soft", false) { vm.goldenHour(1, sky) }
             Pill("Strong", false) { vm.goldenHour(2, sky) }
             Pill("Off", false) { vm.goldenHour(0, false) }
@@ -325,6 +333,7 @@ fun ShakePanel(vm: EditorViewModel) {
         Note("Camera shake with real camera character: an operator's handheld breathing, walking steps, the jolt of an explosion, an earthquake, a car's vibration. Pushes in just enough that no edge shows.")
         Head("Style")
         PillRow {
+            ResetGrade(vm) { it.copy(shakeType = 0, shake = 0f) }
             listOf("Handheld", "Walking", "Impact", "Earthquake", "Vehicle").forEachIndexed { i, n ->
                 Pill(n, p.shakeType == i) { vm.update(vm.params.copy(shakeType = i, shake = if (vm.params.shake == 0f) 0.6f else vm.params.shake)) }
             }
@@ -342,7 +351,7 @@ fun FilmGatePanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Real film: the camera gate's rounded corners, dust and dirt on the print, scratches, a hair caught in the gate, and film burns where the stock overexposes.")
         Head("Gate")
-        PillRow { listOf("None", "35mm", "16mm", "Super 8").forEachIndexed { i, n -> Pill(n, p.filmGate == i) { vm.update(vm.params.copy(filmGate = i)) } } }
+        PillRow { ResetGrade(vm) { it.copy(filmGate = 0) }; listOf("None", "35mm", "16mm", "Super 8").forEachIndexed { i, n -> Pill(n, p.filmGate == i) { vm.update(vm.params.copy(filmGate = i)) } } }
         ValueSlider("Dust & scratches", "${(p.filmDamage * 100).roundToInt()}", p.filmDamage, 0f..1f, default = 0f) { vm.update(vm.params.copy(filmDamage = it)) }
         Head("Film burn")
         PillRow { Pill("Burn at the playhead", false) { vm.filmBurnAt() } }
@@ -356,7 +365,7 @@ fun LetterboxPanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Black bars that slide in when the film turns epic and away again after: the moment the frame goes \"cinema\".")
         Head("Bar shape")
-        PillRow { listOf(2.39f to "2.39", 2.0f to "2.00", 1.85f to "1.85", 2.76f to "2.76 (Ultra Panavision)").forEach { (a, n) -> Pill(n, p.bars == a) { vm.update(vm.params.copy(bars = a)) } } }
+        PillRow { ResetGrade(vm) { it.copy(bars = 0f) }; listOf(2.39f to "2.39", 2.0f to "2.00", 1.85f to "1.85", 2.76f to "2.76 (Ultra Panavision)").forEach { (a, n) -> Pill(n, p.bars == a) { vm.update(vm.params.copy(bars = a)) } } }
         Head("Slide")
         PillRow {
             Pill("Slide in at the playhead", false) { vm.barsSlide(true) }
@@ -373,7 +382,7 @@ fun PovPanel(vm: EditorViewModel) {
         Note("See through someone else's eyes, or a machine's: the looks films use for POV shots and memories.")
         val looks = listOf("None", "Night vision", "Thermal", "CCTV", "VHS found footage", "Flashback / dream")
         looks.chunked(3).forEach { row ->
-            PillRow { row.forEach { n -> val i = looks.indexOf(n); Pill(n, p.pov == i) { vm.update(vm.params.copy(pov = i)) } } }
+            PillRow { if ("None" in row) ResetGrade(vm) { it.copy(pov = 0, povAmt = 1f) }; row.forEach { n -> val i = looks.indexOf(n); Pill(n, p.pov == i) { vm.update(vm.params.copy(pov = i)) } } }
             Spacer(Modifier.height(6.dp))
         }
         if (p.pov != 0) ValueSlider("Strength", "${(p.povAmt * 100).roundToInt()}", p.povAmt, 0f..1f, default = 1f) { vm.update(vm.params.copy(povAmt = it)) }
@@ -399,6 +408,7 @@ fun DesqueezePanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Filmed through an anamorphic lens adapter (Moment, Sirui, Blazar…)? The picture is squeezed; this stretches it back to its real wide shape. Pick your adapter's factor.")
         PillRow {
+            ResetOne(kotlin.math.abs(cur - 1f) > 0.01f) { vm.setSqueeze(1f) }
             listOf(1f to "Off", 1.33f to "1.33×", 1.55f to "1.55×", 1.6f to "1.6×", 2f to "2×").forEach { (f, n) ->
                 Pill(n, kotlin.math.abs(cur - f) < 0.01f) { vm.setSqueeze(f) }
             }
@@ -419,13 +429,14 @@ fun VfxElementsPanel(vm: EditorViewModel) {
         val type = if (slot == 1) p.vfxType else p.vfx2Type
         Head("Type")
         PillRow {
+            ResetGrade(vm) { if (slot == 1) it.copy(vfxType = 0, vfxAmt = 1f) else it.copy(vfx2Type = 0, vfx2Amt = 1f) }
             listOf("None", "Fire", "Sparks", "Smoke", "Muzzle flash").forEachIndexed { i, n ->
                 Pill(n, type == i) { vm.update(if (slot == 1) vm.params.copy(vfxType = i, vfxAmt = if (i == 4) 0f else 1f) else vm.params.copy(vfx2Type = i, vfx2Amt = if (i == 4) 0f else 1f)) }
             }
         }
         if (type != 0) {
             val key = if (slot == 1) "vfx1" else "vfx2"
-            PillRow { Pill("Place it (tap)", vm.pickPoint == key) { vm.pickPoint = if (vm.pickPoint == key) null else key } }
+            PillRow { ResetGrade(vm) { val d = GradeParams(); if (slot == 1) it.copy(vfxX = d.vfxX, vfxY = d.vfxY) else it.copy(vfx2X = d.vfx2X, vfx2Y = d.vfx2Y) }; Pill("Place it (tap)", vm.pickPoint == key) { vm.pickPoint = if (vm.pickPoint == key) null else key } }
             val size = if (slot == 1) p.vfxSize else p.vfx2Size
             ValueSlider("Size", "${(size * 100).roundToInt()}", size, 0.05f..1f, default = 0.3f) { vm.update(if (slot == 1) vm.params.copy(vfxSize = it) else vm.params.copy(vfx2Size = it)) }
             if (type == 4) PillRow { Pill("Flash at the playhead", false) { vm.muzzleFlash(slot) } }
@@ -446,12 +457,13 @@ fun FlareLibraryPanel(vm: EditorViewModel) {
         Note("Cinema lens flares on a light in the shot. They can follow the brightest light as the camera moves.")
         val types = listOf("Anamorphic", "80s star", "Sun ring", "Ghost chain", "Blue streak", "Vintage warm")
         types.chunked(3).forEach { row ->
-            PillRow { row.forEach { n -> val i = types.indexOf(n); Pill(n, p.flareType == i) { vm.update(vm.params.copy(flareType = i, anamorphic = if (vm.params.anamorphic == 0f) 0.7f else vm.params.anamorphic)) } } }
+            PillRow { if ("Anamorphic" in row) ResetGrade(vm) { it.copy(flareType = 0, anamorphic = 0f, flareFollow = false) }; row.forEach { n -> val i = types.indexOf(n); Pill(n, p.flareType == i) { vm.update(vm.params.copy(flareType = i, anamorphic = if (vm.params.anamorphic == 0f) 0.7f else vm.params.anamorphic)) } } }
             Spacer(Modifier.height(6.dp))
         }
         ValueSlider("Flare", "${(p.anamorphic * 100).roundToInt()}", p.anamorphic, 0f..1f, default = 0f) { vm.update(vm.params.copy(anamorphic = it)) }
         Head("Where")
         PillRow {
+            ResetGrade(vm) { it.copy(flareFollow = false, flareX = GradeParams().flareX, flareY = GradeParams().flareY) }
             Pill("Follow the brightest light", p.flareFollow) { vm.pickPoint = null; vm.update(vm.params.copy(flareFollow = !p.flareFollow)) }
             Pill("Place it (tap)", vm.pickPoint == "flare") { vm.update(vm.params.copy(flareFollow = false)); vm.pickPoint = if (vm.pickPoint == "flare") null else "flare" }
         }
@@ -467,9 +479,9 @@ fun HyperlapsePanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Speed a walk, a drive or a sky up 10-100×. Every real frame is used: several are blended into each (motion streaks smoothly, like a long-exposure time-lapse) and brightness flicker is evened out.")
         Head("Speed")
-        PillRow { listOf(10f, 20f, 40f, 100f).forEach { s -> Pill("${s.toInt()}×", speed == s) { speed = s } } }
+        PillRow { ResetOne(speed != 20f) { speed = 20f }; listOf(10f, 20f, 40f, 100f).forEach { s -> Pill("${s.toInt()}×", speed == s) { speed = s } } }
         Head("Motion blend")
-        PillRow { listOf(1 to "Crisp", 4 to "Smooth", 8 to "Dreamy").forEach { (b, n) -> Pill(n, blend == b) { blend = b } } }
+        PillRow { ResetOne(blend != 4) { blend = 4 }; listOf(1 to "Crisp", 4 to "Smooth", 8 to "Dreamy").forEach { (b, n) -> Pill(n, blend == b) { blend = b } } }
         PillRow { Pill("Remove flicker", defl) { defl = !defl } }
         Head("Make it")
         PillRow { Pill(vm.lapseBusy ?: "Time-lapse the clip at the playhead", false) { if (vm.lapseBusy == null) vm.hyperlapse(speed, blend, defl) } }
@@ -488,6 +500,7 @@ fun TrackedTitlePanel(vm: EditorViewModel) {
         Note("Text that lives in the scene: it sticks to a wall, the ground or the landscape and moves with real perspective as the camera moves (Fincher, Breaking Bad, Zombieland).")
         Head("1 · The title")
         PillRow {
+            ResetOne(style != com.cineforge.app.engine.Titles.Style.LOCATION) { style = com.cineforge.app.engine.Titles.Style.LOCATION }
             listOf(com.cineforge.app.engine.Titles.Style.LOCATION, com.cineforge.app.engine.Titles.Style.FEATURE, com.cineforge.app.engine.Titles.Style.MINIMAL, com.cineforge.app.engine.Titles.Style.EPIC).forEach { s ->
                 Pill(s.label, style == s) { style = s }
             }
@@ -496,7 +509,7 @@ fun TrackedTitlePanel(vm: EditorViewModel) {
             colors = bwFieldColors(), modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp))
         androidx.compose.material3.OutlinedTextField(value = l2, onValueChange = { l2 = it }, placeholder = { Text(style.hint2, fontSize = 13.sp) }, singleLine = true,
             colors = bwFieldColors(), modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp))
-        PillRow { listOf(2500L, 4000L, 6000L).forEach { d -> Pill("${d / 1000.0}s", dur == d) { dur = d } } }
+        PillRow { ResetOne(dur != 4000L) { dur = 4000L }; listOf(2500L, 4000L, 6000L).forEach { d -> Pill("${d / 1000.0}s", dur == d) { dur = d } } }
         PillRow { Pill(if (vm.titleBusy) "Adding…" else "Add at the playhead", false) { if (!vm.titleBusy) vm.addTrackedTitle(style, l1, l2, dur) } }
         Head("2 · Place it (Transform), then stick it")
         PillRow {
@@ -651,7 +664,7 @@ fun PowersPanel(vm: EditorViewModel) {
         if (vm.powerTarget != 0) PillRow { Pill(if (vm.powerTap == null) "Tap them on the picture" else "Pick again (tap)", vm.pickPoint == "power") { vm.pickPoint = if (vm.pickPoint == "power") null else "power" } }
         Note("AI finds them again in every frame. The first vanishing power builds a clean background from the clip itself (a few seconds per second of video). It works best when they move around or the camera moves.", 4)
         Head("Colour")
-        PillRow { com.cineforge.app.engine.Powers.COLOR_NAMES.forEachIndexed { i, n -> Pill(n, color == i) { color = i } } }
+        PillRow { ResetOne(color != 0) { color = 0 }; com.cineforge.app.engine.Powers.COLOR_NAMES.forEachIndexed { i, n -> Pill(n, color == i) { color = i } } }
 
         Head("Touch up the selection")
         PillRow {

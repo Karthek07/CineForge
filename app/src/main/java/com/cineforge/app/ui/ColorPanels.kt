@@ -285,7 +285,7 @@ fun MasksPanel(vm: EditorViewModel) {
                 val v = d.get(sel)
                 val l = if (d.label == "Feather" && sel.kind == MaskType.LUMA) "Softness" else d.label
                 val keyed = MASK_PARAM_FIELDS[d.label]?.let { f -> vm.gradeClip?.track(maskTrackId(sel.id, f)) != null } == true
-                ParamChip(l, d.fmt(v), changed = abs(v - d.default) > 0.001f, selected = d === def, keyed = keyed) { idx = i }
+                ParamChip(l, d.fmt(v), changed = abs(v - d.default) > 0.001f, selected = d === def, keyed = keyed, onReset = { vm.updateMask(sel.id) { m -> d.set(m, d.default) } }) { idx = i }
             }
         }
     }

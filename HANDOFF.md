@@ -769,3 +769,6 @@ The owner films with several phones and camera apps and wants everything to work
 
 ## v9.8.1 (versionCode 113): Reset you can see
 - The user couldn't find Reset (it was grey text in the corner). `PanelShell`: outlined white button "Reset all" (the whole tool). `ResetOne`: a round button on every `ValueSlider` and on the open colour wheel, always shown, bright when there is something to reset. Volumes, opacity, speed, fades, transitions etc. now have their real default.
+
+## v9.8.2 (versionCode 114): a reset for every single option
+- `ParamChip(onReset)`: a white reset badge on every changed circle. `ResetGrade(vm) { … }` / `ResetOne`: a round reset at the start of every row of choices that changes the film or a tool's setting, and next to the headings in Filters and Primaries. "Reset all" in the footer stays for the whole tool. **New options must get one of these.**

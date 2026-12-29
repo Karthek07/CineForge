@@ -44,6 +44,7 @@ fun AtmospherePanel(vm: EditorViewModel) {
             ValueSlider(n, "${(v * 100).roundToInt()}", v, 0f..1f) { vm.update(set(it)) }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetGrade(vm) { val dfn = it.lutId == "cine.dayfornight"; it.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f, lutId = if (dfn) null else it.lutId, exposure = if (dfn) 0f else it.exposure, highlights = if (dfn) 0f else it.highlights, temperature = if (dfn) 0f else it.temperature, saturation = if (dfn) 0f else it.saturation, contrast = if (dfn) 0f else it.contrast) }
             Pill("Day for night", p.lutId == "cine.dayfornight") {
                 vm.update(vm.params.copy(lutId = "cine.dayfornight", lutAmount = 1f, exposure = -1.2f, highlights = -0.4f, temperature = -0.35f,
                     saturation = -0.35f, contrast = 0.1f))
@@ -141,6 +142,7 @@ fun SkyPanel(vm: EditorViewModel) {
         Text("AI finds the sky in every frame and swaps it. The scene below takes a little of the new sky's light.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetGrade(vm) { it.copy(skyType = 0) }
             listOf("Off" to 0, "Golden hour" to 1, "Clear blue" to 2, "Storm" to 3, "Night" to 4, "Pink dusk" to 5).forEach { (n, k) ->
                 Pill(n, p.skyType == k) { vm.update(vm.params.copy(skyType = k)) }
             }

@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.engine.GradeParams
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -169,6 +170,7 @@ fun PrimariesPanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Text("Colour management", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetGrade(vm) { it.copy(toneMap = 0) }
             Pill("Standard", p.toneMap == 0) { vm.update(vm.params.copy(toneMap = 0)) }
             Pill("ACES filmic", p.toneMap == 1) { vm.update(vm.params.copy(toneMap = 1)) }
             Pill("Film roll-off", p.toneMap == 2) { vm.update(vm.params.copy(toneMap = 2)) }
@@ -178,7 +180,7 @@ fun PrimariesPanel(vm: EditorViewModel) {
             2 -> "Mids untouched; only highlights get a soft film shoulder. Rescues bright skies without changing the look."
             else -> "Plain Rec.709. Grade by eye; highlights can clip."
         }, fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp))
-        Text("Split toning", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp))
+        HeadReset("Split toning", vm) { val d = GradeParams(); it.copy(shadowHue = d.shadowHue, shadowAmt = 0f, midHue = d.midHue, midAmt = 0f, highHue = d.highHue, highAmt = 0f) }
         WheelsPanel(vm)
         Text("A tint in the shadows, mids and highlights, on top of the four wheels.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
 
@@ -187,6 +189,8 @@ fun PrimariesPanel(vm: EditorViewModel) {
             listOf("R", "G", "B", "Density").forEachIndexed { i, n ->
                 val shown = if (i < 3) p.printer[i] else (p.printer.sum() / 3f)
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    ResetOne(shown.roundToInt() != 0) { vm.eachGrade(reset = true) { g -> g.copy(printer = g.printer.mapIndexed { k, x -> if (i == 3 || k == i) 0f else x }) } }
+                    Spacer(Modifier.width(6.dp))
                     Pill("−", false) { vm.update(vm.params.let { g -> g.copy(printer = g.printer.mapIndexed { k, x -> if (i == 3 || k == i) (x - 1f).coerceIn(-24f, 24f) else x }) }) }
                     Text("$n ${if (shown >= 0) "+" else ""}${shown.roundToInt()}", fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 6.dp))
@@ -199,6 +203,7 @@ fun PrimariesPanel(vm: EditorViewModel) {
 
         Text("Hue curves", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 18.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetGrade(vm) { val d = GradeParams(); when (hueTab) { 0 -> it.copy(hslHue = d.hslHue); 1 -> it.copy(hslSat = d.hslSat); else -> it.copy(hslLum = d.hslLum) } }
             Pill("Hue vs hue", hueTab == 0) { hueTab = 0 }
             Pill("Hue vs sat", hueTab == 1) { hueTab = 1 }
             Pill("Hue vs lum", hueTab == 2) { hueTab = 2 }
@@ -211,7 +216,7 @@ fun PrimariesPanel(vm: EditorViewModel) {
         Text("Drag a colour's point: up / down shifts its hue, saturation or brightness.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
 
-        Text("Luma vs saturation", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
+        HeadReset("Luma vs saturation", vm) { it.copy(lumSat = GradeParams().lumSat) }
         PointGraph("lumsat", p.lumSat, -1f, 1f, height = 100, bg = {
             drawRect(Brush.horizontalGradient(listOf(Color(0xFF000000), Color(0xFF555555))), size = androidx.compose.ui.geometry.Size(size.width, size.height))
         }) { v -> vm.update(vm.params.copy(lumSat = v)) }

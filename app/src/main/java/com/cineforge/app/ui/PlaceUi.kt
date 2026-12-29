@@ -80,6 +80,7 @@ fun Photo3DPanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         if (c == null) { Small("Put the playhead on a photo in your timeline."); return@Column }
         SwipeRow {
+            ResetOne(now != null) { vm.setCam3D(-1, 0f) }
             CAM3D_NAMES.forEachIndexed { i, n -> Pill(n, now?.move == i) { vm.setCam3D(i, amount) } }
             if (now != null) Pill("Remove", false) { vm.setCam3D(-1, 0f) }
         }

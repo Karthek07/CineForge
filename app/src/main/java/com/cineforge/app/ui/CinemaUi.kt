@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.engine.GradeParams
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,12 +25,14 @@ fun FilmMotionPanel(vm: EditorViewModel) {
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text("Motion blur (shutter angle)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetOne(p.shutterDeg != 0) { vm.setFilmMotion(0, p.cine24) }
             listOf("Off" to 0, "90°" to 90, "180° film" to 180, "270°" to 270, "360° dreamy" to 360).forEach { (n, d) ->
                 Pill(n, p.shutterDeg == d) { vm.setFilmMotion(d, p.cine24) }
             }
         }
         Text("Cinematic 24p", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetOne(p.cine24) { vm.setFilmMotion(p.shutterDeg, false) }
             Pill("Off", !p.cine24) { vm.setFilmMotion(p.shutterDeg, false) }
             Pill("On: true 24p", p.cine24) { vm.setFilmMotion(p.shutterDeg, true) }
         }
@@ -72,6 +75,7 @@ fun FreezePanel(vm: EditorViewModel) {
         Text("Freezes the moment at the playhead with a slow push-in, a flash and an impact.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text("Hold", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetOne(hold != 2500L) { hold = 2500L }
             listOf(1500L, 2500L, 4000L).forEach { d -> Pill("${d / 1000.0}s", hold == d) { hold = d } }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -112,6 +116,7 @@ fun RelightPanel(vm: EditorViewModel) {
         Text("A virtual light on your subject, shaped by the AI depth map. Works best on people and objects close to the camera.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetGrade(vm) { val d = GradeParams(); it.copy(relight = 0f, rimLight = 0f, relightAz = d.relightAz, relightEl = d.relightEl, relightWarm = d.relightWarm) }
             Pill("Off", p.relight == 0f && p.rimLight == 0f) { vm.update(vm.params.copy(relight = 0f, rimLight = 0f)) }
             Pill("Key left", false) { vm.update(vm.params.copy(relight = 0.6f, relightAz = 160f, relightEl = 0.5f, relightWarm = 0.2f, rimLight = 0f)) }
             Pill("Key right", false) { vm.update(vm.params.copy(relight = 0.6f, relightAz = 20f, relightEl = 0.5f, relightWarm = 0.2f, rimLight = 0f)) }
@@ -137,6 +142,7 @@ fun SkinPanel(vm: EditorViewModel) {
         ValueSlider("Smooth skin", "${(p.skinSmooth * 100).roundToInt()}", p.skinSmooth, 0f..1f, default = 0f) { vm.update(vm.params.copy(skinSmooth = it)) }
         ValueSlider("Even tone", "${(p.skinEven * 100).roundToInt()}", p.skinEven, 0f..1f, default = 0f) { vm.update(vm.params.copy(skinEven = it)) }
         Row(Modifier.padding(start = 18.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetGrade(vm) { it.copy(skinSmooth = 0f, skinEven = 0f) }
             listOf("Off" to (0f to 0f), "Subtle" to (0.3f to 0.25f), "Film beauty" to (0.55f to 0.45f)).forEach { (n, v) ->
                 Pill(n, p.skinSmooth == v.first && p.skinEven == v.second) { vm.update(vm.params.copy(skinSmooth = v.first, skinEven = v.second)) }
             }
@@ -253,14 +259,17 @@ fun MoviePanel(vm: EditorViewModel) {
         }
         Text("Style", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetOne(genre != com.cineforge.app.engine.AutoGrade.Genre.BLOCKBUSTER) { genre = com.cineforge.app.engine.AutoGrade.Genre.BLOCKBUSTER }
             com.cineforge.app.engine.AutoGrade.Genre.entries.forEach { g -> Pill(g.label, genre == g) { genre = g } }
         }
         Text("Length", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetOne(len != 0) { len = 0 }
             listOf((if (hasMusic) "Whole song" else "45 s") to 0, "30 s" to 30, "60 s" to 60, "90 s" to 90, "2 min" to 120).forEach { (n, v) -> Pill(n, len == v) { len = v } }
         }
         Text("Pace", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResetOne(pace != 1) { pace = 1 }
             listOf("Calm" to 0, "Balanced" to 1, "Energetic" to 2).forEach { (n, v) -> Pill(n, pace == v) { pace = v } }
         }
         OutlinedTextField(value = title, onValueChange = { title = it }, placeholder = { Text("Film title", fontSize = 13.sp) }, singleLine = true,

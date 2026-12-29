@@ -67,6 +67,7 @@ fun StabilizePanel(vm: EditorViewModel, c: VideoClip) {
             }
             else -> {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ResetOne(st.mode != StabSettings.MODE_OFF || st.horizonLock) { vm.setStab(c.id, st.copy(mode = StabSettings.MODE_OFF, horizonLock = false)) }
                     Pill("Off", st.mode == StabSettings.MODE_OFF) { vm.setStab(c.id, st.copy(mode = StabSettings.MODE_OFF)) }
                     Pill("Smooth", st.mode == StabSettings.MODE_SMOOTH) { vm.setStab(c.id, st.copy(mode = StabSettings.MODE_SMOOTH)) }
                     Pill("Locked", st.mode == StabSettings.MODE_LOCKED) { vm.setStab(c.id, st.copy(mode = StabSettings.MODE_LOCKED)) }

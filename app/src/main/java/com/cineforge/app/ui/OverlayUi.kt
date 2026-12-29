@@ -93,6 +93,7 @@ fun OverlayPanel(vm: EditorViewModel, o: OverlayClip) {
         }
         Label("Blend")
         LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { ResetOne(o.blend != 0) { vm.updateOverlay(o.id) { it.copy(blend = 0) } } }
             itemsIndexed(OverlayClip.BLEND_NAMES) { i, n -> Pill(n, o.blend == i) { vm.updateOverlay(o.id) { it.copy(blend = i) } } }
         }
         AnimRow("In", o.anim.inType, o.anim.inDir, o.anim.inMs,
@@ -188,7 +189,7 @@ fun KeyPanel(vm: EditorViewModel, o: OverlayClip) {
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(KEY_DEFS) { i, d ->
                 val dv = d.get(k)
-                ParamChip(d.label, if (d.range.start < 0f) signedPct(dv) else plainPct(dv), changed = dv != d.get(ChromaKey()), selected = i == sel) { sel = i }
+                ParamChip(d.label, if (d.range.start < 0f) signedPct(dv) else plainPct(dv), changed = dv != d.get(ChromaKey()), selected = i == sel, onReset = { set { x -> d.set(x, d.get(ChromaKey())) } }) { sel = i }
             }
         }
     }
@@ -201,12 +202,14 @@ fun ScenePanel(vm: EditorViewModel, o: OverlayClip) {
     Column(Modifier.panelScroll().padding(top = 4.dp, bottom = 14.dp)) {
         Label("Place it")
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ResetOne(o.people != 0) { set { it.copy(people = 0) } }
             listOf("In front", "Behind people", "Inside people").forEachIndexed { i, n -> Pill(n, o.people == i) { set { it.copy(people = i) } } }
         }
         if (o.people == OverlayClip.PEOPLE_INSIDE) ValueSlider("Around them", if (o.backdrop > 0.005f) "white ${plainPct(o.backdrop)}" else if (o.backdrop < -0.005f) "black ${plainPct(-o.backdrop)}" else "the shot",
             o.backdrop, -1f..1f, default = 0f) { v -> set { it.copy(backdrop = v) } }
         Label("Make it belong (green screen, clones, cut-outs)")
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ResetOne(o.wrap != 0f || o.cast != 0f) { set { it.copy(wrap = 0f, cast = 0f, castLen = -0.35f) } }
             Pill("Natural", o.wrap == 0.45f && o.cast == 0.6f) { set { it.copy(wrap = 0.45f, cast = 0.6f) } }
             Pill("Bright backlight", o.wrap == 0.9f && o.castLen > 0f) { set { it.copy(wrap = 0.9f, cast = 0.7f, castLen = 0.45f) } }
             Pill("Off", o.wrap == 0f && o.cast == 0f) { set { it.copy(wrap = 0f, cast = 0f) } }
@@ -272,6 +275,7 @@ fun ShapePanel(vm: EditorViewModel, o: OverlayClip) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            ResetOne(s.kind != 0) { set { it.copy(kind = 0) } }
             listOf("Rectangle", "Rounded", "Circle").forEachIndexed { i, n -> Pill(n, s.kind == i) { set { it.copy(kind = i) } } }
             Spacer(Modifier.width(6.dp))
             BORDER_COLORS.forEach { col ->
@@ -288,7 +292,7 @@ fun ShapePanel(vm: EditorViewModel, o: OverlayClip) {
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(SHAPE_DEFS) { i, d ->
                 val dv = d.get(s)
-                ParamChip(d.label, plainPct(dv / d.max), changed = abs(dv - d.get(com.cineforge.app.model.OverlayShape())) > 1e-4f, selected = i == sel) { sel = i }
+                ParamChip(d.label, plainPct(dv / d.max), changed = abs(dv - d.get(com.cineforge.app.model.OverlayShape())) > 1e-4f, selected = i == sel, onReset = { set { x -> d.set(x, d.get(com.cineforge.app.model.OverlayShape())) } }) { sel = i }
             }
         }
     }
