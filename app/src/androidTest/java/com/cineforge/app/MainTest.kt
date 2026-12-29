@@ -28,7 +28,9 @@ class MainTest {
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 2 }); SystemClock.sleep(12000)
         val bad = ArrayList<String>()
         fun look(name: String, centre: Boolean = true) {
-            val s = ins.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false); TestKit.show(s, "main_$name", 340)
+            var raw: Bitmap? = null; for (i in 0 until 10) { raw = ins.uiAutomation.takeScreenshot(); if (raw != null) break; SystemClock.sleep(1500) }
+            if (raw == null) { TestKit.log("MAIN $name: no screenshot"); bad += "$name (no screenshot)"; return }
+            val s = raw.copy(Bitmap.Config.ARGB_8888, false); TestKit.show(s, "main_$name", 340)
             // Left and right edge of the picture, on a line through the upper part of it.
             var lo = s.width; var hi = 0
             for (y in s.height * 22 / 100..s.height * 32 / 100 step 7) for (x in 0 until s.width * 74 / 100) { val c = s.getPixel(x, y); if (Color.red(c) + Color.green(c) + Color.blue(c) > 110) { lo = minOf(lo, x); hi = maxOf(hi, x) } }
