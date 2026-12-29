@@ -22,10 +22,19 @@ class MainTest {
         val ins = InstrumentationRegistry.getInstrumentation()
         val b = BitmapFactory.decodeFile(TestKit.asset("scene.png").path); val w = b.height * 9 / 16
         val f = File(TestKit.ctx.filesDir, "tall.jpg"); f.outputStream().use { Bitmap.createBitmap(b, (b.width - w) / 2, 0, w, b.height).compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        // The emulator's own launcher often hangs and puts a box over the app.
+        for (c in listOf("settings put global hide_error_dialogs 1", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")) ins.uiAutomation.executeShellCommand(c).close()
         val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         lateinit var vm: EditorViewModel
         TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(Uri.fromFile(f), Uri.fromFile(f)), "") }
-        assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 2 }); SystemClock.sleep(12000)
+        assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 2 })
+        val t0 = SystemClock.elapsedRealtime()
+        // How long the first picture takes, with nobody touching anything.
+        val seen = TestKit.waitFor(90) {
+            SystemClock.sleep(1000)
+            ins.uiAutomation.takeScreenshot()?.copy(Bitmap.Config.ARGB_8888, false)?.let { s -> (0 until s.width * 74 / 100 step 5).count { x -> val c = s.getPixel(x, s.height * 27 / 100); Color.red(c) + Color.green(c) + Color.blue(c) > 110 } > 20 } == true
+        }
+        TestKit.log("MAIN first picture: $seen after ${(SystemClock.elapsedRealtime() - t0) / 1000} s, playing ${vm.isPlaying}")
         val bad = ArrayList<String>()
         fun look(name: String, centre: Boolean = true) {
             var raw: Bitmap? = null; for (i in 0 until 10) { raw = ins.uiAutomation.takeScreenshot(); if (raw != null) break; SystemClock.sleep(1500) }
