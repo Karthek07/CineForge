@@ -286,15 +286,6 @@ fun EditorScreen(vm: EditorViewModel) {
         }
 
         if (grow > 0.01f) AdjustingCard(Modifier.align(Alignment.BottomCenter).systemBarsPadding().graphicsLayer { alpha = grow })
-        // Vertical videos in a wide film are a small strip in the middle: offer the right frame.
-        val p0 = vm.project; var keepWide by remember(p0?.id) { mutableStateOf(false) }
-        if (tool == null && !keepWide && !vm.fullPreview && p0 != null && filmAspect > 1.01f && p0.clips.isNotEmpty() && p0.clips.all { it.width in 1 until it.height }) {
-            Row(Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 60.dp).clip(RoundedCornerShape(18.dp)).background(White).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Vertical video: switch to 9:16", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Bg, modifier = Modifier.clickable { vm.setAspect(com.cineforge.app.model.Project.ASPECT_9_16) }.padding(vertical = 9.dp))
-                Box(Modifier.clickable { keepWide = true }.padding(horizontal = 12.dp, vertical = 9.dp)) { GlyphIcon(Glyph.CLOSE, Modifier.size(12.dp), color = Bg) }
-            }
-        }
-
         vm.tip?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = White, modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp, start = 28.dp, end = 28.dp)
             .clip(RoundedCornerShape(16.dp)).background(Color(0xF0111111)).border(1.dp, LineColor, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 10.dp)) }
         BakeCover(vm)
@@ -409,7 +400,7 @@ private fun TopBar(vm: EditorViewModel, onRename: () -> Unit, onExport: () -> Un
             modifier = Modifier.weight(1f, fill = false).clickable(onClick = onRename).padding(horizontal = 4.dp, vertical = 8.dp),
         )
         Spacer(Modifier.width(6.dp))
-        if (p != null) Tag(p.aspect)
+        if (p != null) FrameMenu(vm, p)
         if (vm.anyHdr) {
             Spacer(Modifier.width(5.dp))
             Tag("HDR")
@@ -420,6 +411,34 @@ private fun TopBar(vm: EditorViewModel, onRename: () -> Unit, onExport: () -> Un
                 .clickable(enabled = p?.clips?.isNotEmpty() == true, onClick = onExport).padding(horizontal = 18.dp),
             contentAlignment = Alignment.Center,
         ) { Text("Export", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Bg) }
+    }
+}
+
+/** The film's frame: tap for Original or another shape. */
+@Composable
+private fun FrameMenu(vm: EditorViewModel, p: com.cineforge.app.model.Project) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.clip(RoundedCornerShape(10.dp)).background(ChipBg).clickable { open = true }.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (p.frameSet) p.aspect else "Original", fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
+            Spacer(Modifier.width(5.dp))
+            androidx.compose.foundation.Canvas(Modifier.size(7.dp, 5.dp)) {
+                drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0f, 0f); lineTo(size.width, 0f); lineTo(size.width / 2, size.height); close() }, White)
+            }
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, containerColor = Color(0xFF1C1C1C)) {
+            (listOf("" to "Original") + listOf("16:9" to "16:9  Movie", "9:16" to "9:16  Reel", "2.39:1" to "2.39  Cinema", "1:1" to "1:1  Square", "4:3" to "4:3  Classic", "3:4" to "3:4  Portrait", "4:5" to "4:5  Feed")).forEach { (a, n) ->
+                val on = if (a.isEmpty()) !p.frameSet else p.frameSet && p.aspect == a
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(n, fontSize = 14.sp, color = White, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { open = false; vm.setAspect(a) },
+                    trailingIcon = if (on) ({ GlyphIcon(Glyph.CHECK, Modifier.size(16.dp)) }) else null,
+                )
+            }
+        }
     }
 }
 
@@ -628,7 +647,7 @@ private fun PlaybackRow(vm: EditorViewModel, onDrag: (Float) -> Unit = {}, onDou
             .pointerInput(Unit) {
                 detectTapGestures(onDoubleTap = {
                     // Double-tap the bar: big preview ↔ normal.
-                    val f = double; if (f != null) f() else vm.setTimelineHeight(if (vm.timelineDp > 0f) com.cineforge.app.TIMELINE_MIN_DP else 232f, save = true)
+                    val f = double; if (f != null) f() else vm.setTimelineHeight(if (vm.timelineDp > 200f) com.cineforge.app.TIMELINE_MIN_DP else 300f, save = true)
                 })
             }
             .padding(horizontal = 12.dp),

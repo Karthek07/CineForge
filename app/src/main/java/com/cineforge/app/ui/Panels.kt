@@ -746,7 +746,8 @@ fun CinemaPanel(vm: EditorViewModel) {
         }
         Text("Movie frame", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 18.dp))
         Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            aspects.forEach { a -> Pill(a, vm.project?.aspect == a) { vm.setAspect(a) } }
+            Pill("Original", vm.project?.frameSet == false) { vm.setAspect("") }
+            aspects.forEach { a -> Pill(a, vm.project?.let { it.frameSet && it.aspect == a } == true) { vm.setAspect(a) } }
         }
     }
 }

@@ -368,6 +368,8 @@ data class Project(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val aspect: String = ASPECT_16_9,
+    /** The user picked the frame himself; otherwise it follows the first clip ("Original"). */
+    val frameSet: Boolean = false,
     val clips: List<VideoClip> = emptyList(),
     val audio: List<AudioClip> = emptyList(),
     val grade: GradeParams = GradeParams(),
@@ -486,7 +488,16 @@ data class Project(
             ASPECT_4_3 -> 4f / 3f
             ASPECT_3_4 -> 3f / 4f
             ASPECT_4_5 -> 4f / 5f
-            else -> 16f / 9f
+            ASPECT_16_9 -> 16f / 9f
+            else -> aspect.split(":").mapNotNull { it.toFloatOrNull() }.let { if (it.size == 2 && it[0] > 0f && it[1] > 0f) it[0] / it[1] else 16f / 9f }
+        }
+
+        /** The frame of the footage itself: a usual shape when it is one, else its own numbers. */
+        fun original(w: Int, h: Int): String {
+            if (w <= 0 || h <= 0) return ASPECT_16_9
+            val r = w.toFloat() / h
+            listOf(ASPECT_16_9, ASPECT_9_16, ASPECT_4_3, ASPECT_3_4, ASPECT_1_1, ASPECT_239, ASPECT_4_5).firstOrNull { kotlin.math.abs(aspectRatio(it) / r - 1f) < 0.02f }?.let { return it }
+            return if (r >= 1f) "%.2f:1".format(java.util.Locale.US, r) else "1:%.2f".format(java.util.Locale.US, 1f / r)
         }
     }
 }

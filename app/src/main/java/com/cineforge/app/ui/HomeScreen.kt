@@ -58,7 +58,7 @@ import java.util.Locale
 
 @Composable
 fun HomeScreen(vm: EditorViewModel) {
-    var aspect by remember { mutableStateOf(Project.ASPECT_16_9) }
+    var aspect by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Project?>(null) }
     var deleting by remember { mutableStateOf<Project?>(null) }
@@ -134,6 +134,7 @@ fun HomeScreen(vm: EditorViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val cardW = Modifier.width(84.dp)
+                    AspectCard("Original", "", aspect, cardW) { aspect = it }
                     AspectCard("Movie 16:9", Project.ASPECT_16_9, aspect, cardW) { aspect = it }
                     AspectCard("Reel 9:16", Project.ASPECT_9_16, aspect, cardW) { aspect = it }
                     AspectCard("Cinema 2.39", Project.ASPECT_239, aspect, cardW) { aspect = it }

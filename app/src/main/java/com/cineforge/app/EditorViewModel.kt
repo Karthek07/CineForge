@@ -135,7 +135,7 @@ enum class ExportQuality(val label: String, val bitsPerPixel: Float) {
 }
 
 /** Below the timeline's minimum (60 dp) the toolbar slides down out of the way (to −92 = hidden). */
-const val TIMELINE_MIN_DP = -92f
+const val TIMELINE_MIN_DP = 150f
 const val TIMELINE_MAX_DP = 460f
 
 sealed interface Selection {
@@ -493,7 +493,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun createProject(uris: List<Uri>, aspect: String) {
         viewModelScope.launch {
-            val p = Project(name = "Project ${projects.size + 1}", aspect = aspect)
+            // "" = Original: the frame of the first clip.
+            val p = Project(name = "Project ${projects.size + 1}", aspect = aspect.ifEmpty { Project.ASPECT_16_9 }, frameSet = aspect.isNotEmpty())
             withContext(Dispatchers.IO) { store.save(p) }
             open(p)
             if (uris.isNotEmpty()) addClips(uris)
@@ -661,7 +662,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         gapFile = withContext(Dispatchers.IO) { Uri.fromFile(com.cineforge.app.engine.Titles.black(ctx, frameAspect(p0))).toString() }
         draft = null; trimView = null; picked = emptySet(); picking = false; scriptOf = null; soundCues = null
         // Cinema quality is the standard now; projects made before get it once (Fast can still be picked).
-        val p = if (p0.quality < 1) p0.copy(cinemaFx = true, quality = 1) else p0
+        val p1 = if (p0.quality < 1) p0.copy(cinemaFx = true, quality = 1) else p0
+        // Vertical videos in a 16:9 film nobody asked for (made by an older version): the film takes their shape.
+        val shots = p1.clips.filter { !it.gap }
+        val p = if (!p1.isPhoto && !p1.frameSet && p1.aspect == Project.ASPECT_16_9 && shots.isNotEmpty() && shots.all { it.width in 1 until it.height }) {
+            note("Your videos are vertical, so the film is now ${Project.original(shots[0].width, shots[0].height)}. Tap the frame at the top to change it.")
+            p1.copy(aspect = Project.original(shots[0].width, shots[0].height))
+        } else p1
         CrashLog.log("open", "${p.clips.size} clips (" + p.clips.take(6).joinToString { "${it.width}x${it.height} ${it.fps.toInt()}fps ${if (it.isImage) "photo" else "${it.lengthMs / 1000}s"}${if (it.powers != null) " powers" else ""}" } + "), cinemaFx ${p.cinemaFx}")
         checkMissing(p)
         undoStack.clear()
@@ -798,7 +805,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAspect(aspect: String) {
         val p = project ?: return
-        commit(p.copy(aspect = aspect))
+        val first = p.clips.firstOrNull { !it.gap }
+        if (aspect.isEmpty()) commit(p.copy(aspect = first?.let { Project.original(it.width, it.height) } ?: p.aspect, frameSet = false))
+        else commit(p.copy(aspect = aspect, frameSet = true))
     }
 
     // ---------------------------------------------------------------- commits, undo, save
@@ -2847,7 +2856,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var fullPreview by mutableStateOf(false)
 
     /** Timeline height (dp) set by dragging the bar under the preview: smaller = bigger preview. */
-    var timelineDp by mutableStateOf(prefs.getFloat("timeline_dp", 232f))
+    var timelineDp by mutableStateOf(prefs.getFloat("timeline_dp", 232f).coerceIn(TIMELINE_MIN_DP, TIMELINE_MAX_DP))
         private set
 
     fun setTimelineHeight(dp: Float, save: Boolean = false) {
@@ -2919,8 +2928,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetView() = setView(1f, 0f, 0f)
 
+    private var surfaceJob: Job? = null
+
     fun attachPreview(surface: SurfaceView?) {
         previewSurface = surface?.let { WeakReference(it) }
+        // Media3 doesn't draw a paused picture again when the screen gives it another size: after full screen (sideways)
+        // it stayed drawn for the sideways screen, so the video sat half outside the upright one.
+        var lastW = 0; var lastH = 0
+        surface?.holder?.addCallback(object : android.view.SurfaceHolder.Callback {
+            override fun surfaceCreated(h: android.view.SurfaceHolder) {}
+            override fun surfaceDestroyed(h: android.view.SurfaceHolder) { surfaceJob?.cancel() }
+            override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, w: Int, hh: Int) {
+                if (w == lastW && hh == lastH) return
+                val turned = lastW != 0 && w != lastW
+                lastW = w; lastH = hh
+                surfaceJob?.cancel()
+                surfaceJob = viewModelScope.launch {
+                    if (turned) { delay(80); runCatching { player.clearVideoSurfaceView(surface); player.setVideoSurfaceView(surface) } }
+                    // The first drawing after a change still goes into the old picture size; the next ones are right.
+                    for (d in longArrayOf(60, 120, 300)) { delay(d); redraw() }
+                }
+            }
+        })
     }
 
     fun cycleScope() = pickScope(scopeMode.next())
@@ -3042,10 +3071,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             var p = project ?: return@launch
-            // A new film from vertical videos is vertical: in 16:9 they would be a small strip in the middle.
-            if (p.clips.isEmpty() && p.aspect == Project.ASPECT_16_9 && clips.all { it.height > it.width && it.width > 0 }) {
-                p = p.copy(aspect = Project.ASPECT_9_16); note("Your video is vertical, so the film is set to 9:16. Change it under Cinema bars → Movie frame.")
-            }
+            // "Original": a new film takes the shape of its first clip.
+            if (p.clips.isEmpty() && !p.frameSet) clips.firstOrNull()?.let { p = p.copy(aspect = Project.original(it.width, it.height)) }
             commit(p.copy(clips = p.clips + clips))
             clips.forEach { loadThumbs(it) }
             if (p.clips.isEmpty()) saveProjectThumb(clips.first())
