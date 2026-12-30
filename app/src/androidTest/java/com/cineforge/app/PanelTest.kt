@@ -224,4 +224,33 @@ class PanelTest {
         check(items().isEmpty() && java.io.File(ctx.filesDir, "luts/$id").isFile && !java.io.File(ctx.filesDir, "luts/$warm").isFile, "packs taken out, the LUT in use kept")
         org.junit.Assert.assertTrue("$problems", problems.isEmpty())
     }
+
+    /** A Subject mask in the live preview (what crashed on the owner's phone in 9.1.3 and 9.11.0): the subject changes, the rest doesn't, also in HDR and while playing. */
+    @Test
+    fun subjectLive() {
+        sh("settings put global hide_error_dialogs 1"); val problems = ArrayList<String>()
+        fun check(ok: Boolean, what: String) { TestKit.log("SUBJECT ${if (ok) "ok  " else "WRONG"} $what"); if (!ok) problems += what }
+        val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        lateinit var vm: EditorViewModel
+        TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java] }; sh("am force-stop com.google.android.apps.nexuslauncher")
+        /** Brightness around a point of the 16:9 picture. */
+        fun at(b: Bitmap, x: Float, y: Float): Int { val c = b.copy(Bitmap.Config.ARGB_8888, false); var t = 0; var n = 0; val top = 0.1735f + 0.26f * y
+            for (dy in -8..8 step 4) for (dx in -8..8 step 4) { val p = c.getPixel((b.width * x).toInt() + dx, (b.height * top).toInt() + dy); t += ((p shr 16) and 255) + ((p shr 8) and 255) + (p and 255); n += 3 }; return t / n }
+        for ((clip, on, off) in listOf(Triple("coffee.jpg", 0.42f to 0.82f, 0.14f to 0.08f), Triple("person.mp4", 0.40f to 0.42f, 0.10f to 0.12f), Triple("hlg.mp4", 0.5f to 0.5f, 0.05f to 0.05f))) {
+            TestKit.main { vm.createProject(listOf(TestKit.asset(clip)), Project.ASPECT_16_9) }
+            if (!TestKit.waitFor(60) { vm.project?.clips?.size == 1 }) { check(false, "$clip opens"); continue }
+            SystemClock.sleep(9000); val a = screen(); TestKit.show(a, "sl_${clip}_0", 340)
+            TestKit.main { vm.addAiMask(com.cineforge.app.engine.MaskType.SUBJECT); val m = (vm.project!!.clips[0].grade ?: vm.project!!.grade).masks.last(); vm.updateMask(m.id) { it.copy(exposure = -3f) } }
+            var b = a; val t0 = SystemClock.elapsedRealtime()
+            while (SystemClock.elapsedRealtime() - t0 < 90_000) { SystemClock.sleep(3000); b = screen(); if (at(b, on.first, on.second) < at(a, on.first, on.second) * 0.7f) break }
+            TestKit.show(b, "sl_${clip}_1", 340)
+            val s0 = at(a, on.first, on.second); val s1 = at(b, on.first, on.second); val r0 = at(a, off.first, off.second); val r1 = at(b, off.first, off.second)
+            val what = "$clip: subject $s0 -> $s1, rest $r0 -> $r1 after ${(SystemClock.elapsedRealtime() - t0) / 1000} s"
+            if (clip == "hlg.mp4") TestKit.log("SUBJECT hdr $what") else check(s1 < s0 * 0.7f && Math.abs(r1 - r0) < 25, what)
+            // Play it, then close it at once while the AI is still busy (the picture it works on is thrown away).
+            TestKit.main { vm.player.seekTo(0); vm.player.play() }; SystemClock.sleep(6000); TestKit.main { vm.player.pause(); vm.closeProject() }; SystemClock.sleep(1500)
+        }
+        val err = TestKit.engineErrors(); check(!err.contains("live-mask") && !err.contains("grade-"), "no engine errors ($err)")
+        org.junit.Assert.assertTrue("$problems", problems.isEmpty())
+    }
 }

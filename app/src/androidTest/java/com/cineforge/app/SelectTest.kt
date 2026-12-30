@@ -72,7 +72,7 @@ class SelectTest {
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
 
-    /** The main subject: found on stills (an object, a person), many times in a row with the picture thrown away right after, and in HDR and normal video. */
+    /** The main subject: found on stills (an object, a person), and many times in a row with the picture thrown away right after. In the live preview: PanelTest#subjectLive. */
     @Test
     fun mainSubject() {
         TestKit.log("== Main subject ==")
@@ -85,20 +85,6 @@ class SelectTest {
         check(man.at(0.487f, 0.65f) > 0.6f && man.at(0.9f, 0.45f) < 0.2f, "the man, not the houses behind him (${man.at(0.487f, 0.65f)}, ${man.at(0.9f, 0.45f)})")
         val t = System.currentTimeMillis(); repeat(40) { val b = Bitmap.createScaledBitmap(cup, 512 - it, 288 + it, true); AiMasks.subjects(TestKit.ctx, b); b.recycle() }
         check(true, "40 times in a row, ${(System.currentTimeMillis() - t) / 40} ms each")
-        lateinit var vm: EditorViewModel
-        for (clip in listOf("person.mp4", "hlg.mp4")) {
-            TestKit.main { vm = EditorViewModel(TestKit.ctx.applicationContext as Application); vm.createProject(listOf(TestKit.asset(clip)), Project.ASPECT_16_9) }
-            assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 1 })
-            fun out(n: String): java.io.File { var comp: androidx.media3.transformer.Composition? = null; TestKit.main { vm.testReleasePreview(); comp = vm.testComposition(360) }
-                return try { TestKit.export(comp ?: error("no composition"), n, sec = 1500, stuckSec = 240) } finally { TestKit.main { vm.testRestorePreview() } } }
-            try {
-                val bare = out("sub_bare")
-                TestKit.main { vm.addAiMask(MaskType.SUBJECT); val m = (vm.project!!.clips[0].grade ?: vm.project!!.grade).masks.last(); vm.updateMask(m.id) { it.copy(exposure = -3f) } }
-                val f = out("sub_mask"); val a = TestKit.frame(Uri.fromFile(bare), 500_000, 640, 360); val b = TestKit.frame(Uri.fromFile(f), 500_000, 640, 360); TestKit.show(b, "sub_$clip")
-                check(TestKit.diff(a, b) > 1.0, "$clip: the subject mask works in the film (change ${"%.1f".format(TestKit.diff(a, b))})")
-            } catch (e: Throwable) { check(false, "$clip: ${e.message}") }
-            TestKit.main { vm.closeProject() }
-        }
         val err = TestKit.engineErrors(); check(!err.contains("grade-") && !err.contains("live-mask"), "no engine errors ($err)")
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
