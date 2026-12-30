@@ -370,6 +370,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun going() = player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
     private var rebuildLater: Job? = null
+    private var pictureJob: Job? = null
     private var bufferingSince = 0L
     /** When the player last had its picture, and whether a redraw was asked for before that. */
     private var readyAt = 0L
@@ -969,6 +970,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val total = p.totalMs()
         val pos = (seekTo ?: positionMs).coerceIn(0L, max(0L, total - 1))
         lastRebuildAt = System.currentTimeMillis()
+        val shownBefore = androidx.media3.effect.SmoothPreview.shown()
         try {
             settingComposition = true
             errorDuringRebuild = false
@@ -985,6 +987,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             message = "Couldn't build the preview: ${e.message}"
         }
         positionMs = pos
+        // The edit's picture has to appear. When it doesn't (lost while loading), it is fetched again.
+        pictureJob?.cancel()
+        pictureJob = viewModelScope.launch {
+            for (n in 1..3) {
+                val t0 = System.currentTimeMillis()
+                while (player.playbackState != Player.STATE_READY && System.currentTimeMillis() - t0 < 12_000) delay(100)
+                delay(900)
+                if (going() || !compositionSet || exporting) return@launch
+                if (androidx.media3.effect.SmoothPreview.shown() > shownBefore && player.playbackState == Player.STATE_READY) return@launch
+                CrashLog.log("player", "no picture after an edit (state ${player.playbackState}), fetching it again ($n)")
+                player.seekTo(positionMs)
+            }
+        }
     }
 
     fun togglePlay() {

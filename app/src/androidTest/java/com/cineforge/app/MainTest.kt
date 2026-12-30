@@ -59,7 +59,7 @@ class MainTest {
                 SystemClock.sleep(700)
             }
             last?.let { TestKit.show(it, "main_$name", 340) }
-            TestKit.log("MAIN $name: right after ${(SystemClock.elapsedRealtime() - t0) / 1000} s, starts at ${"%.2f".format(left)}"); if (left !in low..high) bad += name
+            TestKit.log("MAIN $name: right after ${(SystemClock.elapsedRealtime() - t0) / 1000} s, starts at ${"%.2f".format(left)}"); if (left !in low..high) { bad += name; CrashLog.snapshot().lines().takeLast(25).forEach { TestKit.log("MAIN     $it") } }
         }
         // The frame's shape, back and forth, with a colour change right behind it (a redraw while it still loads).
         for (n in 1..4) {
