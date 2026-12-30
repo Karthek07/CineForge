@@ -227,7 +227,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                         Tool.CROP -> PanelShell("Crop & rotate", { vm.setPhotoTransform(com.cineforge.app.engine.ClipTransform()) }, done) { PhotoCropPanel(vm, src) }
                         Tool.MASKS -> PanelShell("Masks", reset, { vm.brushEnd(); vm.colorPickMask = null; vm.cancelObjectPick(); tool = null }) { MasksPanel(vm) }
                         else -> tool = null
-                    }
+                    } }
                 }
                 else -> FloatingDock(
                     "photo",
