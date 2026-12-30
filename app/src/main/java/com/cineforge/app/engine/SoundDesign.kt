@@ -57,16 +57,15 @@ object SoundDesign {
             var alive = System.currentTimeMillis()
             dec.start()
             val info = MediaCodec.BufferInfo()
-            var inDone = false; var outDone = false
+            var inDone = false; var outDone = false; val rd = SampleReader()
             var enc = Pcm.encoding(fmt); var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE); var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             while (!outDone) {
                 if (!inDone) {
                     val i = dec.dequeueInputBuffer(5_000)
                     if (i >= 0) {
-                        val b = dec.getInputBuffer(i)!!
-                        val sz = ex.readSampleData(b, 0)
+                        val sz = rd.read(ex)
                         if (sz < 0) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                        else { dec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
+                        else { rd.put(dec.getInputBuffer(i)!!); dec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
                     }
                 }
                 val o = dec.dequeueOutputBuffer(info, 5_000)
@@ -225,15 +224,14 @@ object SoundDesign {
             var buf = FloatArray(outRate * 60); var n = 0
             var acc = 0f; var accN = 0; var phase = 0.0
             val info = MediaCodec.BufferInfo()
-            var inDone = false; var outDone = false
+            var inDone = false; var outDone = false; val rd = SampleReader()
             while (!outDone && n < outRate * maxSec) {
                 if (!inDone) {
                     val i = dec.dequeueInputBuffer(5_000)
                     if (i >= 0) {
-                        val b = dec.getInputBuffer(i)!!
-                        val sz = ex.readSampleData(b, 0)
+                        val sz = rd.read(ex)
                         if (sz < 0) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                        else { dec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
+                        else { rd.put(dec.getInputBuffer(i)!!); dec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
                     }
                 }
                 val o = dec.dequeueOutputBuffer(info, 5_000)

@@ -106,18 +106,19 @@ object VideoFrames {
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var outputDone = false
+        val rd = SampleReader()
         try {
             while (!outputDone) {
                 if (isCancelled()) throw Cancelled()
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(5_000)
                     if (inIdx >= 0) {
-                        val buf = codec.getInputBuffer(inIdx)!!
-                        val n = ex.readSampleData(buf, 0)
+                        val n = rd.read(ex)
                         if (n < 0 || ex.sampleTime > endUs + 200_000) {
                             codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
+                            rd.put(codec.getInputBuffer(inIdx)!!)
                             codec.queueInputBuffer(inIdx, 0, n, ex.sampleTime, 0)
                             ex.advance()
                         }

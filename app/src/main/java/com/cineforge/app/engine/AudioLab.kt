@@ -40,15 +40,14 @@ object AudioLab {
             var pos = 0.0          // output position in input-sample units
             var prevL = 0f; var prevR = 0f; var inIdx = 0L
             val info = MediaCodec.BufferInfo()
-            var inDone = false; var outDone = false
+            var inDone = false; var outDone = false; val rd = SampleReader()
             while (!outDone && n < cap) {
                 if (!inDone) {
                     val i = dec.dequeueInputBuffer(5_000)
                     if (i >= 0) {
-                        val b = dec.getInputBuffer(i)!!
-                        val sz = ex.readSampleData(b, 0)
+                        val sz = rd.read(ex)
                         if (sz < 0 || ex.sampleTime - 100_000 > toUs) { dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
-                        else { dec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
+                        else { rd.put(dec.getInputBuffer(i)!!); dec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0); ex.advance() }
                     }
                 }
                 val o = dec.dequeueOutputBuffer(info, 5_000)

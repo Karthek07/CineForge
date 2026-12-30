@@ -68,6 +68,7 @@ object Waveform {
             codec.start()
             val info = MediaCodec.BufferInfo()
             var inputDone = false
+            val rd = com.cineforge.app.engine.SampleReader()
             var frameIndex = 0L
             val deadline = System.currentTimeMillis() + 60_000
             var alive = System.currentTimeMillis(); var whole = false
@@ -75,12 +76,12 @@ object Waveform {
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(5_000)
                     if (inIdx >= 0) {
-                        val buf = codec.getInputBuffer(inIdx)!!
-                        val size = extractor.readSampleData(buf, 0)
+                        val size = rd.read(extractor)
                         if (size < 0) {
                             codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
+                            rd.put(codec.getInputBuffer(inIdx)!!)
                             codec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, 0)
                             extractor.advance()
                         }

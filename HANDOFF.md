@@ -811,3 +811,7 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 - Owner's report (9.11.0, S25 Ultra, Android 17): SIGSEGV in thread "drishti_gl_runn" of dl-MlkitSubjectSegmentation, 4 s after opening a 4K59 HDR clip. Same crash as v9.1.3; the NativeGuard switch can miss it, because Google's GPU thread can still be busy after its call has returned (marker already gone).
 - `play-services-mlkit-subject-segmentation` is out of the app. `Salient` (AiModels.kt, U2-Net small, Apache-2.0, 4.6 MB, fetched by CI) finds the subject in ONNX Runtime; `AiMasks.subjects` splits it into parts. Everything after it (matting for people, MobileSAM outline) is as before. `Select.subject` no longer takes a band of houses/hills for the subject when somebody stands in front.
 - Test: `SelectTest#mainSubject`.
+
+## v9.11.2 (versionCode 122): second native crash fixed (decoder memory)
+- Found by the emulator (SIGSEGV in NuMediaExtractor::readSampleData): samples were read straight into a decoder's input buffer; when that decoder fails or is taken away in that moment, its memory is gone. All six places now use `engine/SampleReader` (own memory first, then a quick copy). Never pass `codec.getInputBuffer(i)` to an extractor.
+- Tests: `DecodeTest#damagedVideos` (four threads reading damaged files), `PanelTest#subjectLive`.

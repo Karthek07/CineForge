@@ -250,6 +250,8 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         outputEos = false
     }
 
+    private val rd = SampleReader()
+
     private fun feed() {
         if (inputEos) return
         val i = codec.dequeueInputBuffer(0)
@@ -257,11 +259,12 @@ private class VideoSource(context: Context, uri: Uri, fps: Float) : OverlaySourc
         val buf = codec.getInputBuffer(i) ?: return
         fed = true
         config.removeFirstOrNull()?.let { c -> buf.clear(); buf.put(c.duplicate()); codec.queueInputBuffer(i, 0, c.remaining(), 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG); return }
-        val n = ex.readSampleData(buf, 0)
+        val n = rd.read(ex)
         if (n < 0) {
             codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             inputEos = true
         } else {
+            rd.put(codec.getInputBuffer(i) ?: return)
             codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
             ex.advance()
         }
