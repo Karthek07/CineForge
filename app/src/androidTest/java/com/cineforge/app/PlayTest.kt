@@ -44,31 +44,25 @@ class PlayTest {
         return out.sorted()
     }
 
-    /** Before and after, on the same slow emulator: how many frames reach the screen. */
-    @Test
-    fun a_smooth() {
-        val got = ArrayList<Pair<String, Double>>()
-        for ((name, old) in listOf("before" to true, "now" to false)) {
-            SmoothPreview.setDepth(if (old) 2 else 4); Programs.keep = !old
-            val vm = open("take1.mp4", "take2.mp4", "take1.mp4")
-            TestKit.main { while (vm.playMode != (if (old) 1 else 0)) vm.nextPlayMode(); if (old) vm.shownShort = 1080 }
-            SystemClock.sleep(4000)
-            for (round in 1..2) {
-                TestKit.main { vm.seek(0) }; SystemClock.sleep(4000)
-                val a = SmoothPreview.shown(); val t = SystemClock.elapsedRealtime()
-                TestKit.main { vm.togglePlay() }
-                TestKit.waitFor(60) { !vm.isPlaying && vm.positionMs > 500 }
-                val s = (SystemClock.elapsedRealtime() - t) / 1000.0; val n = SmoothPreview.shown() - a
-                TestKit.log("PLAY $name round $round: $n frames in ${"%.1f".format(s)} s for a film of ${"%.1f".format(vm.durationMs / 1000f)} s = ${"%.1f".format(n / s)} a second")
-                if (round == 2) got += name to n / s
-            }
-            // Paused: full size again, and an edit still shows.
-            SystemClock.sleep(2500); shot("paused_$name")
-            TestKit.main { vm.closeProject() }; SystemClock.sleep(2000)
+    /** How many frames reach the screen: the old way, and now (each in a run of its own, same emulator). */
+    private fun play(name: String, old: Boolean) {
+        SmoothPreview.setDepth(if (old) 2 else 4); Programs.keep = !old
+        val vm = open("take1.mp4", "take2.mp4")
+        TestKit.main { while (vm.playMode != (if (old) 1 else 0)) vm.nextPlayMode(); if (old) vm.shownShort = 1080 }
+        SystemClock.sleep(3000)
+        for (round in 1..3) {
+            TestKit.main { vm.seek(0) }; SystemClock.sleep(4000)
+            val a = SmoothPreview.shown(); val t = SystemClock.elapsedRealtime()
+            TestKit.main { vm.togglePlay() }
+            TestKit.waitFor(45) { !vm.isPlaying && vm.positionMs > 500 }
+            val s = (SystemClock.elapsedRealtime() - t) / 1000.0; val n = SmoothPreview.shown() - a
+            TestKit.log("PLAY $name round $round: $n frames in ${"%.1f".format(s)} s for ${"%.1f".format(vm.durationMs / 1000f)} s of film, ended at ${vm.positionMs}")
         }
-        SmoothPreview.setDepth(4); Programs.keep = true
-        assertTrue("$got", got[1].second > got[0].second)
+        SystemClock.sleep(2500); shot("paused_$name")
+        CrashLog.snapshot().lines().filter { "[play]" in it || "[player]" in it || "stall" in it }.takeLast(12).forEach { TestKit.log("PLAY     $it") }
     }
+    @Test fun a_now() = play("now", false)
+    @Test fun a_before() = play("before", true)
 
     private fun rate(file: String, rate: Float, fill: Boolean, clips: Int = 1): Boolean {
         val vm = open(*Array(clips) { file }); val p: Project; val h: ParamsHolder

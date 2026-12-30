@@ -96,6 +96,7 @@ jobs:
             adb logcat -v brief -s AmaruduTest:I AndroidRuntime:E &
             ./gradlew connectedDebugAndroidTest -Pemu --stacktrace ${{ github.event.inputs.only != '' && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', github.event.inputs.only) || '' }} || echo "TESTS_FAILED" > failed.txt
             adb pull /sdcard/Android/data/com.cineforge.app/files/testout testout || true
+            grep -E "F/libc|F/DEBUG|am_crash|am_anr|ANR in|lowmemorykiller|has died|OutOfMemory|GL_OUT_OF" logcat.txt | grep -iE "cineforge|libc|DEBUG|lowmem|memory" | tail -70 | cut -c1-230 || true
             pkill -f "[a]db logcat" || true
 
       - name: Publish results to the device-results branch
