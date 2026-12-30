@@ -193,7 +193,12 @@ class PanelTest {
         TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }; TestKit.waitFor(60) { vm.lutAdding == null }; check(items().size == 4, "adding it again changes nothing (${items().size})")
         // On the screen.
         sh("am force-stop com.google.android.apps.nexuslauncher"); TestKit.main { vm.testTool = "FILTERS" }; SystemClock.sleep(3500)
-        TestKit.show(screen(), "luts_1", 340); check(tap("Test Negative"), "pack tab"); check(tap("Full Negative"), "LUT card"); SystemClock.sleep(4000); TestKit.show(screen(), "luts_2", 340)
+        TestKit.show(screen(), "luts_1", 340); check(tap("Test Negative"), "pack tab"); 
+        // Brightness of the picture's top left (a light wall; dark as a negative).
+        fun wall(): Int { val b = screen(); var t = 0; var n = 0; for (y in (b.height * 0.20f).toInt()..(b.height * 0.24f).toInt() step 6) for (x in (b.width * 0.05f).toInt()..(b.width * 0.15f).toInt() step 6) { val c = b.copy(Bitmap.Config.ARGB_8888, false).getPixel(x, y); t += (c shr 8) and 255; n++; if (n > 60) return t / n }; return t / n.coerceAtLeast(1) }
+        fun shows(what: String, dark: Boolean) { val t0 = SystemClock.elapsedRealtime(); var w = wall(); while ((w < 110) != dark && SystemClock.elapsedRealtime() - t0 < 90_000) { SystemClock.sleep(1500); w = wall() }; check((w < 110) == dark, "$what shows in the preview after ${(SystemClock.elapsedRealtime() - t0) / 1000} s ($w)") }
+        shows("the bare picture", false); check(tap("Full Negative"), "LUT card"); shows("the LUT", true); TestKit.show(screen(), "luts_2", 340)
+        tap("None"); shows("None", false); tap("Test Warm & Cool"); tap("Warm 10"); SystemClock.sleep(6000); TestKit.show(screen(), "luts_3", 340); tap("Test Negative"); tap("Full Negative"); shows("the LUT again", true)
         val id = items().first { it.name == "Full Negative" }.id; check(vm.project!!.grade.lutId == id, "it is on")
         TestKit.main { vm.testTool = "" }
         // In the exported film: a negative of the film without it.
@@ -208,12 +213,13 @@ class PanelTest {
         // Backup to a phone that never saw this LUT.
         TestKit.main { vm.eachGrade { it.copy(lutId = id) } }; val p = vm.project!!; val back = java.io.File(ctx.cacheDir, "luts_back.zip")
         back.outputStream().use { com.cineforge.app.engine.Backup.write(ctx, listOf(p), false, it, {}) { false } }
+        TestKit.main { vm.closeProject() }; SystemClock.sleep(3000)
         java.io.File(ctx.filesDir, "luts").deleteRecursively(); TestKit.main { com.cineforge.app.engine.MyLuts.init(ctx) }; check(items().isEmpty() && com.cineforge.app.engine.MyLuts.load(id, false) == null, "phone without it")
         var got: Project? = null; back.inputStream().use { com.cineforge.app.engine.Backup.read(ctx, it, back.length(), {}, { false }) { x, _ -> got = x } }
-        check(got?.grade?.lutId == id && com.cineforge.app.engine.MyLuts.load(id, false)?.size == 33, "the backup brings the LUT")
+        check(got?.grade?.lutId == id && java.io.File(ctx.filesDir, "luts/$id").isFile && com.cineforge.app.engine.MyLuts.load(id, false)?.size == 33 && com.cineforge.app.engine.MyLuts.item(id)?.name == "Full Negative", "the backup brings the LUT")
         // Taking a pack out keeps what a film still uses.
         TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }; TestKit.waitFor(60) { vm.lutAdding == null && items().size == 4 }
-        val warm = items().first { it.name == "Warm 1" }.id
+        val warm = items().first { it.name == "Warm 1" }.id; com.cineforge.app.model.ProjectStore(ctx).save(got!!)
         TestKit.main { vm.removeLutPack("Test Negative"); }; TestKit.waitFor(20) { items().size == 3 }; TestKit.main { vm.removeLutPack("Test Warm & Cool") }; TestKit.waitFor(20) { items().isEmpty() }; SystemClock.sleep(1000)
         check(items().isEmpty() && java.io.File(ctx.filesDir, "luts/$id").isFile && !java.io.File(ctx.filesDir, "luts/$warm").isFile, "packs taken out, the LUT in use kept")
         org.junit.Assert.assertTrue("$problems", problems.isEmpty())

@@ -40,6 +40,7 @@ object MyLuts {
 
     fun init(ctx: Context) {
         dir = File(ctx.filesDir, "luts").apply { mkdirs() }
+        synchronized(ready) { ready.clear() }; names.clear()
         items = runCatching { json.decodeFromString(ListSerializer(Item.serializer()), File(dir, "index.json").readText()) }.getOrDefault(emptyList()).filter { File(dir, it.id).isFile }
     }
 

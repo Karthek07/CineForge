@@ -557,17 +557,17 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             (LutLibrary.def(p.lutId)?.name ?: vm.lutName)?.let { Pill(it, true) {} }
             if (p.look != 0) LOOKS.firstOrNull { it.id == p.look }?.let { Pill(it.name, true) {} }
         }
-        if (lutActive) {
-            ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }, default = 1f) {
-                vm.update(vm.params.copy(lutAmount = it))
-            }
-        }
+        val strength = @Composable { ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }, default = 1f) { vm.update(vm.params.copy(lutAmount = it)) } }
+        // One of the owner's LUTs: its slider is under the row, so the row stays where it is while trying them.
+        val mine = p.lutId?.let { com.cineforge.app.engine.MyLuts.isMine(it) } == true
+        if (lutActive && !mine) strength()
         if (p.look != 0) {
             ValueSlider("Look strength", plainPct(p.lookAmount), p.lookAmount, 0f..1f, trailing = { KeyControls(vm, "lookAmount") }, default = 1f) {
                 vm.update(vm.params.copy(lookAmount = it))
             }
         }
         MyLutsSection(vm, thumb, none, noFilter)
+        if (mine) strength()
         // Camera Log → Rec.709 (technical input conversion, applied first)
         SectionLabel("Camera Log", "Shot in Log? Convert it to normal colour first.")
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
