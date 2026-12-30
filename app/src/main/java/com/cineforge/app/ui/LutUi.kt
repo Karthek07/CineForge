@@ -48,7 +48,7 @@ fun rememberLutThumb(thumb: ImageBitmap?, lutId: String?): ImageBitmap? {
     LaunchedEffect(key) {
         if (img != null) return@LaunchedEffect
         img = withContext(Dispatchers.Default) {
-            val lut = LutLibrary.get(lutId) ?: return@withContext thumb
+            val lut = (if (com.cineforge.app.engine.MyLuts.isMine(lutId)) com.cineforge.app.engine.MyLuts.load(lutId, keep = false) else LutLibrary.get(lutId)) ?: return@withContext thumb
             val src = thumb.asAndroidBitmap().let { if (it.config == Bitmap.Config.HARDWARE) it.copy(Bitmap.Config.ARGB_8888, false) else it }
             // Small is plenty for a 66 dp card.
             val s = 132f / maxOf(src.width, src.height)

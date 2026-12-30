@@ -29,11 +29,11 @@ class CubeLut(val size: Int, val data: FloatArray) {
                             throw IllegalArgumentException("1D LUTs are not supported. Please use a 3D .cube LUT.")
                         first.isDigit() || first == '-' || first == '.' -> {
                             val target = data ?: throw IllegalArgumentException("Missing LUT_3D_SIZE header.")
-                            val parts = line.split(Regex("\\s+"))
-                            if (parts.size >= 3 && index + 2 < target.size) {
-                                target[index++] = parts[0].toFloat()
-                                target[index++] = parts[1].toFloat()
-                                target[index++] = parts[2].toFloat()
+                            val t = java.util.StringTokenizer(line)
+                            if (t.countTokens() >= 3 && index + 2 < target.size) {
+                                target[index++] = t.nextToken().toFloat()
+                                target[index++] = t.nextToken().toFloat()
+                                target[index++] = t.nextToken().toFloat()
                             }
                         }
                         else -> Unit // TITLE, DOMAIN_MIN/MAX and other keywords

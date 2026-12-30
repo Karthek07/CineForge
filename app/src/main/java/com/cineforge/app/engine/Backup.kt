@@ -34,7 +34,7 @@ object Backup {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val content = Regex("content://[^|\"\\s]+")
     /** Sidecars stored in the project by bare file name. */
-    private val byName = listOf("tracks", "stab")
+    private val byName = listOf("tracks", "stab", "luts")
 
     private fun map(e: JsonElement, f: (String) -> String): JsonElement = when (e) {
         is JsonObject -> JsonObject(e.mapValues { map(it.value, f) })

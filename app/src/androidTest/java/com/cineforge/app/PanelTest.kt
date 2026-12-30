@@ -161,4 +161,61 @@ class PanelTest {
         TestKit.main { vm.testTool = "" }
         org.junit.Assert.assertTrue("not cleared: $bad", bad.isEmpty())
     }
+
+    /** The owner's own LUTs: a whole .zip pack goes in, is listed by pack, really changes the film, travels with a backup, and can be taken out. */
+    @Test
+    fun myLuts() {
+        sh("settings put global hide_error_dialogs 1"); val ctx = TestKit.ctx; val problems = ArrayList<String>()
+        fun check(ok: Boolean, what: String) { TestKit.log("LUTS ${if (ok) "ok  " else "WRONG"} $what"); if (!ok) problems += what }
+        java.io.File(ctx.filesDir, "luts").deleteRecursively()
+        // A pack built like the ones people download (three folders, other files between them).
+        fun cube(n: Int, f: (Float, Float, Float) -> Triple<Float, Float, Float>) = buildString {
+            append("# made for the test\nTITLE \"x\"\nLUT_3D_SIZE $n\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n\n")
+            for (b in 0 until n) for (g in 0 until n) for (r in 0 until n) { val (x, y, z) = f(r / (n - 1f), g / (n - 1f), b / (n - 1f)); append("%.6f %.6f %.6f\n".format(java.util.Locale.US, x, y, z)) }
+        }
+        val zip = java.io.File(ctx.cacheDir, "Test_All_LUTs.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { z ->
+            fun put(n: String, t: String) { z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(t.toByteArray()); z.closeEntry() }
+            for (i in listOf(1, 10, 2)) put("Test_All_LUTs/Test Warm & Cool LUTs/For Other Programs/Cube Files/Warm$i.cube", cube(17) { r, g, b -> Triple(minOf(1f, r + i * 0.03f), g, b * (1f - i * 0.05f)) })
+            put("Test_All_LUTs/Test Warm & Cool LUTs/For Lightroom/XMP Files/Warm1.xmp", "<x/>"); put("Test_All_LUTs/Test Negative LUTs/Read me.txt", "hello")
+            put("Test_All_LUTs/Test Negative LUTs/For Other Software/CUBE Files/Full-Negative.cube", cube(33) { r, g, b -> Triple(1 - r, 1 - g, 1 - b) })
+            put("Test_All_LUTs/Test Negative LUTs/For Other Software/CUBE Files/broken.cube", "LUT_3D_SIZE 33\n0 0 0\n"); put("__MACOSX/Test_All_LUTs/._Warm1.cube", "junk")
+        }
+        val act = ins.startActivitySync(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        lateinit var vm: EditorViewModel
+        TestKit.main { com.cineforge.app.engine.MyLuts.init(ctx); vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(TestKit.asset("person.mp4")), Project.ASPECT_16_9) }
+        TestKit.waitFor(60) { vm.project?.clips?.size == 1 }
+        fun items() = com.cineforge.app.engine.MyLuts.items
+        TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }
+        check(TestKit.waitFor(60) { vm.lutBusy == null && items().isNotEmpty() }, "added"); TestKit.log("LUTS ${items()}")
+        check(items().map { it.pack }.distinct().toSet() == setOf("Test Warm & Cool", "Test Negative"), "two packs, named by their folder")
+        check(items().filter { it.pack == "Test Warm & Cool" }.map { it.name } == listOf("Warm 1", "Warm 2", "Warm 10"), "names and order")
+        TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }; TestKit.waitFor(60) { vm.lutBusy == null }; check(items().size == 4, "adding it again changes nothing (${items().size})")
+        // On the screen.
+        sh("am force-stop com.google.android.apps.nexuslauncher"); TestKit.main { vm.testTool = "FILTERS" }; SystemClock.sleep(3500)
+        TestKit.show(screen(), "luts_1", 340); check(tap("Test Negative"), "pack tab"); check(tap("Full Negative"), "LUT card"); SystemClock.sleep(4000); TestKit.show(screen(), "luts_2", 340)
+        val id = items().first { it.name == "Full Negative" }.id; check(vm.project!!.grade.lutId == id, "it is on")
+        TestKit.main { vm.testTool = "" }
+        // In the exported film: a negative of the film without it.
+        fun export(name: String): java.io.File? { var comp: androidx.media3.transformer.Composition? = null; TestKit.main { vm.testReleasePreview(); comp = vm.testComposition(360) }
+            return try { TestKit.export(comp!!, name, sec = 600, stuckSec = 240) } catch (e: Throwable) { check(false, "export $name: ${e.message}"); null } finally { TestKit.main { vm.testRestorePreview() } } }
+        val neg = export("luts_neg"); TestKit.main { vm.eachGrade(reset = true) { it.copy(lutId = null) } }; val bare = export("luts_bare")
+        if (neg != null && bare != null) {
+            val a = TestKit.frame(android.net.Uri.fromFile(bare), 700_000, 320, 180); val b = TestKit.frame(android.net.Uri.fromFile(neg), 700_000, 320, 180); var off = 0L; var n = 0
+            for (y in 4 until a.height - 4 step 4) for (x in 4 until a.width - 4 step 4) { val p = a.getPixel(x, y); val q = b.getPixel(x, y); for (s in listOf(16, 8, 0)) { off += Math.abs(255 - ((p shr s) and 255) - ((q shr s) and 255)); n++ } }
+            check(off.toDouble() / n < 8, "the film is the exact negative (off by ${"%.1f".format(off.toDouble() / n)} of 255)")
+        }
+        // Backup to a phone that never saw this LUT.
+        TestKit.main { vm.eachGrade { it.copy(lutId = id) } }; val p = vm.project!!; val back = java.io.File(ctx.cacheDir, "luts_back.zip")
+        back.outputStream().use { com.cineforge.app.engine.Backup.write(ctx, listOf(p), false, it, {}) { false } }
+        java.io.File(ctx.filesDir, "luts").deleteRecursively(); TestKit.main { com.cineforge.app.engine.MyLuts.init(ctx) }; check(items().isEmpty() && com.cineforge.app.engine.MyLuts.load(id, false) == null, "phone without it")
+        var got: Project? = null; back.inputStream().use { com.cineforge.app.engine.Backup.read(ctx, it, back.length(), {}, { false }) { x, _ -> got = x } }
+        check(got?.grade?.lutId == id && com.cineforge.app.engine.MyLuts.load(id, false)?.size == 33, "the backup brings the LUT")
+        // Taking a pack out keeps what a film still uses.
+        TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }; TestKit.waitFor(60) { vm.lutBusy == null && items().size == 4 }
+        val warm = items().first { it.name == "Warm 1" }.id
+        TestKit.main { vm.removeLutPack("Test Negative"); }; TestKit.waitFor(20) { items().size == 3 }; TestKit.main { vm.removeLutPack("Test Warm & Cool") }; TestKit.waitFor(20) { items().isEmpty() }; SystemClock.sleep(1000)
+        check(items().isEmpty() && java.io.File(ctx.filesDir, "luts/$id").isFile && !java.io.File(ctx.filesDir, "luts/$warm").isFile, "packs taken out, the LUT in use kept")
+        org.junit.Assert.assertTrue("$problems", problems.isEmpty())
+    }
 }

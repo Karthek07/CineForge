@@ -800,3 +800,9 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 - Filters: None first in Real film, Shutterstock and Film LUTs; takes off a film look, the phone's look and an imported .cube and puts the strength back. Presets and Templates have a None card first; the template in use has a white frame.
 - Templates: `noTemplate(whole)` / `hasTemplate(whole)` follow "This clip" / "Whole video". Auto Grade keeps the colours from before (`marked`) and None (`clearAutoGrade`) brings them back.
 - Test: `PanelTest#nones0..2` (a third of the tools each) opens every tool with everything on, presses None and checks the values.
+
+## v9.11.0 (versionCode 120): My LUTs (whole packs from the phone)
+- Filters → **My LUTs** (`MyLutsSection`, `engine/MyLuts.kt`, `engine/LutPack.kt`): add .cube files or a whole .zip pack (folders, other files and zips inside are fine); one tab per pack (named by its folder), None first, remove a pack. Kept in filesDir/luts/<id> (16-bit, id = hash of the colours, so projects find the same LUT on any phone), list in index.json. Backups carry the ones a project uses. Replaces "Import .cube" (old projects keep their file until removed).
+- The owner's ON1 pack (100 LUTs, ON1 + Lutify.me, their copyright) is NOT in the repo: this repo and its releases are public. He adds the zip on the phone. Do not commit third-party LUT files. The 13 Shutterstock LUTs (v5.0) were bundled when the repo was private and are still in assets/luts: decide with the owner.
+- `CubeLut.parse` is much faster (no regex per line).
+- Test: `PanelTest#myLuts` (made-up pack: import, names, on screen, exact result in an export, backup, removal).

@@ -547,9 +547,6 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
     val p = vm.params
-    val lutPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.loadLut(uri)
-    }
     val lutActive = p.lutId != null || vm.lutName != null
     val none = !lutActive && p.look == 0
     val noFilter = { vm.eachGrade(reset = true, dropCube = true) { it.copy(look = 0, lookAmount = 1f, lutId = null, lutAmount = 1f) } }
@@ -570,6 +567,7 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
                 vm.update(vm.params.copy(lookAmount = it))
             }
         }
+        MyLutsSection(vm, thumb, none, noFilter)
         // Camera Log → Rec.709 (technical input conversion, applied first)
         SectionLabel("Camera Log", "Shot in Log? Convert it to normal colour first.")
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -613,9 +611,8 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
         SectionLabel("Film LUTs", null)
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { LutThumbCard(null, "None", thumb, selected = none) { noFilter() } }
-            item {
-                LutCard(vm.lutName) { if (vm.lutName == null) lutPicker.launch(arrayOf("*/*")) else vm.removeLut() }
-            }
+            // A .cube that an older version put on this project; new ones go to My LUTs.
+            if (vm.lutName != null) item { LutCard(vm.lutName) { vm.removeLut() } }
             items(LutLibrary.FILM_LUTS) { d ->
                 LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
                     vm.eachGrade { it.copy(lutId = d.id, lutAmount = if (it.lutId == null) 0.7f else it.lutAmount) }
@@ -673,6 +670,35 @@ private fun LookCard(look: Look, thumb: ImageBitmap?, selected: Boolean, onClick
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier.padding(top = 5.dp),
         )
+    }
+}
+
+/** The owner's own LUTs: added once from .cube files or .zip packs, then in every project. One tab per pack. */
+@Composable
+private fun MyLutsSection(vm: EditorViewModel, thumb: ImageBitmap?, none: Boolean, noFilter: () -> Unit) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.addLuts(it) }
+    val all = com.cineforge.app.engine.MyLuts.items; val p = vm.params
+    val packs = remember(all) { all.map { it.pack }.distinct() }
+    val pack = vm.lutPack?.takeIf { it in packs } ?: all.firstOrNull { it.id == p.lutId }?.pack ?: packs.firstOrNull()
+    var sure by remember(pack) { mutableStateOf(false) }
+    SectionLabel("My LUTs", if (all.isEmpty()) "Add your own: .cube files, or a whole .zip pack at once." else null)
+    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Pill(vm.lutBusy ?: "+ Add LUTs", vm.lutBusy != null) { if (vm.lutBusy == null) picker.launch(arrayOf("*/*")) } }
+        items(packs) { n -> Pill(n, n == pack) { vm.lutPack = n } }
+    }
+    if (pack == null) return
+    val here = remember(all, pack) { all.filter { it.pack == pack } }
+    Spacer(Modifier.height(10.dp))
+    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), state = remember(pack) { androidx.compose.foundation.lazy.LazyListState((here.indexOfFirst { it.id == p.lutId }).coerceAtLeast(0)) }) {
+        item { LutThumbCard(null, "None", thumb, selected = none) { noFilter() } }
+        items(here) { d ->
+            LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) { vm.eachGrade { it.copy(lutId = d.id, lutAmount = if (it.lutId == null) 1f else it.lutAmount) } }
+        }
+        item {
+            Box(Modifier.height(66.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                Pill(if (sure) "Tap again to remove" else "Remove this pack", false) { if (sure) vm.removeLutPack(pack) else sure = true }
+            }
+        }
     }
 }
 

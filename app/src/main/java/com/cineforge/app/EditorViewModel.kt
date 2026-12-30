@@ -160,6 +160,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // A live AI mask (videos) finished in the background: show it on the paused frame.
         holder.onLiveMask = { viewModelScope.launch(Dispatchers.Main) { redraw() } }
         LutLibrary.assets = app.assets
+        com.cineforge.app.engine.MyLuts.init(app)
         LutLibrary.onLoadError = { name, why -> viewModelScope.launch(Dispatchers.Main) { message = "Couldn't load the LUT \"$name\": $why. Please share the report." } }
     }
 
@@ -3145,23 +3146,37 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val lutName: String? get() = project?.lutName
 
-    fun loadLut(uri: Uri) {
+    /** Adding the owner's own LUTs: what is happening now. */
+    var lutBusy by mutableStateOf<String?>(null)
+        private set
+    /** The pack the Filters panel shows. */
+    var lutPack by mutableStateOf<String?>(null)
+
+    /** Adds .cube files or whole .zip packs to "My LUTs" (kept on this phone, ready in every project). */
+    fun addLuts(uris: List<Uri>) {
+        if (uris.isEmpty() || lutBusy != null) return
+        lutBusy = "Opening…"
         viewModelScope.launch {
             try {
-                persist(uri)
-                val lut = withContext(Dispatchers.IO) {
-                    ctx.contentResolver.openInputStream(uri)?.use { CubeLut.parse(it) }
-                        ?: throw IllegalArgumentException("Couldn't open the file.")
+                val r = withContext(Dispatchers.IO) { com.cineforge.app.engine.MyLuts.add(ctx, uris) { i, n -> lutBusy = "Adding $i of $n…" } }
+                CrashLog.log("lut-import", "${uris.size} file(s): ${r.count} new in ${r.packs}, ${r.had} already here, ${r.bad} unreadable")
+                (r.packs.firstOrNull() ?: r.last?.pack)?.let { lutPack = it }
+                when {
+                    r.count == 0 && r.had == 0 -> message = "No .cube LUTs could be read from that. Choose .cube files, or a .zip with .cube files inside."
+                    r.count == 0 -> note("You already have these LUTs.")
+                    // One file: put it on right away.
+                    r.count == 1 && uris.size == 1 -> { r.last?.let { l -> eachGrade { it.copy(lutId = l.id, lutAmount = if (it.lutId == null) 1f else it.lutAmount) } }; note("LUT added.") }
+                    else -> note("${r.count} LUTs added" + (if (r.packs.size > 1) " in ${r.packs.size} packs." else "."))
                 }
-                holder.lut = lut
-                holder.lutVersion = holder.lutVersion + 1
-                val p = project ?: return@launch
-                commit(p.copy(lutUri = uri.toString(), lutName = MediaProbe.displayName(ctx, uri)), rebuild = false)
-                redraw()
-            } catch (e: Exception) {
-                message = "Couldn't load that LUT: ${e.message}"
-            }
+            } catch (e: Throwable) {
+                CrashLog.error("lut-import", e); message = "Couldn't add those LUTs: ${e.message ?: e.javaClass.simpleName}"
+            } finally { lutBusy = null }
         }
+    }
+
+    fun removeLutPack(pack: String) {
+        val now = project?.let { runCatching { templateJson.encodeToString(Project.serializer(), it) }.getOrNull() }.orEmpty()
+        viewModelScope.launch { withContext(Dispatchers.IO) { com.cineforge.app.engine.MyLuts.remove(ctx, pack, now) }; if (lutPack == pack) lutPack = null }
     }
 
     fun removeLut() {

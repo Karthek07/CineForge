@@ -109,6 +109,7 @@ object LutLibrary {
     fun get(id: String?): CubeLut? {
         if (id == null) return null
         custom[id]?.let { return it }
+        if (MyLuts.isMine(id)) return MyLuts.load(id, keep = true)
         cache[id]?.let { return it }
         val d = ALL.firstOrNull { it.id == id } ?: return null
         // Bundled files are routed by list membership, never by name prefix (built-in generated
@@ -143,8 +144,9 @@ object LutLibrary {
     fun getReady(id: String?): CubeLut? {
         if (id == null) return null
         custom[id]?.let { return it }
+        if (MyLuts.isMine(id)) { MyLuts.cached(id)?.let { return it }; if (!MyLuts.exists(id)) return null }
         cache[id]?.let { return it }
-        if (ALL.none { it.id == id }) return null
+        if (!MyLuts.isMine(id) && ALL.none { it.id == id }) return null
         if (baking.add(id)) worker.execute {
             try { get(id) } finally { baking.remove(id) }
             onReady?.invoke()
@@ -157,7 +159,7 @@ object LutLibrary {
 
     fun putCustom(id: String, lut: CubeLut) { custom[id] = lut }
 
-    fun def(id: String?): Def? = ALL.firstOrNull { it.id == id }
+    fun def(id: String?): Def? = if (id != null && MyLuts.isMine(id)) MyLuts.item(id)?.let { Def(it.id, it.name, it.pack, Kind.FILM, "", 33) { c -> c } } else ALL.firstOrNull { it.id == id }
 
     fun bake(n: Int, fn: (DoubleArray) -> DoubleArray): CubeLut {
         val d = FloatArray(n * n * n * 3)
