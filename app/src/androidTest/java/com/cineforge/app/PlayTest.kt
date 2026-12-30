@@ -24,8 +24,9 @@ import kotlin.math.abs
 @RunWith(AndroidJUnit4::class)
 class PlayTest {
     private val ins = InstrumentationRegistry.getInstrumentation()
+    private var running: MainActivity? = null
     private fun open(vararg names: String): EditorViewModel {
-        val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val act = running ?: (ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity).also { running = it }
         lateinit var vm: EditorViewModel
         TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(names.map { TestKit.asset(it) }, "") }
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == names.size }); SystemClock.sleep(8000)
@@ -72,7 +73,7 @@ class PlayTest {
     private fun rate(file: String, rate: Float, fill: Boolean, clips: Int = 1): Boolean {
         val vm = open(*Array(clips) { file }); val p: Project; val h: ParamsHolder
         var comp: Composition? = null
-        TestKit.main { comp = CompositionFactory.build(vm.project!!, vm.testHolder(), 360, Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, deep = false, rate = rate, fill = fill); vm.closeProject() }
+        TestKit.main { comp = CompositionFactory.build(vm.project!!, vm.testHolder(), 360, Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, deep = false, rate = rate, fill = fill); vm.closeProject() }; SystemClock.sleep(1500)
         val f = TestKit.export(comp!!, "rate_${file.take(4)}_${rate.toInt()}_$fill$clips")
         val t = times(f); val step = 1_000_000.0 / rate
         val worst = t.zipWithNext { a, b -> abs((b - a) - step) }.maxOrNull() ?: 9e9
