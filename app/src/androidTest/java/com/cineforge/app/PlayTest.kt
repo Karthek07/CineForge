@@ -61,6 +61,20 @@ class PlayTest {
         SystemClock.sleep(2500); shot("paused_$name")
         CrashLog.snapshot().lines().filter { "[play]" in it || "[player]" in it || "stall" in it }.takeLast(12).forEach { TestKit.log("PLAY     $it") }
     }
+    /** What the machine is busy with while the preview plays: with the timeline on the screen, and with the picture alone. */
+    @Test
+    fun a_where() {
+        val vm = open("take1.mp4", "take2.mp4")
+        for ((name, full) in listOf("timeline" to false, "picture alone" to true)) {
+            TestKit.main { vm.fullPreview = full; vm.seek(0) }; SystemClock.sleep(6000)
+            val a = SmoothPreview.shown(); val t = SystemClock.elapsedRealtime()
+            TestKit.main { vm.togglePlay() }; SystemClock.sleep(6000)
+            val top = android.os.ParcelFileDescriptor.AutoCloseInputStream(ins.uiAutomation.executeShellCommand("top -H -b -n 1 -d 2 -m 16 -o %CPU,CMD,NAME")).bufferedReader().readLines()
+            TestKit.log("PLAY $name: ${SmoothPreview.shown() - a} frames in ${(SystemClock.elapsedRealtime() - t) / 1000.0} s, playing ${vm.isPlaying}")
+            top.filter { it.isNotBlank() }.take(24).forEach { TestKit.log("PLAY     $it") }
+            TestKit.main { vm.pause() }; SystemClock.sleep(2000)
+        }
+    }
     @Test fun a_now() = play("now", false)
     @Test fun a_before() = play("before", true)
 

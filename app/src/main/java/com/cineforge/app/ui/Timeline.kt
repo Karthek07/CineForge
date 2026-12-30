@@ -202,11 +202,14 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
                 if (s && !on) { on = true; vm.pause(); vm.setScrubbing(true) } else if (!s && on) { on = false; vm.setScrubbing(false) }
             }
         }
-        // While playing, follow the player's clock every display frame (120 Hz), so the timeline glides.
+        // While playing, follow the player's clock, so the timeline glides.
         LaunchedEffect(vm.isPlaying) {
+            var drawn = 0L
             while (vm.isPlaying) {
-                androidx.compose.runtime.withFrameNanos { }
-                if (scroll.isScrollInProgress || editing) continue
+                val t = androidx.compose.runtime.withFrameNanos { it }
+                // 60 times a second is smooth; more only takes drawing power away from the video.
+                if (scroll.isScrollInProgress || editing || t - drawn < 14_000_000L) continue
+                drawn = t
                 at = vm.player.currentPosition.toDouble().coerceIn(0.0, nowTotal.toDouble())
             }
         }
