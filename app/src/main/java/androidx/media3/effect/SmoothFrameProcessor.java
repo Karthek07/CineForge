@@ -66,7 +66,6 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.util.Util;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.MoreExecutors;
-import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.lang.annotation.Documented;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -78,7 +77,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
-import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 
 /**
  * A {@link VideoFrameProcessor} implementation that applies {@link GlEffect} instances using OpenGL
@@ -158,8 +156,8 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
     public static final class Builder {
       private @WorkingColorSpace int sdrWorkingColorSpace;
       @Nullable private ExecutorService executorService;
-      private @MonotonicNonNull GlObjectsProvider glObjectsProvider;
-      private GlTextureProducer.@MonotonicNonNull Listener textureOutputListener;
+      private GlObjectsProvider glObjectsProvider;
+      private GlTextureProducer.Listener textureOutputListener;
       private int textureOutputCapacity;
       private boolean enableReplayableCache;
       private boolean requireRegisteringAllInputFrames;
@@ -197,7 +195,6 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
        * <p>This setter doesn't affect the working color space for HDR output, since the working
        * color space must have a linear transfer function for HDR output.
        */
-      @CanIgnoreReturnValue
       public Builder setSdrWorkingColorSpace(@WorkingColorSpace int sdrWorkingColorSpace) {
         this.sdrWorkingColorSpace = sdrWorkingColorSpace;
         return this;
@@ -231,7 +228,6 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
        *     can be removed otherwise.
        */
       @Deprecated
-      @CanIgnoreReturnValue
       public Builder setRequireRegisteringAllInputFrames(boolean requireRegisteringAllInputFrames) {
         this.requireRegisteringAllInputFrames = requireRegisteringAllInputFrames;
         return this;
@@ -246,7 +242,6 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
        * caller's responsibility to release the {@link GlObjectsProvider} on the {@link
        * ExecutorService}'s thread.
        */
-      @CanIgnoreReturnValue
       public Builder setGlObjectsProvider(GlObjectsProvider glObjectsProvider) {
         this.glObjectsProvider = glObjectsProvider;
         return this;
@@ -265,7 +260,6 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
        *
        * @param executorService The {@link ExecutorService}.
        */
-      @CanIgnoreReturnValue
       public Builder setExecutorService(@Nullable ExecutorService executorService) {
         this.executorService = executorService;
         return this;
@@ -281,7 +275,6 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
        *
        * @param enableReplayableCache Whether to use a frame cache.
        */
-      @CanIgnoreReturnValue
       public Builder setEnableReplayableCache(boolean enableReplayableCache) {
         this.enableReplayableCache = enableReplayableCache;
         return this;
@@ -305,7 +298,6 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
        * @param textureOutputCapacity The amount of output textures that may be allocated at a time
        *     before texture output blocks. Must be greater than or equal to 1.
        */
-      @CanIgnoreReturnValue
       public Builder setTextureOutput(
           GlTextureProducer.Listener textureOutputListener,
           @IntRange(from = 1) int textureOutputCapacity) {
@@ -326,7 +318,6 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
        *
        * @deprecated This experimental method will be removed in a future release.
        */
-      @CanIgnoreReturnValue
       @Deprecated
       @ExperimentalApi // TODO: b/350497683 - Remove opt-out in future release.
       public Builder setExperimentalAdjustSurfaceTextureTransformationMatrix(
@@ -345,7 +336,6 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
        *
        * @deprecated This experimental method will be removed in a future release.
        */
-      @CanIgnoreReturnValue
       @Deprecated
       @ExperimentalApi // TODO: b/350497683 - Remove opt-out in future release.
       public Builder setExperimentalRepeatInputBitmapWithoutResampling(
@@ -501,7 +491,7 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
   private final ConditionVariable inputStreamRegisteredCondition;
   private final ConditionVariable isConfiguring;
 
-  private @MonotonicNonNull InputStreamInfo currentInputStreamInfo;
+  private InputStreamInfo currentInputStreamInfo;
 
   /**
    * The input stream that is {@linkplain #registerInputStream registered}, but the pipeline has not
@@ -524,7 +514,7 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
   private final DebugViewProvider debugViewProvider;
   @Nullable private final SmoothFrameCache frameCache;
 
-  private volatile @MonotonicNonNull FrameInfo nextInputFrameInfo;
+  private volatile FrameInfo nextInputFrameInfo;
   private volatile boolean inputStreamEnded;
   private volatile boolean released;
 
