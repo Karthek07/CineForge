@@ -300,6 +300,7 @@ private fun MaskChooser(vm: EditorViewModel, onPicked: () -> Unit) {
         run {
             Text(if (photo) "AI · ONE TAP" else "AI · FOLLOWS MOTION", fontSize = 10.sp, letterSpacing = 2.sp, color = Muted, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { NoneChip(vm.masks.isEmpty()) { onPicked(); vm.eachGrade(reset = true) { it.copy(masks = emptyList()) }; vm.selectMask(null) } }
                 item { MaskTypeCard(MaskType.SUBJECT) { onPicked(); vm.addAiMask(MaskType.SUBJECT) } }
                 item { MaskTypeCard(MaskType.OBJECT) { onPicked(); vm.addAiMask(MaskType.OBJECT) } }
                 item { MaskTypeCard(MaskType.PEOPLE) { onPicked(); vm.addAiMask(MaskType.PEOPLE) } }
@@ -622,7 +623,10 @@ fun CurvesPanel(vm: EditorViewModel) {
     val curves = vm.params.curves
     Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp)) {
         Column(Modifier.width(56.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            NoneGrade(vm) { it.copy(curves = CurveSet()) }
+            val plain = (0..3).all { curves.channel(it).isIdentity }
+            Box(Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(10.dp)).background(if (plain) White else ChipBg).clickable { vm.eachGrade(reset = true) { it.copy(curves = CurveSet()) } }, contentAlignment = Alignment.Center) {
+                Text("None", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (plain) Bg else White, maxLines = 1)
+            }
             CURVE_CHANNELS.forEachIndexed { i, (label, color) ->
                 val selected = i == ch
                 val edited = !curves.channel(i).isIdentity

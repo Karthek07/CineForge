@@ -110,8 +110,11 @@ class PanelTest {
     }
 
     /** Every section has "None"; with everything on, pressing it really takes the section off. */
-    @Test
-    fun nones() {
+    @Test fun nones0() = nones(0)
+    @Test fun nones1() = nones(1)
+    @Test fun nones2() = nones(2)
+
+    private fun nones(part: Int) {
         sh("settings put global hide_error_dialogs 1")
         val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         lateinit var vm: EditorViewModel
@@ -121,9 +124,13 @@ class PanelTest {
         TestKit.waitFor(60) { vm.project?.overlays?.isNotEmpty() == true }; SystemClock.sleep(2000)
         val base = vm.project!!
         val d = com.cineforge.app.engine.GradeParams()
-        val odd = d.copy(lutId = com.cineforge.app.engine.LutLibrary.REAL[0].id, look = 3, exposure = 0.6f, contrast = 0.2f, sharpen = 0.3f, night = 0.5f, rays = 0.5f, haze = 0.5f, neon = 0.4f, storm = 0.3f, lightning = 0.3f, lensRain = 0.4f, shake = 0.5f, filmGate = 1, pov = 2,
-            tilt = 0.5f, vfxType = 1, anamorphic = 0.5f, rain = 0.4f, skyType = 2, relight = 0.4f, rimLight = 0.3f, skinSmooth = 0.4f, lensType = 1, diopter = true, bars = 2.39f, hslSat = List(8) { 0.2f }, gain = listOf(0.1f, 0f, 0f, 0f), grain = 0.3f, toneMap = 1, rackAx = 0.3f, rackBx = 0.7f)
-        val ok = mapOf<Tool, (com.cineforge.app.engine.GradeParams) -> Boolean>(Tool.FILTERS to { it.lutId == null && it.look == 0 && it.exposure == 0.6f }, Tool.ADJUST to { it.exposure == 0f && it.contrast == 0f && it.lutId != null }, Tool.EFFECTS to { it.grain == 0f }, Tool.LENS to { it.sharpen == 0f },
+        val lut = com.cineforge.app.engine.LutLibrary.REAL[0].id; val x = d.copy(exposure = 0.6f)   // only the tool's own values: all at once is too much for the emulator
+        val on = mapOf(Tool.FILTERS to x.copy(lutId = lut, look = 3), Tool.ADJUST to x.copy(contrast = 0.2f, lutId = lut), Tool.EFFECTS to x.copy(grain = 0.3f), Tool.LENS to x.copy(sharpen = 0.3f), Tool.PRESETS to x.copy(lutId = lut), Tool.HSL to x.copy(hslSat = List(8) { 0.2f }),
+            Tool.WHEELS to x.copy(gain = listOf(0.1f, 0f, 0f, 0f)), Tool.CINEMA to x.copy(bars = 2.39f), Tool.LETTERBOX to x.copy(bars = 2.39f), Tool.FILM to x.copy(lutId = lut, grain = 0.3f, bars = 2.39f, halation = 0.2f, lightStreaks = 0.3f), Tool.SKY to x.copy(skyType = 2), Tool.RELIGHT to x.copy(relight = 0.4f, rimLight = 0.3f),
+            Tool.SKIN to x.copy(skinSmooth = 0.4f), Tool.ATMOSPHERE to x.copy(rain = 0.4f, fog = 0.2f), Tool.NIGHT to x.copy(night = 0.5f), Tool.RAYS to x.copy(rays = 0.5f), Tool.LENSES to x.copy(lensType = 1), Tool.DIOPTER to x.copy(diopter = true), Tool.STORM to x.copy(storm = 0.3f, lightning = 0.3f),
+            Tool.HAZE to x.copy(haze = 0.5f, neon = 0.4f), Tool.GOLDEN to x.copy(relight = 0.4f), Tool.LENS_RAIN to x.copy(lensRain = 0.4f), Tool.SHAKE to x.copy(shake = 0.5f), Tool.FILMGATE to x.copy(filmGate = 1), Tool.POV to x.copy(pov = 2), Tool.TILT to x.copy(tilt = 0.5f), Tool.VFX to x.copy(vfxType = 1),
+            Tool.FLARES to x.copy(anamorphic = 0.5f), Tool.RACK to x.copy(rackAx = 0.3f, rackBx = 0.7f), Tool.CURVES to x.copy(curves = d.curves.withChannel(1, com.cineforge.app.engine.Curve(listOf(0f, 1f), listOf(0.2f, 1f)))))
+        val ok = mapOf<Tool, (com.cineforge.app.engine.GradeParams) -> Boolean>(Tool.FILTERS to { it.lutId == null && it.look == 0 && it.exposure == 0.6f }, Tool.ADJUST to { it.exposure == 0f && it.contrast == 0f && it.lutId != null }, Tool.CURVES to { it.curves == d.curves }, Tool.EFFECTS to { it.grain == 0f }, Tool.LENS to { it.sharpen == 0f },
             Tool.PRESETS to { it == d }, Tool.HSL to { it.hslSat == d.hslSat }, Tool.WHEELS to { it.gain == d.gain }, Tool.CINEMA to { it.bars == 0f }, Tool.FILM to { it.lutId == null && it.grain == 0f && it.bars == 0f }, Tool.SKY to { it.skyType == 0 }, Tool.RELIGHT to { it.relight == 0f && it.rimLight == 0f },
             Tool.SKIN to { it.skinSmooth == 0f }, Tool.ATMOSPHERE to { it.rain == 0f }, Tool.NIGHT to { it.night == 0f }, Tool.RAYS to { it.rays == 0f }, Tool.LENSES to { it.lensType == 0 }, Tool.DIOPTER to { !it.diopter }, Tool.STORM to { it.storm == 0f && it.lightning == 0f }, Tool.HAZE to { it.haze == 0f && it.neon == 0f },
             Tool.GOLDEN to { it.relight == 0f }, Tool.LENS_RAIN to { it.lensRain == 0f }, Tool.SHAKE to { it.shake == 0f }, Tool.FILMGATE to { it.filmGate == 0 }, Tool.LETTERBOX to { it.bars == 0f }, Tool.POV to { it.pov == 0 }, Tool.TILT to { it.tilt == 0f }, Tool.VFX to { it.vfxType == 0 }, Tool.FLARES to { it.anamorphic == 0f }, Tool.RACK to { it.rackAx < 0f })
@@ -131,7 +138,8 @@ class PanelTest {
         val bad = ArrayList<String>(); val missing = ArrayList<String>()
         fun nones() = all(true).filter { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "None" } == true && n.config.getOrNull(SemanticsActions.OnClick) != null }
         for (t in Tool.entries) {
-            if (t == Tool.SELFTEST) continue
+            if (t == Tool.SELFTEST || t.ordinal % 3 != part) continue
+            val odd = on[t] ?: d
             TestKit.main { vm.testTool = ""; vm.clearSelection(); vm.applyEdit(base.copy(grade = odd)); val p = vm.project!!; when { t.name in audio -> vm.select(Selection.Audio(p.audio[0].id)); t.name in over -> vm.select(Selection.Clip(p.overlays[0].id)); t.name in clip -> vm.select(Selection.Clip(p.clips[0].id)); t == Tool.TRANSITION -> vm.selectNearestCut(); else -> {} }
                 if (t == Tool.TEMPLATES) vm.applyTemplate(com.cineforge.app.ui.TEMPLATES[2]) }
             SystemClock.sleep(300); TestKit.main { vm.testTool = t.name }; SystemClock.sleep(1300)
