@@ -683,7 +683,7 @@ private fun MyLutsSection(vm: EditorViewModel, thumb: ImageBitmap?, none: Boolea
     var sure by remember(pack) { mutableStateOf(false) }
     SectionLabel("My LUTs", if (all.isEmpty()) "Add your own: .cube files, or a whole .zip pack at once." else null)
     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Pill(vm.lutBusy ?: "+ Add LUTs", vm.lutBusy != null) { if (vm.lutBusy == null) picker.launch(arrayOf("*/*")) } }
+        item { Pill(vm.lutAdding ?: "+ Add LUTs", vm.lutAdding != null) { if (vm.lutAdding == null) picker.launch(arrayOf("*/*")) } }
         items(packs) { n -> Pill(n, n == pack) { vm.lutPack = n } }
     }
     if (pack == null) return

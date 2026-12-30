@@ -187,10 +187,10 @@ class PanelTest {
         TestKit.waitFor(60) { vm.project?.clips?.size == 1 }
         fun items() = com.cineforge.app.engine.MyLuts.items
         TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }
-        check(TestKit.waitFor(60) { vm.lutBusy == null && items().isNotEmpty() }, "added"); TestKit.log("LUTS ${items()}")
+        check(TestKit.waitFor(60) { vm.lutAdding == null && items().isNotEmpty() }, "added"); TestKit.log("LUTS ${items()}")
         check(items().map { it.pack }.distinct().toSet() == setOf("Test Warm & Cool", "Test Negative"), "two packs, named by their folder")
         check(items().filter { it.pack == "Test Warm & Cool" }.map { it.name } == listOf("Warm 1", "Warm 2", "Warm 10"), "names and order")
-        TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }; TestKit.waitFor(60) { vm.lutBusy == null }; check(items().size == 4, "adding it again changes nothing (${items().size})")
+        TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }; TestKit.waitFor(60) { vm.lutAdding == null }; check(items().size == 4, "adding it again changes nothing (${items().size})")
         // On the screen.
         sh("am force-stop com.google.android.apps.nexuslauncher"); TestKit.main { vm.testTool = "FILTERS" }; SystemClock.sleep(3500)
         TestKit.show(screen(), "luts_1", 340); check(tap("Test Negative"), "pack tab"); check(tap("Full Negative"), "LUT card"); SystemClock.sleep(4000); TestKit.show(screen(), "luts_2", 340)
@@ -212,7 +212,7 @@ class PanelTest {
         var got: Project? = null; back.inputStream().use { com.cineforge.app.engine.Backup.read(ctx, it, back.length(), {}, { false }) { x, _ -> got = x } }
         check(got?.grade?.lutId == id && com.cineforge.app.engine.MyLuts.load(id, false)?.size == 33, "the backup brings the LUT")
         // Taking a pack out keeps what a film still uses.
-        TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }; TestKit.waitFor(60) { vm.lutBusy == null && items().size == 4 }
+        TestKit.main { vm.addLuts(listOf(android.net.Uri.fromFile(zip))) }; TestKit.waitFor(60) { vm.lutAdding == null && items().size == 4 }
         val warm = items().first { it.name == "Warm 1" }.id
         TestKit.main { vm.removeLutPack("Test Negative"); }; TestKit.waitFor(20) { items().size == 3 }; TestKit.main { vm.removeLutPack("Test Warm & Cool") }; TestKit.waitFor(20) { items().isEmpty() }; SystemClock.sleep(1000)
         check(items().isEmpty() && java.io.File(ctx.filesDir, "luts/$id").isFile && !java.io.File(ctx.filesDir, "luts/$warm").isFile, "packs taken out, the LUT in use kept")

@@ -3147,18 +3147,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val lutName: String? get() = project?.lutName
 
     /** Adding the owner's own LUTs: what is happening now. */
-    var lutBusy by mutableStateOf<String?>(null)
+    var lutAdding by mutableStateOf<String?>(null)
         private set
     /** The pack the Filters panel shows. */
     var lutPack by mutableStateOf<String?>(null)
 
     /** Adds .cube files or whole .zip packs to "My LUTs" (kept on this phone, ready in every project). */
     fun addLuts(uris: List<Uri>) {
-        if (uris.isEmpty() || lutBusy != null) return
-        lutBusy = "Opening…"
+        if (uris.isEmpty() || lutAdding != null) return
+        lutAdding = "Opening…"
         viewModelScope.launch {
             try {
-                val r = withContext(Dispatchers.IO) { com.cineforge.app.engine.MyLuts.add(ctx, uris) { i, n -> lutBusy = "Adding $i of $n…" } }
+                val r = withContext(Dispatchers.IO) { com.cineforge.app.engine.MyLuts.add(ctx, uris) { i, n -> lutAdding = "Adding $i of $n…" } }
                 CrashLog.log("lut-import", "${uris.size} file(s): ${r.count} new in ${r.packs}, ${r.had} already here, ${r.bad} unreadable")
                 (r.packs.firstOrNull() ?: r.last?.pack)?.let { lutPack = it }
                 when {
@@ -3170,7 +3170,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Throwable) {
                 CrashLog.error("lut-import", e); message = "Couldn't add those LUTs: ${e.message ?: e.javaClass.simpleName}"
-            } finally { lutBusy = null }
+            } finally { lutAdding = null }
         }
     }
 
