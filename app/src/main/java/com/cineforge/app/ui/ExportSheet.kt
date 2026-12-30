@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -275,7 +276,7 @@ private fun Slide(at: Float, stops: Int = 0, set: (Float) -> Unit) {
             detectTapGestures { now(f(it.x)) }
         }.pointerInput(Unit) {
             val k = 9.dp.toPx()
-            androidx.compose.foundation.gestures.detectHorizontalDragGestures { ch, _ -> ch.consume(); now(((ch.position.x - k) / (size.width - 2 * k)).coerceIn(0f, 1f)) }
+            detectHorizontalDragGestures { ch, _ -> ch.consume(); now(((ch.position.x - k) / (size.width - 2 * k)).coerceIn(0f, 1f)) }
         },
     ) {
         val k = 9.dp.toPx(); val y = size.height / 2; val x = k + at.coerceIn(0f, 1f) * (size.width - 2 * k); val w = 3.dp.toPx()
