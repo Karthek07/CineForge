@@ -422,7 +422,7 @@ internal fun ResetGrade(vm: EditorViewModel, f: (GradeParams) -> GradeParams) {
  * a tap takes the section's effect off again.
  */
 @Composable
-internal fun NonePill(on: Boolean, onNone: () -> Unit) = Pill("None", on, onNone)
+internal fun NonePill(on: Boolean, onNone: () -> Unit) = Pill("None", on) { if (!on) onNone() }
 
 /** [NonePill] for values of the look: [f] puts just this section's values back (their keyframes go too). */
 @Composable

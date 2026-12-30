@@ -113,8 +113,10 @@ class PanelTest {
     @Test fun nones0() = nones(0)
     @Test fun nones1() = nones(1)
     @Test fun nones2() = nones(2)
+    /** A few tools only, also to see them. */
+    @Test fun nonesFew() = nones(-1, listOf(Tool.ROOM, Tool.CAPTIONS, Tool.PHOTO3D, Tool.AUTOEDIT, Tool.HYPERLAPSE, Tool.ROOM, Tool.FILTERS, Tool.CURVES, Tool.WHEELS, Tool.PRESETS, Tool.TEMPLATES, Tool.CROP, Tool.MASKS))
 
-    private fun nones(part: Int) {
+    private fun nones(part: Int, few: List<Tool>? = null) {
         sh("settings put global hide_error_dialogs 1")
         val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         lateinit var vm: EditorViewModel
@@ -137,12 +139,13 @@ class PanelTest {
         val audio = setOf("AUDIO_VOLUME", "AUDIO_FADE", "AUDIO_TRIM", "AUDIO_POSITION"); val over = setOf("OVERLAY", "KEY", "SHAPE", "SCENE"); val clip = setOf("CLIP_TRIM", "CLIP_SPEED", "CLIP_VOLUME", "TRANSFORM", "STABILIZE", "REFRAME", "CROP", "KEYFRAMES")
         val bad = ArrayList<String>(); val missing = ArrayList<String>()
         fun nones() = all(true).filter { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "None" } == true && n.config.getOrNull(SemanticsActions.OnClick) != null }
-        for (t in Tool.entries) {
-            if (t == Tool.SELFTEST || t.ordinal % 3 != part) continue
+        for (t in few ?: Tool.entries.filter { it != Tool.SELFTEST && it.ordinal % 3 == part }) {
             val odd = on[t] ?: d
             TestKit.main { vm.testTool = ""; vm.clearSelection(); vm.applyEdit(base.copy(grade = odd)); val p = vm.project!!; when { t.name in audio -> vm.select(Selection.Audio(p.audio[0].id)); t.name in over -> vm.select(Selection.Clip(p.overlays[0].id)); t.name in clip -> vm.select(Selection.Clip(p.clips[0].id)); t == Tool.TRANSITION -> vm.selectNearestCut(); else -> {} }
                 if (t == Tool.TEMPLATES) vm.applyTemplate(com.cineforge.app.ui.TEMPLATES[2]) }
             SystemClock.sleep(300); TestKit.main { vm.testTool = t.name }; SystemClock.sleep(1300)
+            if (few != null) SystemClock.sleep(1500)
+            if (t == Tool.TEMPLATES) tap("OK")
             TestKit.show(screen(), "no_${t.name}", 340)
             var n = 0; val seen = HashSet<Int>()
             for (k in 0 until 6) {
