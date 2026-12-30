@@ -812,6 +812,6 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 - `play-services-mlkit-subject-segmentation` is out of the app. `Salient` (AiModels.kt, U2-Net small, Apache-2.0, 4.6 MB, fetched by CI) finds the subject in ONNX Runtime; `AiMasks.subjects` splits it into parts. Everything after it (matting for people, MobileSAM outline) is as before. `Select.subject` no longer takes a band of houses/hills for the subject when somebody stands in front.
 - Test: `SelectTest#mainSubject`.
 
-## v9.11.2 (versionCode 122): second native crash fixed (decoder memory)
-- Found by the emulator (SIGSEGV in NuMediaExtractor::readSampleData): samples were read straight into a decoder's input buffer; when that decoder fails or is taken away in that moment, its memory is gone. All six places now use `engine/SampleReader` (own memory first, then a quick copy). Never pass `codec.getInputBuffer(i)` to an extractor.
+## v9.11.2 / v9.11.3 (versionCode 123): second native crash fixed (decoder memory)
+- Found by the emulator (SIGSEGV in NuMediaExtractor::readSampleData): samples were read straight into a decoder's input buffer; when that decoder fails or is taken away in that moment, its memory is gone. All six places now use `engine/SampleReader` (own memory first, then a quick copy). Never pass `codec.getInputBuffer(i)` to an extractor. `VideoFrames.openDecoder` also asks a new decoder for a picture before anything is fed (`healthy`), so one that breaks at once fails with an error and the next one is tried.
 - Tests: `DecodeTest#damagedVideos` (four threads reading damaged files), `PanelTest#subjectLive`.

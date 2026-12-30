@@ -35,7 +35,7 @@ object VideoFrames {
         val mime = format.getString(MediaFormat.KEY_MIME)!!
         // The system's default decoder for the type may not know this profile (10 bit): ask for one that does.
         val fits = runCatching { android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).findDecoderForFormat(MediaFormat(format).apply { removeKey(MediaFormat.KEY_FRAME_RATE); removeKey(MediaFormat.KEY_ROTATION) }) }.getOrNull()
-        fun open(make: () -> MediaCodec) = make().also { c -> try { c.configure(format, surface, null, 0); c.start() } catch (e: Exception) { c.release(); throw e } }
+        fun open(make: () -> MediaCodec) = make().also { c -> try { c.configure(format, surface, null, 0); c.start(); healthy(c) } catch (e: Exception) { c.release(); throw e } }
         val first = (if (fits != null) runCatching { open { MediaCodec.createByCodecName(fits) } } else null)?.takeIf { it.isSuccess } ?: runCatching { open { MediaCodec.createDecoderByType(mime) } }
         first.getOrNull()?.let { return it }
         if (mime != MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION) throw first.exceptionOrNull()!!
@@ -52,9 +52,15 @@ object VideoFrames {
         f2.removeKey(MediaFormat.KEY_PROFILE)
         f2.removeKey(MediaFormat.KEY_LEVEL)
         val c = MediaCodec.createDecoderByType(base)
-        try { c.configure(f2, surface, null, 0); c.start() } catch (e: Exception) { c.release(); throw e }
+        try { c.configure(f2, surface, null, 0); c.start(); healthy(c) } catch (e: Exception) { c.release(); throw e }
         return c
     }
+
+    /**
+     * A decoder that can't handle the video breaks a moment after it was started, and takes the memory it handed out with
+     * it. Asking it for a picture first brings that out as an ordinary error (then another decoder is tried).
+     */
+    private fun healthy(c: MediaCodec) { c.dequeueOutputBuffer(MediaCodec.BufferInfo(), 20_000) }
 
     class Cancelled : Exception()
 
