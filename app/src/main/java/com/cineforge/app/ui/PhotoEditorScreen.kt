@@ -206,7 +206,7 @@ fun PhotoEditorScreen(vm: EditorViewModel) {
                     val opened = remember(t, vm.project?.id) { vm.project }
                     val reset: () -> Unit = { resetTool(vm, t, opened) }
                     val done = { tool = null }
-                    when (t) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalToolBack provides ToolBack(vm.project?.copy(updatedAt = 0L) != opened?.copy(updatedAt = 0L), reset)) { when (t) {
                         Tool.FILTERS -> PanelShell("Film & LUTs", reset, done) { FiltersPanel(vm, thumb) }
                         Tool.PRESETS -> PanelShell("Presets", reset, done) { PresetsPanel(vm, thumb) }
                         Tool.ADJUST -> PanelShell("Light", reset, done) { ParamStrip(vm, ADJUST_PARAMS) }
@@ -285,6 +285,10 @@ private fun PhotoLooksPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             TEMPLATE_CATEGORIES.forEach { c -> Pill(c.replace(" grades", "").replace(" scenes", ""), cat == c) { cat = c } }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.width(104.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg).clickable { resetTool(vm, Tool.PRESETS) }) {
+                Box(Modifier.fillMaxWidth().height(92.dp).background(Color(0xFF1A1A1A))) { if (thumb != null) Image(thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                Text("None", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = White, maxLines = 1, modifier = Modifier.padding(start = 9.dp, end = 9.dp, top = 7.dp, bottom = 9.dp))
+            }
             TEMPLATES.filter { it.category == cat }.forEach { t ->
                 Column(Modifier.width(132.dp).clip(RoundedCornerShape(14.dp)).background(ChipBg).clickable { vm.applyPhotoLook(t.grade) }) {
                     val img = rememberLutThumb(thumb, t.grade.lutId)
@@ -302,10 +306,11 @@ private fun PhotoLooksPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
 
 @Composable
 private fun PhotoBarsPanel(vm: EditorViewModel) {
-    val bars = listOf(0f to "Off", 1.85f to "1.85", 2.0f to "2.00", 2.39f to "2.39", 2.76f to "2.76")
+    val bars = listOf(1.85f to "1.85", 2.0f to "2.00", 2.39f to "2.39", 2.76f to "2.76")
     Column(Modifier.fillMaxSize().padding(top = 14.dp, start = 18.dp, end = 18.dp)) {
         Text("Letterbox the photo like a film frame.", fontSize = 12.sp, color = Muted)
         Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NoneGrade(vm) { it.copy(bars = 0f) }
             bars.forEach { (v, l) -> Pill(l, vm.params.bars == v) { vm.update(vm.params.copy(bars = v)) } }
         }
     }

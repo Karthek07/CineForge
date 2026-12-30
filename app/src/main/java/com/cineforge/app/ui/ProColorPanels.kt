@@ -51,7 +51,8 @@ fun ScopesPanel(vm: EditorViewModel) {
     DisposableEffect(Unit) { onDispose { vm.endCompare() } }
     Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ScopeMode.entries.forEach { m -> Pill(m.label, vm.scopeMode == m) { vm.pickScope(m) } }
+            NonePill(vm.scopeMode == ScopeMode.OFF && !vm.falseColor) { vm.pickScope(ScopeMode.OFF); if (vm.falseColor) vm.setFalseColour(false) }
+            ScopeMode.entries.filter { it != ScopeMode.OFF }.forEach { m -> Pill(m.label, vm.scopeMode == m) { vm.pickScope(m) } }
             Pill("False colour", vm.falseColor) { vm.setFalseColour(!vm.falseColor) }
         }
         Text(
@@ -68,7 +69,7 @@ fun ScopesPanel(vm: EditorViewModel) {
 
         Text("Compare", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Off", vm.compare == 0) { vm.setCompareMode(0) }
+            NonePill(vm.compare == 0) { vm.setCompareMode(0) }
             Pill("Before / after", vm.compare == 1) { vm.setCompareMode(1) }
             Pill("Still / now", vm.compare == 2) { vm.setCompareMode(2) }
         }
@@ -170,8 +171,7 @@ fun PrimariesPanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Text("Colour management", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { it.copy(toneMap = 0) }
-            Pill("Standard", p.toneMap == 0) { vm.update(vm.params.copy(toneMap = 0)) }
+            NoneGrade(vm) { it.copy(toneMap = 0) }
             Pill("ACES filmic", p.toneMap == 1) { vm.update(vm.params.copy(toneMap = 1)) }
             Pill("Film roll-off", p.toneMap == 2) { vm.update(vm.params.copy(toneMap = 2)) }
         }
@@ -186,6 +186,7 @@ fun PrimariesPanel(vm: EditorViewModel) {
 
         Text("Printer lights", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            NoneGrade(vm) { it.copy(printer = GradeParams().printer) }
             listOf("R", "G", "B", "Density").forEachIndexed { i, n ->
                 val shown = if (i < 3) p.printer[i] else (p.printer.sum() / 3f)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -203,7 +204,7 @@ fun PrimariesPanel(vm: EditorViewModel) {
 
         Text("Hue curves", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 18.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { val d = GradeParams(); when (hueTab) { 0 -> it.copy(hslHue = d.hslHue); 1 -> it.copy(hslSat = d.hslSat); else -> it.copy(hslLum = d.hslLum) } }
+            NoneGrade(vm) { val d = GradeParams(); when (hueTab) { 0 -> it.copy(hslHue = d.hslHue); 1 -> it.copy(hslSat = d.hslSat); else -> it.copy(hslLum = d.hslLum) } }
             Pill("Hue vs hue", hueTab == 0) { hueTab = 0 }
             Pill("Hue vs sat", hueTab == 1) { hueTab = 1 }
             Pill("Hue vs lum", hueTab == 2) { hueTab = 2 }

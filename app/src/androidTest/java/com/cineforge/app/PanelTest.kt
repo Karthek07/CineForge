@@ -108,4 +108,46 @@ class PanelTest {
             for (x in listOf("Skin", "Curves")) { tap(x); look("WHEELS_$x") }
         } finally { com.cineforge.app.ui.dockTest = null }
     }
+
+    /** Every section has "None"; with everything on, pressing it really takes the section off. */
+    @Test
+    fun nones() {
+        sh("settings put global hide_error_dialogs 1")
+        val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        lateinit var vm: EditorViewModel
+        TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(TestKit.asset("take1.mp4"), TestKit.asset("person.mp4")), Project.ASPECT_16_9) }
+        TestKit.waitFor(60) { vm.project?.clips?.size == 2 }
+        TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(audio = listOf(AudioClip(uri = TestKit.asset("music.m4a").toString(), name = "Score", sourceDurationMs = 40000, endMs = 3000, fadeInMs = 500)), transitions = listOf(Transition(p.clips[1].id, "dissolve")))); vm.addOverlays(listOf(TestKit.asset("scene.png"))) }
+        TestKit.waitFor(60) { vm.project?.overlays?.isNotEmpty() == true }; SystemClock.sleep(2000)
+        val base = vm.project!!
+        val d = com.cineforge.app.engine.GradeParams()
+        val odd = d.copy(lutId = com.cineforge.app.engine.LutLibrary.REAL[0].id, look = 3, exposure = 0.6f, contrast = 0.2f, sharpen = 0.3f, night = 0.5f, rays = 0.5f, haze = 0.5f, neon = 0.4f, storm = 0.3f, lightning = 0.3f, lensRain = 0.4f, shake = 0.5f, filmGate = 1, pov = 2,
+            tilt = 0.5f, vfxType = 1, anamorphic = 0.5f, rain = 0.4f, skyType = 2, relight = 0.4f, rimLight = 0.3f, skinSmooth = 0.4f, lensType = 1, diopter = true, bars = 2.39f, hslSat = List(8) { 0.2f }, gain = listOf(0.1f, 0f, 0f, 0f), grain = 0.3f, toneMap = 1, rackAx = 0.3f, rackBx = 0.7f)
+        val ok = mapOf<Tool, (com.cineforge.app.engine.GradeParams) -> Boolean>(Tool.FILTERS to { it.lutId == null && it.look == 0 && it.exposure == 0.6f }, Tool.ADJUST to { it.exposure == 0f && it.contrast == 0f && it.lutId != null }, Tool.EFFECTS to { it.grain == 0f }, Tool.LENS to { it.sharpen == 0f },
+            Tool.PRESETS to { it == d }, Tool.HSL to { it.hslSat == d.hslSat }, Tool.WHEELS to { it.gain == d.gain }, Tool.CINEMA to { it.bars == 0f }, Tool.FILM to { it.lutId == null && it.grain == 0f && it.bars == 0f }, Tool.SKY to { it.skyType == 0 }, Tool.RELIGHT to { it.relight == 0f && it.rimLight == 0f },
+            Tool.SKIN to { it.skinSmooth == 0f }, Tool.ATMOSPHERE to { it.rain == 0f }, Tool.NIGHT to { it.night == 0f }, Tool.RAYS to { it.rays == 0f }, Tool.LENSES to { it.lensType == 0 }, Tool.DIOPTER to { !it.diopter }, Tool.STORM to { it.storm == 0f && it.lightning == 0f }, Tool.HAZE to { it.haze == 0f && it.neon == 0f },
+            Tool.GOLDEN to { it.relight == 0f }, Tool.LENS_RAIN to { it.lensRain == 0f }, Tool.SHAKE to { it.shake == 0f }, Tool.FILMGATE to { it.filmGate == 0 }, Tool.LETTERBOX to { it.bars == 0f }, Tool.POV to { it.pov == 0 }, Tool.TILT to { it.tilt == 0f }, Tool.VFX to { it.vfxType == 0 }, Tool.FLARES to { it.anamorphic == 0f }, Tool.RACK to { it.rackAx < 0f })
+        val audio = setOf("AUDIO_VOLUME", "AUDIO_FADE", "AUDIO_TRIM", "AUDIO_POSITION"); val over = setOf("OVERLAY", "KEY", "SHAPE", "SCENE"); val clip = setOf("CLIP_TRIM", "CLIP_SPEED", "CLIP_VOLUME", "TRANSFORM", "STABILIZE", "REFRAME", "CROP", "KEYFRAMES")
+        val bad = ArrayList<String>(); val missing = ArrayList<String>()
+        fun nones() = all(true).filter { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "None" } == true && n.config.getOrNull(SemanticsActions.OnClick) != null }
+        for (t in Tool.entries) {
+            if (t == Tool.SELFTEST) continue
+            TestKit.main { vm.testTool = ""; vm.clearSelection(); vm.applyEdit(base.copy(grade = odd)); val p = vm.project!!; when { t.name in audio -> vm.select(Selection.Audio(p.audio[0].id)); t.name in over -> vm.select(Selection.Clip(p.overlays[0].id)); t.name in clip -> vm.select(Selection.Clip(p.clips[0].id)); t == Tool.TRANSITION -> vm.selectNearestCut(); else -> {} }
+                if (t == Tool.TEMPLATES) vm.applyTemplate(com.cineforge.app.ui.TEMPLATES[2]) }
+            SystemClock.sleep(300); TestKit.main { vm.testTool = t.name }; SystemClock.sleep(1300)
+            TestKit.show(screen(), "no_${t.name}", 340)
+            var n = 0; val seen = HashSet<Int>()
+            for (k in 0 until 6) {
+                for (z in 0 until 8) { var hit = false; TestKit.main { nones().firstOrNull { it.id !in seen }?.let { seen += it.id; n++; hit = true; it.config[SemanticsActions.OnClick].action?.invoke() } }; if (!hit) break; SystemClock.sleep(250) }
+                if (!swipe(true)) break
+            }
+            SystemClock.sleep(300); val g = vm.project!!.grade
+            val good = if (t == Tool.TEMPLATES) vm.project!!.let { p -> p.grade == odd && p.clips.map { it.copy(before = null) } == base.clips } else ok[t]?.invoke(g)
+            TestKit.log("NONE ${t.name}: $n button(s)${if (good == null) "" else if (good) ", cleared" else ", NOT CLEARED"}")
+            if (n == 0) missing += t.name; if (good == false) bad += t.name
+        }
+        TestKit.log("WITHOUT NONE: $missing"); TestKit.log("NOT CLEARED: $bad")
+        TestKit.main { vm.testTool = "" }
+        org.junit.Assert.assertTrue("not cleared: $bad", bad.isEmpty())
+    }
 }

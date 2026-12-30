@@ -794,3 +794,9 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 - **Export** `FrameRateEffect`: constant frame rate, frames repeated only where the footage has none; with "Smooth motion" `CinemaMotionEffect` makes the frames for another rate. `RatedEncoders` tells the encoder the real rate.
 - Export screen (`ExportSheet.kt`): Auto / Manual, audio only (M4A, Music/Amarudu), 720p to 8K, 24 to 60 (120) fps, bitrate 1 to 200 Mbps, size estimate. Recommended bitrate replaces the old quality levels (4K30 = 50 Mbps; it was 100).
 - `PlayTest`: before / after playback, frame times of exports, the screen.
+
+## v9.10.1 (versionCode 119): "None" in every section
+- `ui/Panels.kt`: `NonePill` (white when nothing of the section is on), `NoneGrade(vm){ g -> g.copy(…) }` (only that section's values, keyframes too), `NoneChip` (first circle of Adjust / Effects / Lens / Transform), `NoneTool()` (tools that make something: back to how the film was when the tool opened, from `LocalToolBack`), `ResetWord` (rows that always have a choice: length, style). It is always the FIRST choice; it replaced the "Off", "Clear", "Remove", "Digital", "Full" and icon variants. New panels must use these.
+- Filters: None first in Real film, Shutterstock and Film LUTs; takes off a film look, the phone's look and an imported .cube and puts the strength back. Presets and Templates have a None card first; the template in use has a white frame.
+- Templates: `noTemplate(whole)` / `hasTemplate(whole)` follow "This clip" / "Whole video". Auto Grade keeps the colours from before (`marked`) and None (`clearAutoGrade`) brings them back.
+- Test: `PanelTest#nones` opens every tool with everything on, presses None and checks the values.

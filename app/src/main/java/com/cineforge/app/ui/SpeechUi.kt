@@ -90,11 +90,11 @@ fun CaptionsPanel(vm: EditorViewModel) {
         Line(if (word >= 0) WORD_FX_NOTES[word] else "Whole lines, like subtitles in a film.")
         if (word >= 0) { Title("Colour"); AccentRow(accent) { accent = it } }
         Title("Language")
-        Swipe { ResetOne(lang != null) { lang = null }; LANGS.forEach { (k, n) -> Pill(n, lang == k) { lang = k } } }
+        Swipe { ResetWord(lang != null) { lang = null }; LANGS.forEach { (k, n) -> Pill(n, lang == k) { lang = k } } }
         Spacer(Modifier.height(12.dp))
         Swipe {
+            NonePill(vm.captionCount == 0) { if (vm.captionCount > 0) vm.removeCaptions() }
             Pill(if (busy != null && vm.captionsReady) busy else "Make captions", true) { vm.makeCaptions(lang, style, word, accent) }
-            if (vm.captionCount > 0) Pill("Remove captions (${vm.captionCount})", false) { vm.removeCaptions() }
         }
         Line(if (busy != null) "Keep the app open." else "Listens on the phone, offline. Every caption is its own piece on the timeline.")
     }
@@ -112,7 +112,7 @@ fun ScriptPanel(vm: EditorViewModel) {
         Column(Modifier.panelScroll().padding(top = 10.dp, bottom = 16.dp)) {
             Line("Writes down everything said in your clips. Then you edit the film like a text: delete a word or a sentence, and that part of the video is gone too.", 0)
             Title("Language")
-            Swipe { ResetOne(lang != null) { lang = null }; LANGS.forEach { (k, n) -> Pill(n, lang == k) { lang = k } } }
+            Swipe { ResetWord(lang != null) { lang = null }; LANGS.forEach { (k, n) -> Pill(n, lang == k) { lang = k } } }
             Spacer(Modifier.height(14.dp))
             Swipe {
                 if (!vm.captionsReady) Pill(busy ?: "Get the speech model (~80 MB, once)", true) { vm.downloadCaptionModel() }

@@ -283,6 +283,13 @@ fun ReframePanel(vm: EditorViewModel) {
         }
         Spacer(Modifier.height(10.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Column(Modifier.width(96.dp).clip(RoundedCornerShape(12.dp)).clickable { vm.resetTransform() }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(88.dp, 62.dp).clip(RoundedCornerShape(8.dp)).background(ChipBg), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.CLOSE, Modifier.size(20.dp)) }
+                    Text("None", fontSize = 11.sp, color = White, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 5.dp))
+                    Text("As it was filmed", fontSize = 11.sp, color = Muted, lineHeight = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
+                }
+            }
             items(Reframe.entries) { r ->
                 Column(
                     Modifier.width(118.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !vm.reframing) { vm.reframe(r) }.padding(4.dp),
@@ -497,9 +504,23 @@ fun TemplatesPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.Imag
         run {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val none = !vm.hasTemplate(whole)
+                Column(
+                    Modifier.width(112.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(ChipBg).border(2.dp, if (none) White else Color.Transparent, RoundedCornerShape(14.dp))
+                        .clickable { vm.noTemplate(whole) },
+                ) {
+                    Box(Modifier.fillMaxWidth().height(84.dp).background(Color(0xFF1A1A1A))) {
+                        if (thumb != null) androidx.compose.foundation.Image(thumb, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text("None", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White, maxLines = 1)
+                        Text("Your clip without a template.", fontSize = 11.sp, color = Muted, lineHeight = 14.sp, modifier = Modifier.padding(top = 3.dp))
+                    }
+                }
                 TEMPLATES.filter { it.category == cat }.forEach { t ->
                     Column(
                         Modifier.width(168.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(ChipBg)
+                            .border(2.dp, if (vm.appliedTemplate?.template == t) White else Color.Transparent, RoundedCornerShape(14.dp))
                             .clickable { vm.applyTemplate(t, keep, bars, whole) },
                     ) {
                         // The look on your own frame (the original when "Keep my colours" is on).
@@ -538,6 +559,7 @@ private fun TemplateAdjust(vm: EditorViewModel, a: EditorViewModel.AppliedTempla
                 Text("Adjust · ${a.template.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White)
                 Text(if (a.targetId != null) "This clip" else "Whole video", fontSize = 11.sp, color = Muted)
             }
+            NonePill(false) { vm.noTemplate(a.targetId == null, a.targetId) }
             Text("Done", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = White,
                 modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { vm.closeTemplateTuning() }.padding(horizontal = 12.dp, vertical = 6.dp))
         }
@@ -650,6 +672,7 @@ val SHOTS = listOf(
 
 @Composable
 fun ShotsSection(vm: EditorViewModel) {
+    Row(Modifier.padding(start = 12.dp, top = 12.dp)) { NonePill(!vm.hasTemplate(false)) { vm.noTemplate(false) } }
     ShotKind.entries.forEach { kind ->
         Text(kind.label, fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

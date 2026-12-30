@@ -163,6 +163,7 @@ fun MasksPanel(vm: EditorViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            item { NonePill(false) { vm.eachGrade(reset = true) { it.copy(masks = emptyList()) }; vm.selectMask(null) } }
             itemsIndexed(masks) { i, m ->
                 val selected = m.id == sel?.id
                 Text(
@@ -620,7 +621,8 @@ fun CurvesPanel(vm: EditorViewModel) {
     var ch by remember { mutableIntStateOf(0) }
     val curves = vm.params.curves
     Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp)) {
-        Column(Modifier.width(56.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.width(56.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            NoneGrade(vm) { it.copy(curves = CurveSet()) }
             CURVE_CHANNELS.forEachIndexed { i, (label, color) ->
                 val selected = i == ch
                 val edited = !curves.channel(i).isIdentity
@@ -736,6 +738,8 @@ private fun CurveEditor(vm: EditorViewModel, ch: Int, curves: CurveSet, modifier
 fun PresetsPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.ImageBitmap? = null) {
     var showSave by remember { mutableStateOf(false) }
     val clip = vm.gradeClip
+    // What presets leave alone: masks, curves and the camera's Log conversion.
+    fun plain(g: com.cineforge.app.engine.GradeParams) = com.cineforge.app.engine.GradeParams(masks = g.masks, curves = g.curves, inputLut = g.inputLut)
     Column(Modifier.panelScroll().padding(top = 12.dp)) {
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { ActionTile(Glyph.COPY, "Copy grade") { vm.copyGrade() } }
@@ -752,6 +756,7 @@ fun PresetsPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.ImageB
             modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 8.dp),
         )
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { LutThumbCard(null, "None", thumb, selected = plain(vm.params) == vm.params && vm.lutName == null) { vm.eachGrade(reset = true, dropCube = true) { plain(it) } } }
             items(BUILTIN_PRESETS) { pr ->
                 LutThumbCard(pr.lut, pr.name, thumb, selected = vm.params.lutId == pr.lut && pr.lut != null) {
                     // Keep the clip's masks, curves and Log conversion; replace the look.
@@ -770,6 +775,7 @@ fun PresetsPanel(vm: EditorViewModel, thumb: androidx.compose.ui.graphics.ImageB
             )
         } else {
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { NonePill(plain(vm.params) == vm.params && vm.lutName == null) { vm.eachGrade(reset = true, dropCube = true) { plain(it) } } }
                 items(vm.presets) { pr -> PresetCard(pr, onApply = { vm.applyPreset(pr) }, onDelete = { vm.deletePreset(pr) }) }
             }
         }

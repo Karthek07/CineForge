@@ -110,7 +110,7 @@ private fun SoundOfCut(vm: EditorViewModel, clipId: String) {
     var x by remember(clipId, mode, ms) { mutableFloatStateOf(if (mode == 0) 700f else ms.toFloat()) }
     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Sound", fontSize = 12.sp, color = Muted, modifier = Modifier.width(48.dp))
-        listOf("Straight", "J cut", "L cut").forEachIndexed { i, n -> Pill(n, mode == i) { vm.setCutSound(clipId, i, x.toLong()) } }
+        listOf("None", "J cut", "L cut").forEachIndexed { i, n -> Pill(n, mode == i) { vm.setCutSound(clipId, i, x.toLong()) } }
     }
     Text(when (mode) { 1 -> "You hear the next shot before you see it."; 2 -> "The last shot is still heard over the next one."; else -> "Sound and picture change together. J: the next shot is heard first. L: the last one runs on." },
         fontSize = 11.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp))
@@ -157,7 +157,7 @@ private fun OptionRow(title: String, options: List<String>, selected: Int, defau
     ) {
         Text(title, fontSize = 12.sp, color = Muted, modifier = Modifier.width(68.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            ResetOne(selected != default) { onPick(default) }
+            ResetWord(selected != default) { onPick(default) }
             options.forEachIndexed { i, o ->
                 Text(
                     o, fontSize = 11.sp,

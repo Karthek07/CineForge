@@ -70,6 +70,7 @@ fun KeyframesPanel(vm: EditorViewModel, c: VideoClip) {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            NonePill(lanes.isEmpty()) { lanes.map { it.id }.takeIf { it.isNotEmpty() }?.let { vm.clearKeys(*it.toTypedArray()) } }
             NavButton(Glyph.LEFT) { vm.jumpKey(-1) }
             Text(
                 if (lanes.isEmpty()) "No keyframes yet" else "${lanes.size} animated · $total keys",

@@ -124,6 +124,7 @@ fun CropPanel(vm: EditorViewModel, c: VideoClip) {
             if (t.cropAspect <= 0f) r == 0f else r > 0f && abs(r - t.cropAspect) < 1e-3f
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { NoneTool(vm.cropPlain(c)) }
             items(ASPECT_PRESETS.size) { i ->
                 val p = ASPECT_PRESETS[i]
                 Pill(p.label, i == selectedPreset) {

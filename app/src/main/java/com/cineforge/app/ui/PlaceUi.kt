@@ -48,9 +48,9 @@ fun PlacePanel(vm: EditorViewModel) {
     val o = vm.placeOverlay; val p = o?.place
     Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         SwipeRow {
-            Pill(if (p == null) "Choose a photo or video" else "Change it", p == null) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+            NonePill(p == null) { if (p != null) vm.removePlace() }
+            Pill(if (p == null) "Choose a photo or video" else "Change it", false) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
             Backdrops.NAMES.forEachIndexed { i, n -> Pill(n, o?.clip?.uri?.contains("/b_${i}_") == true) { vm.setBackdrop(i) } }
-            if (p != null) Pill("Remove", false) { vm.removePlace() }
         }
         if (p == null) {
             Small("Takes the people out of this shot and puts them in another place, without a green screen. The new place lights them.", 10)
@@ -80,9 +80,8 @@ fun Photo3DPanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         if (c == null) { Small("Put the playhead on a photo in your timeline."); return@Column }
         SwipeRow {
-            ResetOne(now != null) { vm.setCam3D(-1, 0f) }
+            NonePill(now == null) { if (now != null) vm.setCam3D(-1, 0f) }
             CAM3D_NAMES.forEachIndexed { i, n -> Pill(n, now?.move == i) { vm.setCam3D(i, amount) } }
-            if (now != null) Pill("Remove", false) { vm.setCam3D(-1, 0f) }
         }
         Small(vm.cam3dBusy ?: now?.let { CAM3D_NOTES[it.move.coerceIn(0, CAM3D_NOTES.lastIndex)] } ?: "AI finds how near everything is and paints what hides behind it. Then the camera really moves through the photo.", 10)
         if (now != null) {

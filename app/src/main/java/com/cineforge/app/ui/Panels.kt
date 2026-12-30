@@ -232,10 +232,10 @@ fun resetTool(vm: EditorViewModel, tool: Tool, opened: com.cineforge.app.model.P
         Tool.HAZE -> g { it.copy(haze = 0f, neon = 0f, hazeTint = 0f) }
         Tool.LENS_RAIN -> g { it.copy(lensRain = 0f) }
         Tool.SHAKE -> g { it.copy(shake = 0f, shakeType = 0) }
-        Tool.FILMGATE -> g { it.copy(filmGate = 0, filmDamage = 0f) }
+        Tool.FILMGATE -> g { it.copy(filmGate = 0, filmDamage = 0f, filmBurn = 0f) }
         Tool.POV -> g { it.copy(pov = 0, povAmt = 1f) }
         Tool.TILT -> g { it.copy(tilt = 0f, tiltY = 0.55f, tiltWidth = 0.12f) }
-        Tool.VFX -> g { it.copy(vfxType = 0, vfx2Type = 0) }
+        Tool.VFX -> g { it.copy(vfxType = 0, vfx2Type = 0, vfxAmt = 1f, vfx2Amt = 1f) }
         Tool.FLARES -> g { it.copy(anamorphic = 0f, flareType = 0, flareFollow = false) }
         Tool.ATMOSPHERE -> g { it.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f) }
         Tool.GOLDEN -> g { it.copy(relight = 0f, rimLight = 0f, relightAz = d.relightAz, relightEl = d.relightEl, relightWarm = d.relightWarm, temperature = 0f, highAmt = 0f, shadowAmt = 0f,
@@ -261,7 +261,8 @@ fun resetTool(vm: EditorViewModel, tool: Tool, opened: com.cineforge.app.model.P
         Tool.AUDIO_POSITION -> vm.selectedAudio?.let { vm.setAudioOffset(it.id, 0L) }
         Tool.TRANSITION -> vm.selectedCut?.let { vm.setTransition(it, null) }
         Tool.STABILIZE -> vm.selectedClip?.let { c -> c.stab?.let { vm.setStab(c.id, StabSettings(data = it.data, rangeStartMs = it.rangeStartMs, rangeEndMs = it.rangeEndMs)) } }
-        Tool.TITLES, Tool.DOUBLE, Tool.FREEZE, Tool.AUTOGRADE, Tool.MOVIE, Tool.SHOTS, Tool.REFRAME_AI, Tool.REMOVE, Tool.BULLET, Tool.MATRIX, Tool.CINEMAGRAPH, Tool.TWINS,
+        Tool.AUTOGRADE -> if (before.autoGenre != null) vm.clearAutoGrade() else back()
+        Tool.TITLES, Tool.DOUBLE, Tool.FREEZE, Tool.MOVIE, Tool.SHOTS, Tool.REFRAME_AI, Tool.REMOVE, Tool.BULLET, Tool.MATRIX, Tool.CINEMAGRAPH, Tool.TWINS,
         Tool.HYPERLAPSE, Tool.TRACKED_TITLE, Tool.DIALOGUE, Tool.ROOM, Tool.MUSICFIT, Tool.EXPLOSION, Tool.SCRIPT, Tool.UPSCALE, Tool.AUTOEDIT, Tool.MULTICAM, Tool.TRAILER, Tool.TRAILER_SFX,
         Tool.VOICE, Tool.SELFTEST -> back()
     }
@@ -416,11 +417,48 @@ internal fun ResetGrade(vm: EditorViewModel, f: (GradeParams) -> GradeParams) {
     ResetOne(f(p) != p) { vm.eachGrade(reset = true, f = f) }
 }
 
+/**
+ * "None": the first choice of every section, in the same place everywhere. White when nothing of the section is on;
+ * a tap takes the section's effect off again.
+ */
+@Composable
+internal fun NonePill(on: Boolean, onNone: () -> Unit) = Pill("None", on, onNone)
+
+/** [NonePill] for values of the look: [f] puts just this section's values back (their keyframes go too). */
+@Composable
+internal fun NoneGrade(vm: EditorViewModel, on: Boolean? = null, f: (GradeParams) -> GradeParams) {
+    val p = vm.params
+    NonePill(on ?: (f(p) == p)) { vm.eachGrade(reset = true, f = f) }
+}
+
+/** What the open tool's "Reset all" does, for a None inside its panel; [changed] = something was done since it opened. */
+internal class ToolBack(val changed: Boolean, val back: () -> Unit)
+internal val LocalToolBack = androidx.compose.runtime.compositionLocalOf<ToolBack?> { null }
+
+/** [NonePill] of a whole tool: takes off everything it put on. */
+@Composable
+internal fun NoneTool(on: Boolean? = null) {
+    val t = LocalToolBack.current ?: return
+    NonePill(on ?: !t.changed) { t.back() }
+}
+
+/** Back to the usual choice of a row that always has one (a length, a style). */
+@Composable
+internal fun ResetWord(changed: Boolean, onReset: () -> Unit) {
+    val c = if (changed) White else Color(0xFF6A6A6A)
+    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(ChipBg).border(1.dp, if (changed) White else Color(0xFF3A3A3A), RoundedCornerShape(10.dp)).clickable(onClick = onReset).padding(horizontal = 11.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ResetIcon(12, c); Spacer(Modifier.width(5.dp)); Text("Reset", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c, maxLines = 1)
+    }
+}
+
+@Composable
+internal fun ResetWordGrade(vm: EditorViewModel, f: (GradeParams) -> GradeParams) { val p = vm.params; ResetWord(f(p) != p) { vm.eachGrade(reset = true, f = f) } }
+
 /** A heading with the reset of what is under it. */
 @Composable
 internal fun HeadReset(title: String, vm: EditorViewModel, f: (GradeParams) -> GradeParams) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f)); ResetGrade(vm, f)
+        Text(title, fontSize = 12.sp, color = Muted, modifier = Modifier.weight(1f)); ResetWordGrade(vm, f)
     }
 }
 
@@ -437,11 +475,28 @@ fun ParamStrip(vm: EditorViewModel, defs: List<ParamDef>) {
         Spacer(Modifier.height(4.dp))
         val clip = vm.gradeClip
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            item { NoneChip(defs.all { it.get(p) == it.default }) { vm.eachGrade(reset = true) { g -> defs.fold(g) { a, d -> d.set(a, d.default) } } } }
             itemsIndexed(defs) { i, d ->
                 val v = d.get(p)
                 ParamChip(d.label, d.fmt(v), changed = v != d.default, selected = i == sel, keyed = clip?.track(d.key) != null, onReset = { vm.update(d.set(vm.params, d.default)) }) { sel = i }
             }
         }
+    }
+}
+
+/** "None" as the first circle of a strip: all of its values back to normal. */
+@Composable
+internal fun NoneChip(on: Boolean, onNone: () -> Unit) {
+    Column(Modifier.width(62.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onNone).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(if (on) White else ChipBg), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(19.dp)) {
+                val c = if (on) Bg else White; val w = 1.8.dp.toPx(); val q = size.minDimension / 2 - w
+                drawCircle(c, q, style = androidx.compose.ui.graphics.drawscope.Stroke(w)); val k = q * 0.7f
+                drawLine(c, androidx.compose.ui.geometry.Offset(center.x - k, center.y - k), androidx.compose.ui.geometry.Offset(center.x + k, center.y + k), w)
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text("None", fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, color = if (on) White else Muted)
     }
 }
 
@@ -496,6 +551,8 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
         if (uri != null) vm.loadLut(uri)
     }
     val lutActive = p.lutId != null || vm.lutName != null
+    val none = !lutActive && p.look == 0
+    val noFilter = { vm.eachGrade(reset = true, dropCube = true) { it.copy(look = 0, lookAmount = 1f, lutId = null, lutAmount = 1f) } }
     Column(Modifier.panelScroll().padding(top = 10.dp)) {
         if (lutActive) {
             ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }, default = 1f) {
@@ -508,7 +565,7 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             }
         }
         // Camera Log → Rec.709 (technical input conversion, applied first)
-        SectionLabel("Camera Log", "Shot in Log? Convert it to normal colour first.") { ResetGrade(vm) { it.copy(inputLut = null) } }
+        SectionLabel("Camera Log", "Shot in Log? Convert it to normal colour first.")
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { Pill("None", p.inputLut == null) { vm.update(vm.params.copy(inputLut = null)) } }
             items(LutLibrary.LOG_LUTS) { d -> Pill(d.name, p.inputLut == d.id) { vm.update(vm.params.copy(inputLut = d.id)) } }
@@ -517,8 +574,9 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             Text(d.note, fontSize = 11.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp))
         }
         // Real film emulation LUTs (bundled, CC BY-SA 4.0)
-        SectionLabel("Real film", "Professional film emulation LUTs — cinema prints, film stocks, slide and B&W.") { ResetGrade(vm) { if (LutLibrary.REAL.any { d -> d.id == it.lutId }) it.copy(lutId = null, lutAmount = 1f) else it } }
+        SectionLabel("Real film", "Professional film emulation LUTs — cinema prints, film stocks, slide and B&W.")
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { LutThumbCard(null, "None", thumb, selected = none) { noFilter() } }
             items(LutLibrary.REAL) { d ->
                 LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
                     vm.eachGrade { it.copy(lutId = d.id, lutAmount = if (it.lutId == null) 1f else it.lutAmount) }
@@ -533,8 +591,9 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             fontSize = 10.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp),
         )
         // The owner's Shutterstock pack
-        SectionLabel("Shutterstock", "Bold creative LUTs — start at 80 %.") { ResetGrade(vm) { if (LutLibrary.SHUTTERSTOCK.any { d -> d.id == it.lutId }) it.copy(lutId = null, lutAmount = 1f) else it } }
+        SectionLabel("Shutterstock", "Bold creative LUTs — start at 80 %.")
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { LutThumbCard(null, "None", thumb, selected = none) { noFilter() } }
             items(LutLibrary.SHUTTERSTOCK) { d ->
                 LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
                     vm.eachGrade { it.copy(lutId = d.id, lutAmount = if (it.lutId == null) 0.8f else it.lutAmount) }
@@ -545,12 +604,12 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
             Text(d.note, fontSize = 11.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp))
         }
         // Film LUTs
-        SectionLabel("Film LUTs", null) { ResetOne(vm.lutName != null || LutLibrary.FILM_LUTS.any { it.id == p.lutId }) { vm.eachGrade(reset = true, dropCube = true) { g -> if (LutLibrary.FILM_LUTS.any { d -> d.id == g.lutId }) g.copy(lutId = null, lutAmount = 1f) else g } } }
+        SectionLabel("Film LUTs", null)
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { LutThumbCard(null, "None", thumb, selected = none) { noFilter() } }
             item {
                 LutCard(vm.lutName) { if (vm.lutName == null) lutPicker.launch(arrayOf("*/*")) else vm.removeLut() }
             }
-            item { LutThumbCard(null, "None", thumb, selected = p.lutId == null && vm.lutName == null) { vm.eachGrade { it.copy(lutId = null) } } }
             items(LutLibrary.FILM_LUTS) { d ->
                 LutThumbCard(d.id, d.name, thumb, selected = p.lutId == d.id) {
                     vm.eachGrade { it.copy(lutId = d.id, lutAmount = if (it.lutId == null) 0.7f else it.lutAmount) }
@@ -634,6 +693,7 @@ fun HslPanel(vm: EditorViewModel) {
     val p = vm.params
     fun setAt(list: List<Float>, v: Float): List<Float> = list.toMutableList().also { it[band] = v }
     Column(Modifier.panelScroll().padding(top = 12.dp)) {
+        Row(Modifier.padding(start = 18.dp, bottom = 10.dp)) { NoneGrade(vm) { val d = GradeParams(); it.copy(hslHue = d.hslHue, hslSat = d.hslSat, hslLum = d.hslLum) } }
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             HSL_BANDS.forEachIndexed { i, (_, color) ->
                 Box(
@@ -733,7 +793,7 @@ private fun ColorWheel(label: String, hue: Float, amount: Float, onChange: (Floa
 @Composable
 fun CinemaPanel(vm: EditorViewModel) {
     // 1.33 = 4:3 pillarbox (bars at the sides on a wider frame), the rest are letterboxes.
-    val bars = listOf(0f to "Off", 1.33f to "1.33", 1.85f to "1.85", 2.0f to "2.00", 2.39f to "2.39", 2.76f to "2.76")
+    val bars = listOf(1.33f to "1.33", 1.85f to "1.85", 2.0f to "2.00", 2.39f to "2.39", 2.76f to "2.76")
     val aspects = listOf(
         Project.ASPECT_16_9, Project.ASPECT_9_16, Project.ASPECT_239, Project.ASPECT_1_1,
         Project.ASPECT_4_3, Project.ASPECT_3_4, Project.ASPECT_4_5,
@@ -741,7 +801,7 @@ fun CinemaPanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 14.dp, start = 18.dp, end = 18.dp)) {
         Text("Cinema bars", fontSize = 13.sp, color = Muted)
         Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { it.copy(bars = 0f) }
+            NoneGrade(vm, vm.params.bars == 0f) { it.copy(bars = 0f, barsAmt = 1f) }
             bars.forEach { (v, l) -> Pill(l, vm.params.bars == v) { vm.update(vm.params.copy(bars = v)) } }
         }
         Text("Movie frame", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 18.dp))
@@ -805,8 +865,7 @@ fun ClipSpeedPanel(vm: EditorViewModel, c: VideoClip) {
         if (!c.isImage) {
             Text("Speed ramp", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ResetOne(c.hasRamp) { vm.setRampPreset(c.id, 0) }
-                Pill("None", !c.hasRamp) { vm.setRampPreset(c.id, 0) }
+                NonePill(!c.hasRamp) { vm.setRampPreset(c.id, 0) }
                 Pill("Draw your own", c.rampCurve != null) {
                     if (c.rampCurve == null) {
                         // Start from the preset that is on (resampled to 7 points), else a gentle dip.
@@ -886,6 +945,7 @@ fun AudioFadePanel(vm: EditorViewModel, a: AudioClip) {
     var fi by remember(a.id, a.fadeInMs) { mutableFloatStateOf(a.fadeInMs.toFloat()) }
     var fo by remember(a.id, a.fadeOutMs) { mutableFloatStateOf(a.fadeOutMs.toFloat()) }
     Column(Modifier.panelScroll().padding(top = 12.dp, bottom = 12.dp)) {
+        Row(Modifier.padding(start = 18.dp, bottom = 6.dp)) { NonePill(a.fadeInMs == 0L && a.fadeOutMs == 0L) { vm.setAudioFades(a.id, 0L, 0L) } }
         ValueSlider("Fade in", fmtShort(fi.toLong()), fi, 0f..maxFade, default = 0f, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fi = it }
         ValueSlider("Fade out", fmtShort(fo.toLong()), fo, 0f..maxFade, default = 0f, onFinished = { vm.setAudioFades(a.id, fi.toLong(), fo.toLong()) }) { fo = it }
     }
@@ -960,11 +1020,10 @@ fun FocusPanel(vm: EditorViewModel) {
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(horizontal = 18.dp),
         )
         Row(Modifier.padding(start = 14.dp, top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetOne(m != null) { vm.clearCinematicFocus() }
+            NonePill(m == null) { vm.clearCinematicFocus() }
             Pill("Subject", m?.type == com.cineforge.app.engine.MaskType.SUBJECT.id) { vm.cinematicFocus(com.cineforge.app.engine.MaskType.SUBJECT, blur) }
             Pill("People", m?.type == com.cineforge.app.engine.MaskType.PEOPLE.id) { vm.cinematicFocus(com.cineforge.app.engine.MaskType.PEOPLE, blur) }
             Pill("Tap an object", m?.type == com.cineforge.app.engine.MaskType.OBJECT.id) { vm.cinematicFocus(com.cineforge.app.engine.MaskType.OBJECT, blur) }
-            if (m != null) Pill("Off", false) { vm.clearCinematicFocus() }
         }
         if (vm.pickingObject) Text("Tap the object on the picture", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = White, modifier = Modifier.padding(start = 18.dp, top = 10.dp))
         vm.maskAiBusy?.let { Text(it, fontSize = 12.sp, color = White, modifier = Modifier.padding(start = 18.dp, top = 10.dp)) }
@@ -1003,17 +1062,17 @@ fun AutoEditPanel(vm: EditorViewModel) {
         )
         Text("Look", fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Pill("No look", look == null) { look = null }
+            NonePill(look == null) { look = null }
             looks.forEach { t -> Pill(t.name, look == t.name) { look = t.name } }
         }
         Text("Pace", fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ResetOne(pace != 1) { pace = 1 }
+            ResetWord(pace != 1) { pace = 1 }
             listOf("Calm", "Cinematic", "Fast").forEachIndexed { i, n -> Pill(n, pace == i) { pace = i } }
         }
         Text("Length", fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ResetOne(len != 0) { len = 0 }
+            ResetWord(len != 0) { len = 0 }
             listOf(0 to "Whole song", 30 to "30 s", 60 to "60 s", 90 to "90 s").forEach { (v, n) -> Pill(n, len == v) { len = v } }
         }
         Spacer(Modifier.height(16.dp))
@@ -1045,8 +1104,8 @@ fun MatchPanel(vm: EditorViewModel) {
             fontSize = 12.sp, color = White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp),
         )
         Row(Modifier.padding(start = 14.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NonePill(!vm.hasMatch) { if (vm.hasMatch) vm.clearMatch() }
             Pill(vm.matchBusy ?: "Match all clips to it", false) { if (ref != null && vm.matchBusy == null) vm.matchAllTo(ref.id) }
-            if (vm.hasMatch) Pill("Remove match", false) { vm.clearMatch() }
         }
         if (vm.hasMatch) {
             ValueSlider("Match strength", "${(amt * 100).roundToInt()}%", amt, 0f..1f, default = 1f, onFinished = { vm.setMatchAmount(amt) }) { amt = it }
@@ -1148,10 +1207,9 @@ fun FilmLooksPanel(vm: EditorViewModel) {
         )
         Text("Film stock", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { it.copy(lutId = null, lutAmount = 1f, grain = 0f, halation = 0f, bloom = 0f, fade = 0f, mist = 0f, weave = 0f, flicker = 0f) }
-            Pill("Digital", p.lutId == null && p.grain == 0f) {
-                vm.update(p.copy(lutId = null, grain = 0f, halation = 0f, bloom = 0f, fade = 0f, mist = 0f, weave = 0f, flicker = 0f))
-            }
+            NoneGrade(vm, p.lutId == null && p.grain == 0f) { g -> g.copy(lutId = null, lutAmount = 1f, grain = 0f, halation = 0f, bloom = 0f, fade = 0f, mist = 0f, weave = 0f, flicker = 0f,
+                // A stock also sets these two; only its own values are taken back.
+                saturation = if (stock != null && g.saturation == stock.sat) 0f else g.saturation, contrast = if (stock != null && g.contrast == stock.contrast) 0f else g.contrast) }
             FILM_STOCKS.forEach { s ->
                 Pill(s.name, stock == s) {
                     vm.update(p.copy(lutId = s.lut, lutAmount = 1f, grain = s.grain, grainSize = s.grainSize, halation = s.halation, bloom = s.bloom,
@@ -1163,8 +1221,7 @@ fun FilmLooksPanel(vm: EditorViewModel) {
 
         Text("Anamorphic streaks", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { it.copy(lightStreaks = 0f, anaTint = 0f) }
-            Pill("Off", p.lightStreaks == 0f) { vm.update(p.copy(lightStreaks = 0f)) }
+            NoneGrade(vm, p.lightStreaks == 0f) { it.copy(lightStreaks = 0f, anaTint = 0f) }
             listOf(Triple("Blue", 0f, 0.6f), Triple("Clean white", 0.5f, 0.45f), Triple("Amber", 1f, 0.55f), Triple("Heavy blue", 0f, 0.95f)).forEach { (n, t, a) ->
                 Pill(n, near(p.lightStreaks, a) && near(p.anaTint, t)) { vm.update(p.copy(lightStreaks = a, anaTint = t)) }
             }
@@ -1174,8 +1231,8 @@ fun FilmLooksPanel(vm: EditorViewModel) {
 
         Text("Halation", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { it.copy(halation = 0f) }
-            listOf("Off" to 0f, "Subtle" to 0.05f, "Classic" to 0.1f, "Strong" to 0.18f).forEach { (n, a) ->
+            NoneGrade(vm) { it.copy(halation = 0f) }
+            listOf("Subtle" to 0.05f, "Classic" to 0.1f, "Strong" to 0.18f).forEach { (n, a) ->
                 Pill(n, near(p.halation, a)) { vm.update(p.copy(halation = a)) }
             }
         }
@@ -1184,8 +1241,8 @@ fun FilmLooksPanel(vm: EditorViewModel) {
 
         Text("Gate (frame shape)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { it.copy(bars = 0f) }
-            listOf("Full" to 0f, "2.39 Scope" to 2.39f, "2.20 70mm" to 2.2f, "2.00" to 2f, "1.85 Flat" to 1.85f, "1.43 IMAX" to 1.43f, "1.33 Academy" to 1.333f).forEach { (n, a) ->
+            NoneGrade(vm) { it.copy(bars = 0f) }
+            listOf("2.39 Scope" to 2.39f, "2.20 70mm" to 2.2f, "2.00" to 2f, "1.85 Flat" to 1.85f, "1.43 IMAX" to 1.43f, "1.33 Academy" to 1.333f).forEach { (n, a) ->
                 Pill(n, near(p.bars, a)) { vm.update(p.copy(bars = a)) }
             }
         }

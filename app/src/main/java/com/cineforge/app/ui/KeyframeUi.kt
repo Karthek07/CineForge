@@ -196,6 +196,7 @@ fun TransformPanel(vm: EditorViewModel, c: VideoClip) {
             vm.updateTransform(def.set(vm.transformOf(vm.selectedClip ?: c), it))
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            item { NoneChip(TX_DEFS.all { abs(it.get(t) - it.default) < 1e-4f && c.track(it.id) == null }) { vm.resetTransform() } }
             itemsIndexed(TX_DEFS) { i, d ->
                 val v = d.get(t)
                 ParamChip(d.label, d.fmt(v), changed = abs(v - d.default) > 1e-4f, selected = i == sel, keyed = c.track(d.id) != null, onReset = { vm.updateTransform(d.set(vm.transformOf(vm.selectedClip ?: c), d.default)) }) { sel = i }

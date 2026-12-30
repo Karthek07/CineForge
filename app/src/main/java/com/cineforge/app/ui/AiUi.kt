@@ -91,6 +91,7 @@ fun SmartReframePanel(vm: EditorViewModel) {
         Text("Pick a new frame shape. AI finds the faces (or the main subject) in every shot and moves the frame to follow them smoothly, like a camera operator.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NoneTool()
             listOf("2.39 film" to com.cineforge.app.model.Project.ASPECT_239, "16:9" to com.cineforge.app.model.Project.ASPECT_16_9,
                 "4:5" to com.cineforge.app.model.Project.ASPECT_4_5, "1:1" to com.cineforge.app.model.Project.ASPECT_1_1,
                 "9:16" to com.cineforge.app.model.Project.ASPECT_9_16).forEach { (n, a) ->

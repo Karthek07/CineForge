@@ -1102,7 +1102,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
     val title = if (t in GRADE_TOOLS) "${t.label} · ${vm.gradeTargetLabel}" else t.label
     val firstClip = vm.project?.clips?.firstOrNull()
     val thumb = firstClip?.let { c -> vm.thumbs[c.uri]?.let { it[min(it.size / 2, it.lastIndex)] } }
-    when (t) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalToolBack provides ToolBack(vm.project?.copy(updatedAt = 0L) != opened?.copy(updatedAt = 0L), reset)) { when (t) {
         Tool.FILTERS -> PanelShell(title, reset, onDone) { FiltersPanel(vm, thumb) }
         Tool.ADJUST -> PanelShell(title, reset, onDone) { ParamStrip(vm, ADJUST_PARAMS) }
         Tool.HSL -> PanelShell(title, reset, onDone) { HslPanel(vm) }
@@ -1201,7 +1201,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.SHAPE -> vm.selectedOverlay?.let { o -> PanelShell("Shape · border · shadow", reset, onDone) { ShapePanel(vm, o) } }
         Tool.CROP -> vm.selectedClip?.let { c -> PanelShell("Crop · perspective", reset, onDone) { CropPanel(vm, c) } }
         Tool.KEYFRAMES -> vm.selectedClip?.let { c -> PanelShell("Keyframes · ${vm.gradeTargetLabel}", reset, onDone) { KeyframesPanel(vm, c) } }
-    }
+    } }
 }
 
 // ---------------------------------------------------------------- sheets & dialogs

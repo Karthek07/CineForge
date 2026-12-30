@@ -1366,6 +1366,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Takes templates and shots off again: from the selected clip, or from all clips. */
     fun resetTemplates() {
         val p = project ?: return
+        appliedTemplate = null
         val sel = selectedClip?.takeIf { s -> p.clips.any { it.id == s.id } }
         val all = com.cineforge.app.ui.TEMPLATES
         fun looks(g: GradeParams?) = g != null && all.any { t -> (g.lutId != null && t.grade.lutId == g.lutId) || (g.look != 0 && t.grade.look == g.look) }
@@ -1384,6 +1385,39 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (next == p) return
         lastGradeUndoAt = 0L
         commit(next)
+    }
+
+    /** Is a template (or a shot) on: the whole film, or the clip a template would go on? */
+    fun hasTemplate(whole: Boolean): Boolean {
+        val p = project ?: return false
+        return p.gradeBefore != null && p.autoGenre == null || if (whole) p.clips.any { it.before != null && !onlyGrade(it) } else templateTarget()?.let { it.before != null && !onlyGrade(it) } == true
+    }
+    /** Marked by Auto Grade only: its framing and speed are still as they were, and so is not a template's. */
+    private fun onlyGrade(c: VideoClip) = project?.autoGenre != null && c.before?.let { it.transform == c.transform && it.keyframes == c.keyframes && it.speed == c.speed } == true
+
+    /** "None" under Templates: this clip (or the whole film) as it was before any template. */
+    fun noTemplate(whole: Boolean, id: String? = null) {
+        val p = project ?: return
+        appliedTemplate = null
+        val c = if (whole || p.clips.size == 1) null else p.clips.firstOrNull { it.id == id } ?: templateTarget()
+        if (c == null) { val keep = selection; if (keep is Selection.Clip) selection = Selection.None; resetTemplates(); if (project?.clips?.any { it.id == (keep as? Selection.Clip)?.id } == true) selection = keep; return }
+        val b = c.before
+        // After "Whole video" the film's own colours are the template's: this clip gets the ones from before.
+        val own = b?.grade ?: p.gradeBefore ?: (if (b != null) null else return)
+        lastGradeUndoAt = 0L
+        commit(p.copy(clips = p.clips.map { x -> if (x.id != c.id) x else if (b != null) x.copy(grade = own, transform = b.transform, keyframes = b.keyframes, speed = b.speed, before = null) else x.copy(grade = own) }))
+    }
+
+    /** "None" under Auto Grade: every clip's colours as they were. */
+    fun clearAutoGrade() {
+        val p = project ?: return
+        lastGradeUndoAt = 0L
+        commit(p.copy(clips = p.clips.map { c ->
+            val b = c.before
+            if (b == null) c.copy(grade = null) else c.copy(grade = b.grade, before = if (b.transform == c.transform && b.keyframes == c.keyframes && b.speed == c.speed) null else b)
+        }, grade = p.gradeBefore ?: GradeParams(inputLut = p.grade.inputLut, masks = p.grade.masks), gradeBefore = null, autoGenre = null), rebuild = false)
+        syncHolder(project ?: return)
+        redraw()
     }
 
     /** Remembers how the clips are now, before a template goes on them. */
@@ -2218,6 +2252,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Crop editor Reset: picture geometry back to the original (Ken Burns / position kept). */
+    /** Nothing done in Crop yet? */
+    fun cropPlain(c: VideoClip) = c.transform == c.transform.withoutGeometry() && c.keyframes.none { it.id in geomTracks }
+
     fun resetCrop() {
         val c = selectedClip ?: return
         lastGradeUndoAt = 0L
@@ -5111,7 +5148,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     progress("Looking at your shots… ${i + 1}/${todo.size}")
                     shotCache[shotKey(c)] = withContext(Dispatchers.IO) { com.cineforge.app.engine.AutoGrade.analyze(ctx, c) }
                 }
-                val cur = project ?: return
+                // The colours from before are kept, for None.
+                val cur = marked(project ?: return, null)
                 val unread = cur.clips.count { shotCache[shotKey(it)] == null }
                 todo.filter { shotCache[shotKey(it)] == null }.forEach { shotCache.remove(shotKey(it)) }   // try again next time
                 if (unread == cur.clips.size) { message = "Couldn't read your clips to measure them. Please share diagnostics (Settings)."; CrashLog.log("autograde", "no frames from ${cur.clips.size} clips"); return }

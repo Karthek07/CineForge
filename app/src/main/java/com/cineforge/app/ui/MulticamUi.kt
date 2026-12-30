@@ -33,6 +33,16 @@ fun AtmospherePanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Text(if (vm.gradeClip != null) "Applies to the selected clip." else "Applies to all clips (select a clip to change only that one).",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NoneGrade(vm, p.rain == 0f && p.snow == 0f && p.fog == 0f && p.dust == 0f && p.embers == 0f && p.leak == 0f && p.lutId != "cine.dayfornight") { val dfn = it.lutId == "cine.dayfornight"; it.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f, lutId = if (dfn) null else it.lutId, exposure = if (dfn) 0f else it.exposure, highlights = if (dfn) 0f else it.highlights, temperature = if (dfn) 0f else it.temperature, saturation = if (dfn) 0f else it.saturation, contrast = if (dfn) 0f else it.contrast) }
+            Pill("Day for night", p.lutId == "cine.dayfornight") {
+                vm.update(vm.params.copy(lutId = "cine.dayfornight", lutAmount = 1f, exposure = -1.2f, highlights = -0.4f, temperature = -0.35f,
+                    saturation = -0.35f, contrast = 0.1f))
+            }
+            Pill("Storm", false) { vm.update(vm.params.copy(rain = 0.85f, fog = 0.35f, exposure = vm.params.exposure - 0.4f, saturation = -0.25f, temperature = -0.15f)) }
+            Pill("Blizzard", false) { vm.update(vm.params.copy(snow = 1f, fog = 0.5f, temperature = -0.2f)) }
+            Pill("Battlefield", false) { vm.update(vm.params.copy(embers = 0.7f, dust = 0.5f, fog = 0.3f, temperature = 0.15f)) }
+        }
         listOf<Triple<String, Float, (Float) -> com.cineforge.app.engine.GradeParams>>(
             Triple("Rain", p.rain) { v -> vm.params.copy(rain = v) },
             Triple("Snow", p.snow) { v -> vm.params.copy(snow = v) },
@@ -41,18 +51,7 @@ fun AtmospherePanel(vm: EditorViewModel) {
             Triple("Embers", p.embers) { v -> vm.params.copy(embers = v) },
             Triple("Light leaks", p.leak) { v -> vm.params.copy(leak = v) },
         ).forEach { (n, v, set) ->
-            ValueSlider(n, "${(v * 100).roundToInt()}", v, 0f..1f) { vm.update(set(it)) }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { val dfn = it.lutId == "cine.dayfornight"; it.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f, lutId = if (dfn) null else it.lutId, exposure = if (dfn) 0f else it.exposure, highlights = if (dfn) 0f else it.highlights, temperature = if (dfn) 0f else it.temperature, saturation = if (dfn) 0f else it.saturation, contrast = if (dfn) 0f else it.contrast) }
-            Pill("Day for night", p.lutId == "cine.dayfornight") {
-                vm.update(vm.params.copy(lutId = "cine.dayfornight", lutAmount = 1f, exposure = -1.2f, highlights = -0.4f, temperature = -0.35f,
-                    saturation = -0.35f, contrast = 0.1f))
-            }
-            Pill("Storm", false) { vm.update(vm.params.copy(rain = 0.85f, fog = 0.35f, exposure = vm.params.exposure - 0.4f, saturation = -0.25f, temperature = -0.15f)) }
-            Pill("Blizzard", false) { vm.update(vm.params.copy(snow = 1f, fog = 0.5f, temperature = -0.2f)) }
-            Pill("Battlefield", false) { vm.update(vm.params.copy(embers = 0.7f, dust = 0.5f, fog = 0.3f, temperature = 0.15f)) }
-            Pill("Clear all", false) { vm.update(vm.params.copy(rain = 0f, snow = 0f, fog = 0f, dust = 0f, embers = 0f, leak = 0f)) }
+            ValueSlider(n, "${(v * 100).roundToInt()}", v, 0f..1f, default = 0f) { vm.update(set(it)) }
         }
         Text("Animated and generated on the GPU in full resolution, so it looks the same in 4K export. The grade sits on top, like real weather.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
@@ -142,8 +141,8 @@ fun SkyPanel(vm: EditorViewModel) {
         Text("AI finds the sky in every frame and swaps it. The scene below takes a little of the new sky's light.",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetGrade(vm) { it.copy(skyType = 0) }
-            listOf("Off" to 0, "Golden hour" to 1, "Clear blue" to 2, "Storm" to 3, "Night" to 4, "Pink dusk" to 5).forEach { (n, k) ->
+            NoneGrade(vm) { it.copy(skyType = 0) }
+            listOf("Golden hour" to 1, "Clear blue" to 2, "Storm" to 3, "Night" to 4, "Pink dusk" to 5).forEach { (n, k) ->
                 Pill(n, p.skyType == k) { vm.update(vm.params.copy(skyType = k)) }
             }
             Pill("Your photo…", p.skyType == 6) { onPickPhoto() }
@@ -169,12 +168,12 @@ fun DepthPanel(vm: EditorViewModel) {
         Text("An AI depth map of every frame (what's near, what's far) drives real camera tricks.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Text("Moves (on the clip at the playhead)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NonePill((vm.selectedClip?.let { listOf(it) } ?: vm.project?.clips.orEmpty()).none { c -> listOf("parX", "parY", "dolly").any { c.track(it) != null } }) { vm.depthMove(5) }
             Pill("2.5D slide", false) { vm.depthMove(0) }
             Pill("2.5D rise", false) { vm.depthMove(1) }
             Pill("Vertigo", false) { vm.depthMove(2) }
             Pill("Reverse vertigo", false) { vm.depthMove(3) }
             Pill("Rack focus", false) { vm.depthMove(4) }
-            Pill("Remove", false) { vm.depthMove(5) }
         }
         Text("2.5D: near things move more than far ones, like a real camera move. Vertigo: the background grows while your subject keeps its size (the Jaws / Vertigo shot).",
             fontSize = 11.sp, color = Muted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))

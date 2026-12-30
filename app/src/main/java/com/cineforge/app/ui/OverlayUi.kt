@@ -93,8 +93,7 @@ fun OverlayPanel(vm: EditorViewModel, o: OverlayClip) {
         }
         Label("Blend")
         LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { ResetOne(o.blend != 0) { vm.updateOverlay(o.id) { it.copy(blend = 0) } } }
-            itemsIndexed(OverlayClip.BLEND_NAMES) { i, n -> Pill(n, o.blend == i) { vm.updateOverlay(o.id) { it.copy(blend = i) } } }
+            itemsIndexed(OverlayClip.BLEND_NAMES) { i, n -> Pill(if (i == 0) "None" else n, o.blend == i) { vm.updateOverlay(o.id) { it.copy(blend = i) } } }
         }
         AnimRow("In", o.anim.inType, o.anim.inDir, o.anim.inMs,
             onType = { v -> vm.updateOverlay(o.id) { it.copy(anim = it.anim.copy(inType = v)) } },
@@ -113,10 +112,10 @@ fun OverlayPanel(vm: EditorViewModel, o: OverlayClip) {
                     Pill("Cancel", false) { vm.cancelOverlayTrack() }
                 }
                 o.follow != null -> {
+                    NonePill(false) { vm.untrackOverlay() }
                     Pill("Tracked ✓", true) {}
                     Pill("Follow size", o.follow.followSize) { vm.updateOverlay(o.id) { it.copy(follow = it.follow?.let { f -> f.copy(followSize = !f.followSize) }) } }
                     Pill("Re-track here", false) { vm.trackOverlay() }
-                    Pill("Untrack", false) { vm.untrackOverlay() }
                 }
                 else -> Pill("Track subject under it", false) { vm.trackOverlay() }
             }
@@ -171,7 +170,7 @@ fun KeyPanel(vm: EditorViewModel, o: OverlayClip) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Pill(if (k.enabled) "Key on" else "Key off", k.enabled) { set { it.copy(enabled = !k.enabled) } }
+            NonePill(!k.enabled) { vm.updateOverlay(o.id) { it.copy(key = null) } }
             Box(
                 Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF000000 or k.color.toLong()))
                     .border(2.dp, if (vm.eyedropper) White else Dim, CircleShape)
@@ -200,19 +199,18 @@ fun KeyPanel(vm: EditorViewModel, o: OverlayClip) {
 fun ScenePanel(vm: EditorViewModel, o: OverlayClip) {
     fun set(f: (OverlayClip) -> OverlayClip) = vm.updateOverlay(o.id, f = f)
     Column(Modifier.panelScroll().padding(top = 4.dp, bottom = 14.dp)) {
-        Label("Place it")
+        Label("Place it (None = in front)")
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ResetOne(o.people != 0) { set { it.copy(people = 0) } }
-            listOf("In front", "Behind people", "Inside people").forEachIndexed { i, n -> Pill(n, o.people == i) { set { it.copy(people = i) } } }
+            NonePill(o.people == 0) { set { it.copy(people = 0, backdrop = 0f) } }
+            listOf("Behind people", "Inside people").forEachIndexed { i, n -> Pill(n, o.people == i + 1) { set { it.copy(people = i + 1) } } }
         }
         if (o.people == OverlayClip.PEOPLE_INSIDE) ValueSlider("Around them", if (o.backdrop > 0.005f) "white ${plainPct(o.backdrop)}" else if (o.backdrop < -0.005f) "black ${plainPct(-o.backdrop)}" else "the shot",
             o.backdrop, -1f..1f, default = 0f) { v -> set { it.copy(backdrop = v) } }
         Label("Make it belong (green screen, clones, cut-outs)")
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ResetOne(o.wrap != 0f || o.cast != 0f) { set { it.copy(wrap = 0f, cast = 0f, castLen = -0.35f) } }
+            NonePill(o.wrap == 0f && o.cast == 0f) { set { it.copy(wrap = 0f, cast = 0f, castLen = -0.35f) } }
             Pill("Natural", o.wrap == 0.45f && o.cast == 0.6f) { set { it.copy(wrap = 0.45f, cast = 0.6f) } }
             Pill("Bright backlight", o.wrap == 0.9f && o.castLen > 0f) { set { it.copy(wrap = 0.9f, cast = 0.7f, castLen = 0.45f) } }
-            Pill("Off", o.wrap == 0f && o.cast == 0f) { set { it.copy(wrap = 0f, cast = 0f) } }
         }
         ValueSlider("Light wrap", plainPct(o.wrap), o.wrap, 0f..1f, default = 0f) { v -> set { it.copy(wrap = v) } }
         ValueSlider("Ground shadow", plainPct(o.cast), o.cast, 0f..1f, default = 0f) { v -> set { it.copy(cast = v) } }
@@ -275,8 +273,8 @@ fun ShapePanel(vm: EditorViewModel, o: OverlayClip) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ResetOne(s.kind != 0) { set { it.copy(kind = 0) } }
-            listOf("Rectangle", "Rounded", "Circle").forEachIndexed { i, n -> Pill(n, s.kind == i) { set { it.copy(kind = i) } } }
+            NonePill(s == com.cineforge.app.model.OverlayShape()) { set { com.cineforge.app.model.OverlayShape() } }
+            listOf("Rectangle", "Rounded", "Circle").forEachIndexed { i, n -> Pill(n, s.kind == i && s != com.cineforge.app.model.OverlayShape()) { set { it.copy(kind = i) } } }
             Spacer(Modifier.width(6.dp))
             BORDER_COLORS.forEach { col ->
                 Box(

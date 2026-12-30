@@ -61,7 +61,7 @@ fun TitlesPanel(vm: EditorViewModel) {
     }
     Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetOne(style != Titles.Style.FEATURE) { style = Titles.Style.FEATURE }
+            ResetWord(style != Titles.Style.FEATURE) { style = Titles.Style.FEATURE }
             Titles.Style.entries.filter { it != Titles.Style.CAPTION }.forEach { s -> Pill(s.label, style == s) { style = s } }
         }
         if (style != Titles.Style.CRAWL) {
@@ -73,16 +73,18 @@ fun TitlesPanel(vm: EditorViewModel) {
             Field(l2, style.hint2) { l2 = it }
             Label("Length")
             Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ResetOne(dur != 4000L) { dur = 4000L }
+                ResetWord(dur != 4000L) { dur = 4000L }
                 listOf(3000L, 4000L, 6000L, 8000L).forEach { d -> Pill("${d / 1000}s", dur == d) { dur = d } }
             }
             Label("Animation")
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ResetOne(fx != 1) { fx = 1 }
+                ResetWord(fx != 1) { fx = 1 }
                 com.cineforge.app.engine.TITLE_FX_NAMES.forEachIndexed { i, n -> Pill(n, fx == i) { fx = i } }
             }
             Note(com.cineforge.app.engine.TITLE_FX_NOTES[fx])
             Row(Modifier.padding(start = 18.dp, top = 12.dp)) {
+                NoneTool()
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
                 Pill(if (vm.titleBusy) "Adding…" else "Add at playhead", true) { if (!vm.titleBusy) vm.addTitle(style, l1, l2, dur, behind, fx) }
                 androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
                 Pill("Behind people", behind) { behind = !behind }
@@ -93,10 +95,12 @@ fun TitlesPanel(vm: EditorViewModel) {
             Field(credits, "Role: Name (one per line). Lines without ':' are headings.", lines = 8) { credits = it }
             Label("Speed")
             Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ResetOne(speed != 9f) { speed = 9f }
+                ResetWord(speed != 9f) { speed = 9f }
                 listOf("Slow" to 12f, "Normal" to 9f, "Fast" to 6f).forEach { (n, v) -> Pill(n, speed == v) { speed = v } }
             }
             Row(Modifier.padding(start = 18.dp, top = 12.dp)) {
+                NoneTool()
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
                 Pill(if (vm.titleBusy) "Adding…" else "Add end credits at playhead", false) { if (!vm.titleBusy) vm.addCrawl(l1, credits, speed) }
             }
             Note("The credits roll up from the bottom of the frame to the top. Put them over black or your last shot.")
@@ -109,6 +113,7 @@ fun TitlesPanel(vm: EditorViewModel) {
 fun TrailerSoundsPanel(vm: EditorViewModel) {
     Column(Modifier.panelScroll().padding(top = 6.dp, bottom = 16.dp)) {
         Note("Made in the app, free to use. Hits start at the playhead; risers and swells end on it, right on your cut.")
+        Row(Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp)) { NoneTool() }
         TrailerSounds.Kind.entries.forEach { k ->
             Row(Modifier.fillMaxWidth().clickable(enabled = !vm.titleBusy) { vm.addTrailerSound(k) }.padding(horizontal = 20.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -139,7 +144,7 @@ fun TrailerPanel(vm: EditorViewModel) {
         Note("One tap: AI picks your best moments and cuts a trailer as a new project. Each genre has its own look, cards, slow motion, shakes, film burns and sound hits. With a song in the project, every cut lands on the beat. Your project stays unchanged.")
         Label("Genre")
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetOne(genre != 0) { genre = 0 }
+            ResetWord(genre != 0) { genre = 0 }
             vm.genres.forEachIndexed { i, x -> Pill(x.name, genre == i) { genre = i } }
             Pill("Classic", genre == -1) { genre = -1 }
         }
@@ -153,7 +158,7 @@ fun TrailerPanel(vm: EditorViewModel) {
         Field(end, g?.end ?: "COMING SOON") { end = it }
         Label("Length")
         Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ResetOne(len != 30) { len = 30 }
+            ResetWord(len != 30) { len = 30 }
             listOf(30, 45, 60).forEach { s -> Pill("~${s}s", len == s) { len = s } }
         }
         Row(Modifier.padding(start = 18.dp, top = 12.dp)) {

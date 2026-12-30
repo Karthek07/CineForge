@@ -53,7 +53,7 @@ fun MyTemplates(vm: EditorViewModel) {
         if (naming) Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(name, { name = it.take(40) }, singleLine = true, colors = bwFieldColors(), placeholder = { Text("Name") }, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp)); Pill("Save", true) { naming = false; vm.saveAsTemplate(name) }
-        } else SwipeRow { Pill("Save this edit as a template", true) { name = vm.project?.name ?: ""; naming = true } }
+        } else SwipeRow { NonePill(!vm.hasTemplate(true)) { vm.noTemplate(true) }; Pill("Save this edit as a template", true) { name = vm.project?.name ?: ""; naming = true } }
         Small("Keeps the length of every shot, the look, camera moves, titles, music, and the transitions you put in. Tap a template, pick new clips, and you get a new project.")
         Spacer(Modifier.height(10.dp))
         SwipeRow {
@@ -83,7 +83,7 @@ fun MovieSoundPanel(vm: EditorViewModel) {
             if (cues == null) {
                 Small("Watches your film and suggests its sounds: waves for a beach, traffic for a street, footsteps in time with the walk, a whoosh on a fast move.", 4)
                 Spacer(Modifier.height(12.dp))
-                SwipeRow { Pill(busy ?: "Watch my film", true) { vm.suggestSounds() }; if (vm.filmSounds > 0) Pill("Remove film sounds (${vm.filmSounds})", false) { vm.removeFilmSounds() } }
+                SwipeRow { NonePill(vm.filmSounds == 0) { if (vm.filmSounds > 0) vm.removeFilmSounds() }; Pill(busy ?: "Watch my film", true) { vm.suggestSounds() } }
                 Small(if (vm.freesoundKey.isBlank()) "Made by the app itself. With your free Freesound key (Settings) you get real recordings instead." else "Real recordings from Freesound. Footsteps are made by the app, so they land on every step.", 10)
                 return@Column
             }
@@ -101,6 +101,7 @@ fun MovieSoundPanel(vm: EditorViewModel) {
             }
         }
         if (cues?.isNotEmpty() == true) Row(Modifier.padding(top = 4.dp, bottom = 8.dp)) { SwipeRow {
+            NonePill(vm.filmSounds == 0) { if (vm.filmSounds > 0) vm.removeFilmSounds() }
             Pill(busy ?: "Add ${cues.count { it.on }} sound${if (cues.count { it.on } == 1) "" else "s"}", true) { vm.addCues() }
             Pill("Watch again", false) { vm.suggestSounds() }
         } }
