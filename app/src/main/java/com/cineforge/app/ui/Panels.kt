@@ -554,6 +554,12 @@ fun FiltersPanel(vm: EditorViewModel, thumb: ImageBitmap?) {
     val none = !lutActive && p.look == 0
     val noFilter = { vm.eachGrade(reset = true, dropCube = true) { it.copy(look = 0, lookAmount = 1f, lutId = null, lutAmount = 1f) } }
     Column(Modifier.panelScroll().padding(top = 10.dp)) {
+        // What is on now, and the way back, before anything else.
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            NonePill(none) { noFilter() }
+            (LutLibrary.def(p.lutId)?.name ?: vm.lutName)?.let { Pill(it, true) {} }
+            if (p.look != 0) LOOKS.firstOrNull { it.id == p.look }?.let { Pill(it.name, true) {} }
+        }
         if (lutActive) {
             ValueSlider("LUT strength", plainPct(p.lutAmount), p.lutAmount, 0f..1f, trailing = { KeyControls(vm, "lutAmount") }, default = 1f) {
                 vm.update(vm.params.copy(lutAmount = it))

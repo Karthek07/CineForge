@@ -114,7 +114,7 @@ class PanelTest {
     @Test fun nones1() = nones(1)
     @Test fun nones2() = nones(2)
     /** A few tools only, also to see them. */
-    @Test fun nonesFew() = nones(-1, listOf(Tool.ROOM, Tool.CAPTIONS, Tool.PHOTO3D, Tool.AUTOEDIT, Tool.HYPERLAPSE, Tool.ROOM, Tool.FILTERS, Tool.CURVES, Tool.WHEELS, Tool.PRESETS, Tool.TEMPLATES, Tool.CROP, Tool.MASKS))
+    @Test fun nonesFew() = nones(-1, listOf(Tool.FILTERS, Tool.PRESETS, Tool.TEMPLATES))
 
     private fun nones(part: Int, few: List<Tool>? = null) {
         sh("settings put global hide_error_dialogs 1")
@@ -144,7 +144,7 @@ class PanelTest {
             TestKit.main { vm.testTool = ""; vm.clearSelection(); vm.applyEdit(base.copy(grade = odd)); val p = vm.project!!; when { t.name in audio -> vm.select(Selection.Audio(p.audio[0].id)); t.name in over -> vm.select(Selection.Clip(p.overlays[0].id)); t.name in clip -> vm.select(Selection.Clip(p.clips[0].id)); t == Tool.TRANSITION -> vm.selectNearestCut(); else -> {} }
                 if (t == Tool.TEMPLATES) vm.applyTemplate(com.cineforge.app.ui.TEMPLATES[2]) }
             SystemClock.sleep(300); TestKit.main { vm.testTool = t.name }; SystemClock.sleep(1300)
-            if (few != null) SystemClock.sleep(1500)
+            if (few != null) { sh("am force-stop com.google.android.apps.nexuslauncher"); SystemClock.sleep(2500) }
             if (t == Tool.TEMPLATES) tap("OK")
             TestKit.show(screen(), "no_${t.name}", 340)
             var n = 0; val seen = HashSet<Int>()
