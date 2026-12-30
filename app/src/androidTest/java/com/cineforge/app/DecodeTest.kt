@@ -34,4 +34,18 @@ class DecodeTest {
         why.entries.sortedByDescending { it.value }.take(8).forEach { TestKit.log("DECODE why ${it.value} x ${it.key}") }
         TestKit.log("DECODE done: ${pics.get()} pictures, ${good.get()} read, ${failed.get()} given up, app still alive")
     }
+
+    /** The emulator's HEVC decoder breaks on this 10-bit video each time: hundreds of tries, four at once. */
+    @Test
+    fun breakingDecoder() {
+        check(org.opencv.android.OpenCVLoader.initLocal()); val f = TestKit.asset("hlg.mp4"); val tries = AtomicInteger(); val broke = AtomicInteger(); val until = System.currentTimeMillis() + 170_000
+        (0 until 4).map { Thread {
+            while (System.currentTimeMillis() < until) {
+                runCatching { VideoFrames.decode(TestKit.ctx, f, 0L, 100_000L, 64, color = false, isCancelled = { System.currentTimeMillis() > until }) { _, m -> m.release(); throw IllegalArgumentException("enough") } }
+                    .onFailure { if (it !is IllegalArgumentException) broke.incrementAndGet() }
+                if (tries.incrementAndGet() % 50 == 0) TestKit.log("BREAK ${tries.get()} tries, decoder broke ${broke.get()} times")
+            }
+        }.also { it.start() } }.forEach { it.join() }
+        TestKit.log("BREAK done: ${tries.get()} tries, decoder broke ${broke.get()} times, app still alive")
+    }
 }
