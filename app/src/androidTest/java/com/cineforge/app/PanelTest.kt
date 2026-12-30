@@ -234,15 +234,16 @@ class PanelTest {
         lateinit var vm: EditorViewModel
         TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java] }; sh("am force-stop com.google.android.apps.nexuslauncher")
         /** Brightness around a point of the 16:9 picture. */
-        fun at(b: Bitmap, x: Float, y: Float): Int { val c = b.copy(Bitmap.Config.ARGB_8888, false); var t = 0; var n = 0; val top = 0.1735f + 0.26f * y
+        fun at(b: Bitmap, x: Float, y: Float): Int { val c = b.copy(Bitmap.Config.ARGB_8888, false); var t = 0; var n = 0; val top = 0.2228f + 0.26f * y   // no panel open
             for (dy in -8..8 step 4) for (dx in -8..8 step 4) { val p = c.getPixel((b.width * x).toInt() + dx, (b.height * top).toInt() + dy); t += ((p shr 16) and 255) + ((p shr 8) and 255) + (p and 255); n += 3 }; return t / n }
-        for ((clip, on, off) in listOf(Triple("coffee.jpg", 0.42f to 0.82f, 0.14f to 0.08f), Triple("person.mp4", 0.40f to 0.42f, 0.10f to 0.12f), Triple("hlg.mp4", 0.5f to 0.5f, 0.05f to 0.05f))) {
+        for ((clip, on, off) in listOf(Triple("person.mp4", 0.40f to 0.42f, 0.10f to 0.12f), Triple("coffee.jpg", 0.42f to 0.82f, 0.14f to 0.5f), Triple("hlg.mp4", 0.5f to 0.5f, 0.05f to 0.05f))) {
             TestKit.main { vm.createProject(listOf(TestKit.asset(clip)), Project.ASPECT_16_9) }
             if (!TestKit.waitFor(60) { vm.project?.clips?.size == 1 }) { check(false, "$clip opens"); continue }
-            SystemClock.sleep(9000); val a = screen(); TestKit.show(a, "sl_${clip}_0", 340)
+            fun shot(): Bitmap { repeat(6) { screen().let { if (it.width > 200) return it } }; error("no screenshot") }
+            SystemClock.sleep(9000); val a = shot(); TestKit.show(a, "sl_${clip}_0", 340)
             TestKit.main { vm.addAiMask(com.cineforge.app.engine.MaskType.SUBJECT); val m = (vm.project!!.clips[0].grade ?: vm.project!!.grade).masks.last(); vm.updateMask(m.id) { it.copy(exposure = -3f) } }
             var b = a; val t0 = SystemClock.elapsedRealtime()
-            while (SystemClock.elapsedRealtime() - t0 < 90_000) { SystemClock.sleep(3000); b = screen(); if (at(b, on.first, on.second) < at(a, on.first, on.second) * 0.7f) break }
+            while (SystemClock.elapsedRealtime() - t0 < 90_000) { SystemClock.sleep(3000); b = shot(); if (at(b, on.first, on.second) < at(a, on.first, on.second) * 0.7f) break }
             TestKit.show(b, "sl_${clip}_1", 340)
             val s0 = at(a, on.first, on.second); val s1 = at(b, on.first, on.second); val r0 = at(a, off.first, off.second); val r1 = at(b, off.first, off.second)
             val what = "$clip: subject $s0 -> $s1, rest $r0 -> $r1 after ${(SystemClock.elapsedRealtime() - t0) / 1000} s"
