@@ -67,6 +67,10 @@ jobs:
             https://huggingface.co/Acly/MobileSAM/resolve/main/mobile_sam_image_encoder.onnx
           curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/sam_dec.onnx \
             https://huggingface.co/Acly/MobileSAM/resolve/main/sam_mask_decoder_single.onnx
+          # Main subject finder (U2-Net small, Apache-2.0)
+          curl -fL --retry 6 --retry-delay 10 -o app/src/main/assets/models/u2netp.onnx \
+            https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+          test $(stat -c%s app/src/main/assets/models/u2netp.onnx) -gt 4000000
           test $(stat -c%s app/src/main/assets/models/rvm.onnx) -gt 10000000
           test $(stat -c%s app/src/main/assets/models/sam_enc.onnx) -gt 20000000
           test $(stat -c%s app/src/main/assets/models/sam_dec.onnx) -gt 10000000

@@ -134,7 +134,7 @@ object Powers {
             // Video matting: real alpha with hair and motion blur, steady from frame to frame.
             matting.alpha(bmp, Matting.ratioFor(bmp))
         } else if (target == 2) {
-            val s = AiMasks.subjectsShared(ctx, bmp)
+            val s = AiMasks.subjects(ctx, bmp)
             val out = FloatArray(w * h)
             val b = box ?: floatArrayOf(0.5f, 0.5f, 1f, 1f)
             val bx0 = (b[0] - b[2] / 2) * w; val bx1 = (b[0] + b[2] / 2) * w; val by0 = (b[1] - b[3] / 2) * h; val by1 = (b[1] + b[3] / 2) * h
@@ -175,7 +175,7 @@ object Powers {
         val cov = if (target == 2 && Sam.available(ctx)) {
             Sam.mask(ctx, Sam.encode(ctx, bmp), null, floatArrayOf(u, v), w, h)
         } else if (target == 2) {
-            val s = AiMasks.subjectsShared(ctx, bmp)
+            val s = AiMasks.subjects(ctx, bmp)
             AiMasks.objectAt(s, (u * w).toInt(), (v * h).toInt())?.let { AiMasks.resize(it, w, h).v } ?: return null
         } else maskFor(ctx, bmp, 0, null, false, if (Matting.available(ctx)) Matting(ctx) else null)
         // Connected region under (or nearest to) the tap.

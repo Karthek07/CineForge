@@ -2,14 +2,10 @@ package com.cineforge.app.engine
 
 import android.content.Context
 import android.graphics.Bitmap
-import com.google.android.gms.common.moduleinstall.ModuleInstall
-import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.Segmentation
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
-import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
@@ -21,7 +17,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * AI masks, all on the phone and free (Google ML Kit + OpenCV): the main subject(s), one object
+ * AI masks, all on the phone and free: the main subject(s), one object
  * you tap, people, and the sky. Results are coverage maps (0..1) the size of the input picture.
  * Call off the main thread.
  */
@@ -33,81 +29,22 @@ object AiMasks {
         fun at(px: Int, py: Int): Float = if (px < x || py < y || px >= x + w || py >= y + h) 0f else v[(py - y) * w + (px - x)]
     }
 
-    private fun subjectClient() = SubjectSegmentation.getClient(
-        SubjectSegmenterOptions.Builder()
-            .enableForegroundConfidenceMask()
-            .enableMultipleSubjects(SubjectSegmenterOptions.SubjectResultOptions.Builder().enableConfidenceMask().build())
-            .build(),
-    )
-
-    /** Every subject in the picture: their union, and each one on its own (for "tap an object"). */
+    /** The main subject(s) of the picture: their union, and each separate piece on its own (for "tap an object"). */
     fun subjects(ctx: Context, bmp: Bitmap): Subjects {
-        if (com.cineforge.app.NativeGuard.disabled("subject")) return Subjects(Coverage(bmp.width, bmp.height, FloatArray(bmp.width * bmp.height)), emptyList())
-        return com.cineforge.app.NativeGuard.run("subject") { subjectsStill(ctx, bmp) }
-    }
-
-    private fun subjectsStill(ctx: Context, bmp: Bitmap): Subjects {
-        val seg = subjectClient()
-        try {
-            // The model comes with Google Play services: make sure it's on the phone (first use downloads it once).
-            runCatching {
-                Tasks.await(ModuleInstall.getClient(ctx).installModules(ModuleInstallRequest.newBuilder().addApi(seg).build()), 120, TimeUnit.SECONDS)
-            }
-            val r = Tasks.await(seg.process(InputImage.fromBitmap(bmp, 0)), 60, TimeUnit.SECONDS)
-            val w = bmp.width; val h = bmp.height
-            val fg = FloatArray(w * h)
-            r.foregroundConfidenceMask?.let { b -> b.rewind(); b.get(fg, 0, min(fg.size, b.remaining())) }
-            val parts = r.subjects.mapNotNull { s ->
-                val m = s.confidenceMask ?: return@mapNotNull null
-                val v = FloatArray(s.width * s.height)
-                m.rewind(); m.get(v, 0, min(v.size, m.remaining()))
-                Part(s.startX, s.startY, s.width, s.height, v)
-            }
-            return Subjects(Coverage(w, h, fg), parts)
-        } finally {
-            seg.close()
-        }
-    }
-
-    private val shared by lazy { subjectClient() }
-    @Volatile private var installed = false
-
-    /** Same as [subjects] with a client kept open (videos call this every frame). */
-    fun subjectsShared(ctx: Context, bmp: Bitmap): Subjects {
-        // ML Kit subject segmentation crashed natively on this phone before: use the people model instead.
-        if (com.cineforge.app.NativeGuard.disabled("subject")) return subjectsFallback(bmp)
-        return com.cineforge.app.NativeGuard.run("subject") { subjectsMlKit(ctx, bmp) }
-    }
-
-    private fun subjectsFallback(bmp: Bitmap): Subjects {
-        val cov = people(bmp)
+        val cov = if (Salient.available(ctx)) Salient.find(ctx, bmp) else people(bmp)
+        org.opencv.android.OpenCVLoader.initLocal()
         val w = cov.w; val h = cov.h
-        var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
-        for (y in 0 until h) for (x in 0 until w) if (cov.v[y * w + x] > 0.3f) { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y }
-        val parts = if (x1 < 0) emptyList() else {
-            val pw = x1 - x0 + 1; val ph = y1 - y0 + 1
-            listOf(Part(x0, y0, pw, ph, FloatArray(pw * ph) { i -> cov.v[(y0 + i / pw) * w + x0 + i % pw] }))
+        val bin = Mat(h, w, CvType.CV_8UC1); bin.put(0, 0, ByteArray(w * h) { if (cov.v[it] > 0.4f) 1 else 0 })
+        val lab = Mat(); val stats = Mat(); val cen = Mat()
+        val n = Imgproc.connectedComponentsWithStats(bin, lab, stats, cen, 8, CvType.CV_32S)
+        val labels = IntArray(w * h); lab.get(0, 0, labels)
+        val st = IntArray(n * 5); stats.get(0, 0, st)
+        val parts = (1 until n).filter { st[it * 5 + 4] > w * h / 500 }.sortedByDescending { st[it * 5 + 4] }.take(12).map { k ->
+            val x0 = st[k * 5]; val y0 = st[k * 5 + 1]; val pw = st[k * 5 + 2]; val ph = st[k * 5 + 3]
+            Part(x0, y0, pw, ph, FloatArray(pw * ph) { i -> val p = (y0 + i / pw) * w + x0 + i % pw; if (labels[p] == k) cov.v[p] else 0f })
         }
+        listOf(bin, lab, stats, cen).forEach { it.release() }
         return Subjects(cov, parts)
-    }
-
-    private fun subjectsMlKit(ctx: Context, bmp: Bitmap): Subjects {
-        val seg = shared
-        if (!installed) {
-            runCatching { Tasks.await(ModuleInstall.getClient(ctx).installModules(ModuleInstallRequest.newBuilder().addApi(seg).build()), 120, TimeUnit.SECONDS) }
-            installed = true
-        }
-        val r = Tasks.await(seg.process(InputImage.fromBitmap(bmp, 0)), 20, TimeUnit.SECONDS)
-        val w = bmp.width; val h = bmp.height
-        val fg = FloatArray(w * h)
-        r.foregroundConfidenceMask?.let { b -> b.rewind(); b.get(fg, 0, min(fg.size, b.remaining())) }
-        val parts = r.subjects.mapNotNull { s ->
-            val m = s.confidenceMask ?: return@mapNotNull null
-            val v = FloatArray(s.width * s.height)
-            m.rewind(); m.get(v, 0, min(v.size, m.remaining()))
-            Part(s.startX, s.startY, s.width, s.height, v)
-        }
-        return Subjects(Coverage(w, h, fg), parts)
     }
 
     /** The subject under (px, py) in picture pixels, or the nearest one. */

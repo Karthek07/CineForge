@@ -280,6 +280,8 @@ object Select {
         val pArea = p?.v?.average()?.toFloat() ?: 0f
         val cArea = c?.v?.average()?.toFloat() ?: 0f
         if (p != null && pArea > 0.01f && (c == null || cArea < 0.004f || overlap(c.v, p.v) > 0.5f)) return p
+        // A band from side to side (houses, hills) behind somebody is the background, not the subject.
+        if (p != null && c != null && pArea > 0.005f && cArea < 0.4f && boxOf(c)?.let { it[0] < 0.07f && it[2] > 0.93f } == true) return p
         if (c != null && cArea >= 0.004f) {
             if (Sam.available(ctx)) boxOf(c)?.let { b ->
                 val s = inBox(ctx, bmp, Sam.encode(ctx, bmp), b)

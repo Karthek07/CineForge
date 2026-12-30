@@ -150,7 +150,7 @@ object AiVision {
                         val f = fs.maxBy { it.size }; lx = f.cx; ly = (f.cy + f.size * 0.25f).coerceIn(0f, 1f)
                     } else {
                         runCatching {
-                            val s = AiMasks.subjectsShared(ctx, b).all
+                            val s = AiMasks.subjects(ctx, b).all
                             var sx = 0.0; var sy = 0.0; var sw = 0.0
                             for (y in 0 until s.h) for (x in 0 until s.w) { val v = s.v[y * s.w + x]; if (v > 0.5f) { sx += x * v; sy += y * v; sw += v } }
                             if (sw > s.w * s.h * 0.01) { lx = (sx / sw / s.w).toFloat(); ly = (sy / sw / s.h).toFloat() }

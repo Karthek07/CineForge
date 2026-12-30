@@ -100,6 +100,33 @@ class Matting(private val ctx: Context) {
 }
 
 /**
+ * The main subject of a picture, whatever it is (U²-Net small, Apache-2.0). It replaced Google's subject finder, whose
+ * own GPU thread took the whole app down on the owner's phone (v9.1.3 and v9.11.0): everything runs in ONNX Runtime now.
+ */
+object Salient {
+    private const val MODEL = "u2netp.onnx"
+    private const val N = 320
+    fun available(ctx: Context) = Ort.has(ctx, MODEL)
+
+    /** How much every pixel belongs to the subject (0..1, [bmp] size, top row first). [bmp] is only read here, never kept. */
+    fun find(ctx: Context, bmp: Bitmap): AiMasks.Coverage {
+        val s = Ort.asset(ctx, MODEL)
+        val small = Bitmap.createScaledBitmap(bmp, N, N, true)
+        val a = Ort.chw(small); if (small !== bmp) small.recycle()
+        var top = 1e-6f; for (v in a) if (v > top) top = v
+        val mean = floatArrayOf(0.485f, 0.456f, 0.406f); val std = floatArrayOf(0.229f, 0.224f, 0.225f); val n = N * N
+        for (c in 0..2) for (i in c * n until (c + 1) * n) a[i] = (a[i] / top - mean[c]) / std[c]
+        val v = FloatArray(n)
+        Ort.tensor(a, 1, 3, N.toLong(), N.toLong()).use { t ->
+            // The first of its seven outputs is the finished one.
+            s.run(mapOf(s.inputNames.first() to t), setOf(s.outputNames.first())).use { o -> val fb = (o.get(0) as OnnxTensor).floatBuffer; fb.get(v, 0, min(n, fb.remaining())) }
+        }
+        for (i in v.indices) v[i] = v[i].coerceIn(0f, 1f)
+        return AiMasks.resize(AiMasks.Coverage(N, N, v), bmp.width, bmp.height)
+    }
+}
+
+/**
  * MobileSAM (segment anything): a precise outline of whatever is under a tap or inside a box.
  * The picture is encoded once ([encode]); prompts are cheap ([mask]).
  */

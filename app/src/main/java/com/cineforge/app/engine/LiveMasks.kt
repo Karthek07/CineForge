@@ -230,7 +230,7 @@ class LiveMasks(private val ctx: Context) {
     private fun subject(bmp: Bitmap, person: AiMasks.Coverage): AiMasks.Coverage {
         val area = person.v.average()
         if (isPerson && area > 0.003) return person
-        val coarse = if (com.cineforge.app.NativeGuard.disabled("subject")) null else runCatching { AiMasks.subjectsShared(ctx, bmp).all }.getOrNull()
+        val coarse = runCatching { AiMasks.subjects(ctx, bmp).all }.getOrNull()
         val r = Select.subject(ctx, bmp, coarse, person)
         isPerson = r === person
         return r
@@ -238,7 +238,7 @@ class LiveMasks(private val ctx: Context) {
 
     /** The tapped object: inside its tracked box, or (no track) inside last frame's outline, or at the tap. */
     private fun objectMask(bmp: Bitmap, m: Mask, box: FloatArray?, last: FloatArray?, n: Int, slot: Int, emb: () -> Sam.Embedding): AiMasks.Coverage? {
-        if (!Sam.available(ctx)) return AiMasks.objectAt(AiMasks.subjectsShared(ctx, bmp), (m.cx * bmp.width).toInt(), (m.cy * bmp.height).toInt())
+        if (!Sam.available(ctx)) return AiMasks.objectAt(AiMasks.subjects(ctx, bmp), (m.cx * bmp.width).toInt(), (m.cy * bmp.height).toInt())
         val lastCov = last?.let { AiMasks.Coverage(n, n, it) }
         val b0 = box ?: lastCov?.let { Select.boxOf(it) }
         if (b0 == null) return Select.tap(ctx, bmp, m.cx, m.cy)

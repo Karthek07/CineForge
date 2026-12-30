@@ -218,12 +218,12 @@ object CrashLog {
 object NativeGuard {
     private var dir: File? = null
     private val disabled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    val names = mapOf("subject" to "AI subject finder (ML Kit)", "thumbs" to "system thumbnail reader")
+    val names = mapOf("thumbs" to "system thumbnail reader")
 
     fun install(ctx: Context, nativeCrash: Boolean) {
         val d = File(ctx.filesDir, "diag/native").apply { mkdirs() }; dir = d
         val off = File(d, "disabled.txt")
-        if (off.exists()) disabled += off.readLines().filter { it.isNotBlank() }
+        if (off.exists()) disabled += off.readLines().filter { it in names }
         val hot = d.listFiles { f -> f.name.endsWith(".busy") }.orEmpty()
         if (nativeCrash && hot.isNotEmpty()) {
             hot.forEach { disabled += it.name.removeSuffix(".busy") }

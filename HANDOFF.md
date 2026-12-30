@@ -806,3 +806,8 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 - The owner's ON1 pack (100 LUTs, ON1 + Lutify.me, their copyright) is NOT in the repo: this repo and its releases are public. He adds the zip on the phone. Do not commit third-party LUT files. The 13 Shutterstock LUTs (v5.0) were bundled when the repo was private and are still in assets/luts: decide with the owner.
 - `CubeLut.parse` is much faster (no regex per line).
 - Test: `PanelTest#myLuts` (made-up pack: import, names, on screen, exact result in an export, backup, removal).
+
+## v9.11.1 (versionCode 121): Google's subject finder removed (native crash)
+- Owner's report (9.11.0, S25 Ultra, Android 17): SIGSEGV in thread "drishti_gl_runn" of dl-MlkitSubjectSegmentation, 4 s after opening a 4K59 HDR clip. Same crash as v9.1.3; the NativeGuard switch can miss it, because Google's GPU thread can still be busy after its call has returned (marker already gone).
+- `play-services-mlkit-subject-segmentation` is out of the app. `Salient` (AiModels.kt, U2-Net small, Apache-2.0, 4.6 MB, fetched by CI) finds the subject in ONNX Runtime; `AiMasks.subjects` splits it into parts. Everything after it (matting for people, MobileSAM outline) is as before. `Select.subject` no longer takes a band of houses/hills for the subject when somebody stands in front.
+- Test: `SelectTest#mainSubject`.
