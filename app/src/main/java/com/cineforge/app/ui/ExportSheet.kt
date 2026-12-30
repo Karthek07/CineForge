@@ -69,9 +69,9 @@ fun ExportSheet(vm: EditorViewModel, onDismiss: () -> Unit) {
         Box(Modifier.padding(start = 10.dp, top = 6.dp).size(48.dp).clip(CircleShape).clickable { vm.saveExportChoices(); onDismiss() }, contentAlignment = Alignment.Center) {
             GlyphIcon(Glyph.CLOSE, Modifier.size(24.dp))
         }
-        if (vm.exporting || vm.savedUri != null) Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Picture(vm, 220)
-            Spacer(Modifier.height(30.dp))
+        if (vm.exporting || vm.savedUri != null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Picture(vm, 190)
+            Spacer(Modifier.height(26.dp))
         when {
             vm.exporting -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Exporting", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = White)
@@ -126,7 +126,7 @@ fun ExportSheet(vm: EditorViewModel, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
             }
             }
-            Spacer(Modifier.height(70.dp))
+            Spacer(Modifier.height(30.dp))
         } else ExportSettings(vm, startExport)
     }
 }

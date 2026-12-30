@@ -24,10 +24,12 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 object FrameRate {
-    private val USUAL = floatArrayOf(23.976f, 24f, 25f, 29.97f, 30f, 47.952f, 48f, 50f, 59.94f, 60f, 119.88f, 120f)
+    private val USUAL = floatArrayOf(24f, 25f, 30f, 48f, 50f, 60f, 120f)
+    /** The broadcast rates; only when the footage is exactly that (a "30" that measures 29.92 is a 30). */
+    private val BROADCAST = floatArrayOf(23.976f, 29.97f, 47.952f, 59.94f, 119.88f)
 
     /** Phones record "30" as 29.87 or 30.02; the film gets the real 30 (or 29.97 when that is what it was). */
-    fun usual(fps: Float): Float = USUAL.minBy { abs(it - fps) }.let { if (abs(it - fps) < 1.2f) it else fps.roundToInt().toFloat() }
+    fun usual(fps: Float): Float = BROADCAST.firstOrNull { abs(it - fps) < 0.004f } ?: USUAL.minBy { abs(it - fps) }.let { if (abs(it - fps) < 1.2f) it else fps.roundToInt().toFloat() }
 
     /** Going from [from] to [to] frames a second needs frames that were never filmed (30 to 60, 30 to 24, 60 to 24 …). */
     fun needsNew(from: Float, to: Float): Boolean {
