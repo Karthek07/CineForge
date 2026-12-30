@@ -453,6 +453,7 @@ private fun PhotoCropPanel(vm: EditorViewModel, src: PhotoRenderer.Decoded?) {
     Column(Modifier.panelScroll().padding(top = 8.dp, bottom = 16.dp)) {
         Text("Drag the corners or the middle of the frame on the photo.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 18.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NonePill(t == com.cineforge.app.engine.ClipTransform()) { vm.setPhotoTransform(com.cineforge.app.engine.ClipTransform()) }
             listOf("Free" to 0f, "Original" to fa, "1:1" to 1f, "4:5" to 0.8f, "3:2" to 1.5f, "16:9" to 16f / 9f, "2.39 film" to 2.39f, "9:16" to 9f / 16f, "2:3" to 2f / 3f).forEach { (n, a) ->
                 Pill(n, kotlin.math.abs(t.cropAspect - a) < 0.005f) { if (a == 0f) vm.setPhotoTransform(t.copy(cropAspect = 0f)) else setAspect(a) }
             }
