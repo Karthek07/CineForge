@@ -156,8 +156,8 @@ private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxWidth().panelScroll(Bg, 18, 0).padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(6.dp))
-            Picture(vm, 180)
-            Spacer(Modifier.height(30.dp))
+            Picture(vm, 150)
+            Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Title("Export setting")
@@ -176,16 +176,16 @@ private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
                 }
             }
             if (vm.exportAuto && !sound) Text("Same size and frame rate as your video.", fontSize = 12.sp, color = Muted, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Title("Export audio only") }
                 Toggle(sound) { vm.exportAudioOnly = it }
             }
             if (!sound && !vm.exportAuto) {
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(16.dp))
                 Box(Modifier.fillMaxWidth()) { Title("Resolution") }
                 Steps(sizes.map { sizeName(it) }, sizes.indexOf(vm.exportShortSide).let { if (it < 0) 4 else it }) { vm.exportShortSide = sizes[it] }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { Title("FPS") }
                     Text("Your video: ${fpsName(vm.filmedFps())}", fontSize = 12.sp, color = Muted)
@@ -200,7 +200,7 @@ private fun ExportSettings(vm: EditorViewModel, onExport: () -> Unit) {
                     }
                     Toggle(vm.exportSmooth) { vm.exportSmooth = it }
                 }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { Title("Average bitrate (Mbps)") }
                     Box(Modifier.clip(RoundedCornerShape(8.dp)).background(ChipBg).clickable { typing = true }.widthIn(min = 72.dp).padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
