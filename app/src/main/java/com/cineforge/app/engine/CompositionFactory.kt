@@ -45,7 +45,7 @@ object CompositionFactory {
         else Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
     }
 
-    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, targetFps: Int = 0, deep: Boolean = false, proxyOf: (VideoClip) -> String? = { null }): Composition? {
+    fun build(project: Project, holder: ParamsHolder, shortSide: Int, hdrMode: Int, preview: Boolean = false, targetFps: Int = 0, deep: Boolean = false, rate: Float = 0f, fill: Boolean = false, previewCap: Boolean = false, proxyOf: (VideoClip) -> String? = { null }): Composition? {
         com.cineforge.app.CrashLog.log("comp", "build ${if (preview) "preview" else "export"} ${project.clips.size} clips, ${project.overlays.size} overlays, short side $shortSide, hdr $hdrMode, powers ${project.clips.count { it.powers != null }}")
         if (project.clips.isEmpty()) return null
         runCatching { org.opencv.android.OpenCVLoader.initLocal() }
@@ -57,7 +57,7 @@ object CompositionFactory {
         // An HDR film takes the kind of HDR of its first HDR clip.
         val filmTransfer = project.clips.firstOrNull { it.isHdr }?.colorTransfer ?: 0
         val carry = HdrMix.testCarrier != null && !preview || hdrMode == Composition.HDR_MODE_KEEP_HDR && HdrMix.mixed(project)
-        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24, deep, if (carry) HdrMix.carrier(project, c) else null, if (hdrMode == Composition.HDR_MODE_KEEP_HDR && c.isHdr && c.colorTransfer != filmTransfer) filmTransfer else 0) }
+        val items = project.clips.mapIndexed { i, c -> videoItem(c, plan[i], cross[i], holder, w, h, hasOverlays, preview, if (preview) proxyOf(c) else null, project.shutterDeg, project.cine24, deep, if (carry) HdrMix.carrier(project, c) else null, if (hdrMode == Composition.HDR_MODE_KEEP_HDR && c.isHdr && c.colorTransfer != filmTransfer) filmTransfer else 0, if (fill) rate else 0f, previewCap) }
         val main = EditedMediaItemSequence.withAudioAndVideoFrom(items)
         val total = project.totalMs()
         val sequences = mutableListOf(main)
@@ -79,10 +79,12 @@ object CompositionFactory {
         sequences += audioTracks(sound, total)
         val b = Composition.Builder(sequences).setHdrMode(hdrMode)
         // Export frame rate (e.g. 24 for film): frames are dropped evenly to the target rate.
-        val fps = if (targetFps > 0) targetFps else if (project.cine24 && !preview) 24 else 0
+        val fps = if (rate > 0f) 0 else if (targetFps > 0) targetFps else if (project.cine24 && !preview) 24 else 0
         // Cinema mastering on the final mix (make-up gain to the loudness target, dialogue EQ, limiter).
         val master = project.master?.takeIf { it.on }?.let { listOf<AudioProcessor>(MasterProcessor(it.gainDb, it.ceilingDb, it.dialogueEq)) } ?: emptyList()
-        val vfx = if (fps > 0) listOf<androidx.media3.common.Effect>(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat())) else emptyList()
+        val vfx = if (fps > 0) listOf<androidx.media3.common.Effect>(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat()))
+            // The export: every frame exactly on time, none missing.
+            else if (rate > 0f && !preview) listOf<androidx.media3.common.Effect>(FrameRateEffect(rate, deep)) else emptyList()
         if (master.isNotEmpty() || vfx.isNotEmpty()) b.setEffects(Effects(master, vfx))
         return b.build()
     }
@@ -110,6 +112,28 @@ object CompositionFactory {
         return audio
     }
 
+    /** Only the film's sound, mixed as in the film (for an audio file). Null when there is none. */
+    fun buildSound(project: Project): Composition? {
+        if (project.clips.isEmpty()) return null
+        val plan = TransitionPlanner.plan(project); val cross = TransitionPlanner.planCross(project) { it.uri }
+        val total = project.totalMs()
+        val sequences = ArrayList<EditedMediaItemSequence>()
+        carriedSound(project, plan, cross) { true }?.let { sequences += it }
+        CrossAudio.handleSequence(project, cross, total * 1000L) { it.uri }?.let { sequences += it }
+        val act = if (project.duckMusic) SoundDesign.activity(project, total) else null
+        val sound = ArrayList<Piece>()
+        project.audio.forEach { a -> audioPiece(a, total, if (a.kind == AudioClip.KIND_MUSIC) act else null, project.duckDb)?.let { sound += it } }
+        if (project.transitionSfx > 0) sfxSequence(project, total)?.let { sequences += it }
+        project.overlays.filter { !it.clip.isImage && it.clip.hasAudio && it.clip.volume > 0.001f }.forEach { o ->
+            audioPiece(AudioClip(id = o.id, uri = o.clip.uri, sourceDurationMs = o.clip.sourceDurationMs, startMs = o.clip.startMs, endMs = o.clip.endMs, offsetMs = o.offsetMs, volume = o.clip.volume), total)?.let { sound += it }
+        }
+        sequences += audioTracks(sound, total)
+        if (sequences.isEmpty()) return null
+        val b = Composition.Builder(sequences)
+        project.master?.takeIf { it.on }?.let { b.setEffects(Effects(listOf<AudioProcessor>(MasterProcessor(it.gainDb, it.ceilingDb, it.dialogueEq)), emptyList())) }
+        return b.build()
+    }
+
     /** The own sound of clips whose picture is drawn onto an HDR carrier ([HdrMix]), as a track of its own. */
     private fun carriedSound(p: Project, plan: List<ClipTransitions>, cross: List<CrossPlan>, carried: (VideoClip) -> Boolean): EditedMediaItemSequence? {
         fun heard(c: VideoClip) = carried(c) && !c.isImage && c.hasAudio && c.volume > 0.001f && HdrMix.hasSound(c.uri)
@@ -126,7 +150,7 @@ object CompositionFactory {
         return seq.build()
     }
 
-    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false, deep: Boolean = false, carrier: String? = null, match: Int = 0): EditedMediaItem {
+    private fun videoItem(c: VideoClip, tr: ClipTransitions, cross: CrossPlan, holder: ParamsHolder, w: Int, h: Int, overlays: Boolean, preview: Boolean, proxy: String? = null, shutterDeg: Int = 0, cine24: Boolean = false, deep: Boolean = false, carrier: String? = null, match: Int = 0, fillTo: Float = 0f, cap: Boolean = false): EditedMediaItem {
         // Place every clip in the movie frame first (fit + keyframed transform, one bicubic resample
         // from the source pixels), run its transitions, then grade at the frame's resolution (so
         // bars, grain and vignette stay steady through camera moves and transitions).
@@ -143,6 +167,8 @@ object CompositionFactory {
             // Film motion: shutter blur and / or true 24p, on clips at normal speed.
             val out24 = if (cine24 && c.fps > 26f) 24 else 0
             if ((shutterDeg > 0 || out24 > 0) && smooth <= 1 && carrier == null && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f) add(CinemaMotionEffect(shutterDeg, out24, fine = !preview))
+            // Another frame rate than the clip's: the frames in between are really made, not repeated or skipped.
+            else if (fillTo > 0f && smooth <= 1 && carrier == null && !c.isImage && !c.hasRamp && kotlin.math.abs(c.speed - 1f) < 0.01f && FrameRate.needsNew(c.fps, fillTo)) add(CinemaMotionEffect(0, fillTo.roundToInt(), fine = !preview))
             // Superpowers on the camera frames (they need the picture as shot).
             if (!c.isImage && c.powers?.events?.isNotEmpty() == true) add(PowerFxEffect(holder, c.id))
             // A photo with depth: the camera really moves through it.
@@ -155,7 +181,7 @@ object CompositionFactory {
             // Overlay tracks over this clip (blend modes, keys, grades), then the cinema bars.
             if (overlays) add(OverlayCompositeEffect(holder, c.id, w, h, deep))
             // Preview only: the viewer's pinch zoom (never in the export).
-            if (preview) add(ViewZoomEffect(holder))
+            if (preview) add(ViewZoomEffect(holder, w, h))
         }
         if (carrier != null) {
             val mi = MediaItem.Builder().setUri(carrier).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setEndPositionMs(c.lengthMs).build()).build()
@@ -180,6 +206,8 @@ object CompositionFactory {
         val b = EditedMediaItem.Builder(mi)
             .setDurationUs(c.sourceDurationMs * 1000L)
             .setEffects(Effects(audio, video))
+        // A phone that can't play 60 fps with these effects plays an even 30 instead of a stuttering 60 (preview only).
+        if (cap && preview && c.fps > 32f && !c.hasRamp && smooth <= 1 && kotlin.math.abs(c.speed - 1f) < 0.01f) b.setFrameRate(30)
         val ramp = TransitionPlanner.rampSpeedProvider(c, tr)
         if (ramp != null) b.setSpeed(SpeedParameters(ramp, /* shouldMaintainPitch= */ true))
         else if (c.speed != 1f) b.setSpeed(SpeedParameters(constantSpeed(c.speed), /* shouldMaintainPitch= */ true))

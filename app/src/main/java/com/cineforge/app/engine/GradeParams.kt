@@ -235,6 +235,8 @@ class ParamsHolder {
     @Volatile var realtime: Boolean = true
     /** Preview only: viewer zoom (z, panX, panY in frame fractions). Never copied to the export. */
     @Volatile var viewZoom: FloatArray = floatArrayOf(1f, 0f, 0f)
+    /** Preview only: size of the effects' picture while playing (1 = full, always when paused). */
+    @Volatile var playScale: Float = 1f
     /** Preview only: clip shown uncropped (whole warped picture) while the crop editor is open. */
     @Volatile var cropEditClipId: String? = null
     @Volatile var lut: CubeLut? = null

@@ -460,7 +460,9 @@ fun Tag(text: String) {
 @Composable
 private fun PreviewArea(vm: EditorViewModel, tool: Tool?, modifier: Modifier) {
     val frameAspect = vm.project?.let { com.cineforge.app.model.Project.aspectRatio(it.aspect) } ?: (16f / 9f)
-    Box(modifier.fillMaxWidth().background(Bg).clipToBounds()) {
+    Box(modifier.fillMaxWidth().background(Bg).clipToBounds().onSizeChanged { s ->
+        val w = min(s.width.toFloat(), s.height * frameAspect); vm.shownShort = min(w, w / frameAspect).toInt()
+    }) {
         AndroidView(
             factory = { ctx -> createPlayerView(ctx, vm.player).also { vm.attachPreview(it.videoSurfaceView as? SurfaceView) } },
             // The player is replaced when the project switches between HDR and SDR.
@@ -1024,6 +1026,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                             ToolItem("Grid", Glyph.CROP) { guidesOpen.value = true },
                             ToolItem("Scopes", Glyph.CURVES, enabled = hasClips) { vm.cycleScope() },
                             ToolItem(if (vm.project?.magnetic != false) "Magnet: on" else "Magnet: off", Glyph.MAGNET, enabled = hasClips) { vm.setMagnetic(vm.project?.magnetic == false) },
+                            ToolItem(listOf("Playback: auto", "Playback: best", "Playback: smooth")[vm.playMode], Glyph.PLAY, enabled = hasClips) { vm.nextPlayMode() },
                             ToolItem("Fit timeline", Glyph.FIT, enabled = hasClips) { vm.fitTimeline() },
                             ToolItem("Frame back", Glyph.STEP_BACK, enabled = hasClips) { vm.stepFrame(-1) },
                             ToolItem("Frame on", Glyph.STEP_FWD, enabled = hasClips) { vm.stepFrame(1) },

@@ -18,15 +18,15 @@ import androidx.media3.effect.GlShaderProgram
  * Preview only: the viewer's zoom (pinch on the preview), applied as the very last step so it never
  * changes the edit or the export. Sharp Catmull-Rom upscaling of the 1080p preview frame.
  */
-class ViewZoomEffect(private val holder: ParamsHolder) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = ViewZoomProgram(useHdr, holder)
+class ViewZoomEffect(private val holder: ParamsHolder, private val outW: Int, private val outH: Int) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = ViewZoomProgram(useHdr, holder, outW, outH)
 }
 
-private class ViewZoomProgram(useHdr: Boolean, private val holder: ParamsHolder) :
+private class ViewZoomProgram(useHdr: Boolean, private val holder: ParamsHolder, private val outW: Int, private val outH: Int) :
     BaseGlShaderProgram(useHdr, /* texturePoolCapacity= */ 1) {
 
     private val program: GlProgram = try {
-        GlProgram(VERTEX, FRAGMENT)
+        Programs.get("zoom", VERTEX, FRAGMENT)
     } catch (e: GlUtil.GlException) {
         throw VideoFrameProcessingException(e)
     }
@@ -39,7 +39,8 @@ private class ViewZoomProgram(useHdr: Boolean, private val holder: ParamsHolder)
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
         w = inputWidth; h = inputHeight
-        return Size(inputWidth, inputHeight)
+        // Always the same size, also when the effects work smaller during play: the player never sees a change.
+        return Size(outW, outH)
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
@@ -60,7 +61,7 @@ private class ViewZoomProgram(useHdr: Boolean, private val holder: ParamsHolder)
 
     override fun release() {
         super.release()
-        runCatching { program.delete() }
+        runCatching { Programs.drop(program) }
     }
 
     companion object {

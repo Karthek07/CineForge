@@ -786,3 +786,11 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 - `FloatingDock` is one row: sections, then a section's tools with ‹. Magnet, fit, frame steps, scopes, grid, compare and Self-test are in the section View. The trim mode is a tool of the selected clip. The photo editor uses the same row.
 - `MainTest` measures the picture's height on the main screen and in tools with a real vertical video (`tall.mp4`).
 - `redraw()` waits while the player is loading: Media3's redraw flushes the pipeline, and during loading that lost the first picture of an edit (the old frame shape stayed on the screen).
+
+## v9.10.0 (versionCode 118): smooth playback, exact export frame rates, export screen
+- **Preview** (`androidx/media3/effect/SmoothFrameProcessor.java` = Media3 1.11.1's `DefaultVideoFrameProcessor` with `SmoothFrameCache`): four frames ready instead of two, stored at most 1440 px high. When Media3 is updated, copy that class again.
+- While playing the effects draw as many pixels as the screen shows (`ParamsHolder.playScale`, `EditorViewModel.playSize`); a paused picture is full size. `meter()` counts the frames shown and steps down (`PlayQuality`, from step 2 on also 30 fps) when the phone can't keep up; View → Playback: auto / best / smooth. The report has a `[play]` line per run.
+- `Programs`: compiled effects are shared by all clips on the drawing thread (they were compiled again at every cut).
+- **Export** `FrameRateEffect`: constant frame rate, frames repeated only where the footage has none; with "Smooth motion" `CinemaMotionEffect` makes the frames for another rate. `RatedEncoders` tells the encoder the real rate.
+- Export screen (`ExportSheet.kt`): Auto / Manual, audio only (M4A, Music/Amarudu), 720p to 8K, 24 to 60 (120) fps, bitrate 1 to 200 Mbps, size estimate. Recommended bitrate replaces the old quality levels (4K30 = 50 Mbps; it was 100).
+- `PlayTest`: before / after playback, frame times of exports, the screen.

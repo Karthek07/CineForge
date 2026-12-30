@@ -74,10 +74,10 @@ private class CrossTransitionProgram(
 
     init {
         try {
-            prepOes = GlProgram(VERTEX, "#extension GL_OES_EGL_image_external : require\n" + PREP.replace("uniform sampler2D uTex;", "uniform samplerExternalOES uTex;")) // written out, not #ifdef'd: see Overlays prepSource
-            prep2d = GlProgram(VERTEX, PREP)
-            place = GlProgram(ClipTransformProgram.VERTEX, ClipTransformProgram.FRAGMENT)
-            blend = GlProgram(VERTEX, BLEND)
+            prepOes = Programs.get("cross", VERTEX, "#extension GL_OES_EGL_image_external : require\n" + PREP.replace("uniform sampler2D uTex;", "uniform samplerExternalOES uTex;")) // written out, not #ifdef'd: see Overlays prepSource
+            prep2d = Programs.get("cross", VERTEX, PREP)
+            place = Programs.get("cross", ClipTransformProgram.VERTEX, ClipTransformProgram.FRAGMENT)
+            blend = Programs.get("cross", VERTEX, BLEND)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }
@@ -325,7 +325,7 @@ private class CrossTransitionProgram(
         ppl?.close(); ppl = null; small.free(); runCatching { thumbs?.delete() }; thumbs = null
         runCatching { if (pplTex != 0) GlUtil.deleteTexture(pplTex) }; pplTex = 0
         try {
-            for (pr in listOf(prepOes, prep2d, place, blend)) pr.delete()
+            for (pr in listOf(prepOes, prep2d, place, blend)) Programs.drop(pr)
         } catch (e: GlUtil.GlException) {
             // ignore
         }

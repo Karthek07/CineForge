@@ -446,8 +446,8 @@ private class OverlayCompositeProgram(
     private val useHdr: Boolean,
     private val holder: ParamsHolder,
     private val mainClipId: String,
-    private val outW: Int,
-    private val outH: Int,
+    private var outW: Int,
+    private var outH: Int,
     deep: Boolean = false,
 ) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr || deep, /* texturePoolCapacity= */ 1) {
 
@@ -473,16 +473,16 @@ private class OverlayCompositeProgram(
 
     init {
         try {
-            prepOes = GlProgram(VERTEX, prepSource(oes = true))
-            prep2d = GlProgram(VERTEX, prepSource(oes = false))
-            morph = GlProgram(VERTEX, MORPH)
-            blur = GlProgram(VERTEX, BLUR)
-            place = GlProgram(ClipTransformProgram.VERTEX, ClipTransformProgram.FRAGMENT)
-            unpremul = GlProgram(VERTEX, UNPREMUL)
-            comp = GlProgram(VERTEX, COMP)
-            copy = GlProgram(VERTEX, COPY)
-            adj = GlProgram(VERTEX, ADJUST)
-            thumb = GlProgram(VERTEX, THUMB)
+            prepOes = Programs.get("over", VERTEX, prepSource(oes = true))
+            prep2d = Programs.get("over", VERTEX, prepSource(oes = false))
+            morph = Programs.get("over", VERTEX, MORPH)
+            blur = Programs.get("over", VERTEX, BLUR)
+            place = Programs.get("over", ClipTransformProgram.VERTEX, ClipTransformProgram.FRAGMENT)
+            unpremul = Programs.get("over", VERTEX, UNPREMUL)
+            comp = Programs.get("over", VERTEX, COMP)
+            copy = Programs.get("over", VERTEX, COPY)
+            adj = Programs.get("over", VERTEX, ADJUST)
+            thumb = Programs.get("over", VERTEX, THUMB)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }
@@ -491,7 +491,7 @@ private class OverlayCompositeProgram(
         }
     }
 
-    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
+    override fun configure(inputWidth: Int, inputHeight: Int): Size { outW = inputWidth; outH = inputHeight; return Size(inputWidth, inputHeight) }
 
     private fun GlProgram.f(name: String, vararg v: Float) {
         try {
@@ -851,7 +851,7 @@ private class OverlayCompositeProgram(
         super.release()
         runCatching { masks.values.forEach { if (it != 0) GlUtil.deleteTexture(it) } }
         try {
-            for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy, adj, thumb)) pr.delete()
+            for (pr in listOf(prepOes, prep2d, morph, blur, place, unpremul, comp, copy, adj, thumb)) Programs.drop(pr)
         } catch (e: GlUtil.GlException) {
             // ignore
         }

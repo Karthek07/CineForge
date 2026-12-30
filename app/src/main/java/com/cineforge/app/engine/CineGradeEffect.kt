@@ -48,7 +48,7 @@ internal class CineGradeShaderProgram(
 
     /** The full grade (every effect compiled in): only built if a smaller variant fails. */
     private val programLazy = lazy {
-        GlProgram(VERTEX_SHADER, ALL_DEFINES + FRAGMENT_SHADER).also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE) }
+        Programs.get("grade", VERTEX_SHADER, ALL_DEFINES + FRAGMENT_SHADER).also { it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE) }
     }
     private val program: GlProgram by programLazy
     private val downProgram: GlProgram
@@ -87,14 +87,14 @@ internal class CineGradeShaderProgram(
 
     init {
         try {
-            downProgram = GlProgram(VERTEX_SHADER, DOWN_SHADER)
-            blurProgram = GlProgram(VERTEX_SHADER, BLUR_SHADER)
-            extractProgram = GlProgram(VERTEX_SHADER, EXTRACT_SHADER)
-            streakProgram = GlProgram(VERTEX_SHADER, STREAK_SHADER)
-            thumbProgram = GlProgram(VERTEX_SHADER, THUMB_SHADER)
-            raysExtract = GlProgram(VERTEX_SHADER, RAYS_EXTRACT)
-            raysRadial = GlProgram(VERTEX_SHADER, RAYS_RADIAL)
-            raysCopy = GlProgram(VERTEX_SHADER, SmoothShaders.COPY)
+            downProgram = Programs.get("grade", VERTEX_SHADER, DOWN_SHADER)
+            blurProgram = Programs.get("grade", VERTEX_SHADER, BLUR_SHADER)
+            extractProgram = Programs.get("grade", VERTEX_SHADER, EXTRACT_SHADER)
+            streakProgram = Programs.get("grade", VERTEX_SHADER, STREAK_SHADER)
+            thumbProgram = Programs.get("grade", VERTEX_SHADER, THUMB_SHADER)
+            raysExtract = Programs.get("grade", VERTEX_SHADER, RAYS_EXTRACT)
+            raysRadial = Programs.get("grade", VERTEX_SHADER, RAYS_RADIAL)
+            raysCopy = Programs.get("grade", VERTEX_SHADER, SmoothShaders.COPY)
         } catch (e: Exception) {
             com.cineforge.app.CrashLog.error("grade-compile", e)
             throw VideoFrameProcessingException(e)
@@ -822,7 +822,7 @@ internal class CineGradeShaderProgram(
         val t0 = android.os.SystemClock.uptimeMillis()
         com.cineforge.app.CrashLog.log("grade", "compiling look ${java.lang.Long.toHexString(mask)} (${variants.size} cached)")
         val pr = try {
-            GlProgram(VERTEX_SHADER, defs + FRAGMENT_SHADER).also {
+            Programs.get("grade", VERTEX_SHADER, defs + FRAGMENT_SHADER).also {
                 com.cineforge.app.CrashLog.log("grade", "compiled in ${android.os.SystemClock.uptimeMillis() - t0} ms")
                 it.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
             }
@@ -832,7 +832,7 @@ internal class CineGradeShaderProgram(
         variants[mask] = pr
         if (variants.size > 10) {
             val oldest = variants.keys.first()
-            variants.remove(oldest)?.let { absent.remove(it); runCatching { it.delete() } }
+            variants.remove(oldest)?.let { absent.remove(it); runCatching { Programs.drop(it) } }
         }
         return pr
     }
@@ -1198,15 +1198,15 @@ internal class CineGradeShaderProgram(
         runCatching { if (liveTex2 != 0) GlUtil.deleteTexture(liveTex2) }
         runCatching { for (t in intArrayOf(depthTex, skyTex, skyImgTex, skinTex)) if (t != 0) GlUtil.deleteTexture(t) }
         runCatching { if (refTex != 0) GlUtil.deleteTexture(refTex); if (scTex != 0) { GlUtil.deleteFbo(scFbo); GlUtil.deleteTexture(scTex) } }
-        runCatching { raysExtract.delete(); raysRadial.delete(); raysCopy.delete(); for (i in 0..2) if (rayTex[i] != 0) { GlUtil.deleteFbo(rayFbo[i]); GlUtil.deleteTexture(rayTex[i]) } }
-        runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; thumbProgram.delete() }
+        runCatching { Programs.drop(raysExtract); Programs.drop(raysRadial); Programs.drop(raysCopy); for (i in 0..2) if (rayTex[i] != 0) { GlUtil.deleteFbo(rayFbo[i]); GlUtil.deleteTexture(rayTex[i]) } }
+        runCatching { if (liveTex != 0) GlUtil.deleteTexture(liveTex); if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }; Programs.drop(thumbProgram) }
         try {
-            if (programLazy.isInitialized()) program.delete()
-            variants.values.forEach { runCatching { it.delete() } }; variants.clear()
-            downProgram.delete()
-            blurProgram.delete()
-            extractProgram.delete()
-            streakProgram.delete()
+            if (programLazy.isInitialized()) Programs.drop(program)
+            variants.values.forEach { runCatching { Programs.drop(it) } }; variants.clear()
+            Programs.drop(downProgram)
+            Programs.drop(blurProgram)
+            Programs.drop(extractProgram)
+            Programs.drop(streakProgram)
             releaseStreak()
             if (lutTex != 0) GlUtil.deleteTexture(lutTex)
             if (inLutTex != 0) GlUtil.deleteTexture(inLutTex)

@@ -154,7 +154,7 @@ class NewTest {
     fun h_restart() {
         TestKit.log("== Export starts again ==")
         open(TestKit.asset("person.mp4"))
-        TestKit.main { vm.testStall = true; vm.exportShortSide = 720; vm.exportH264 = true; vm.export() }
+        TestKit.main { vm.testStall = true; vm.exportAuto = false; vm.exportShortSide = 720; vm.exportH264 = true; vm.export() }
         check(TestKit.waitFor(20) { vm.exporting }, "export runs"); check(TestKit.waitFor(500) { !vm.exporting }, "export ends")
         val log = CrashLog.snapshot().lines().filter { it.contains("[export") }; log.takeLast(8).forEach { TestKit.log("     $it") }
         check(log.any { it.contains("starting again (1)") }, "it started again"); TestKit.main { TestKit.log("     says ${vm.message}"); check(vm.message?.contains("fail", true) != true, "and finished") }

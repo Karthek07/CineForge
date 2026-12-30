@@ -51,7 +51,7 @@ private class CineTransitionShaderProgram(
 ) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr || deep, /* texturePoolCapacity= */ 1) {
 
     private val program: GlProgram = try {
-        GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        Programs.get("cut", VERTEX_SHADER, FRAGMENT_SHADER)
     } catch (e: GlUtil.GlException) {
         throw VideoFrameProcessingException(e)
     }
@@ -140,7 +140,7 @@ private class CineTransitionShaderProgram(
     override fun release() {
         super.release()
         try {
-            program.delete()
+            Programs.drop(program)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }

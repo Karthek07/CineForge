@@ -148,19 +148,22 @@ internal class ClipTransformProgram(
     useHdr: Boolean,
     private val holder: ParamsHolder,
     private val clipId: String,
-    private val outW: Int,
-    private val outH: Int,
+    private val fullW: Int,
+    private val fullH: Int,
     private val alphaOut: Boolean,
     deep: Boolean = false,
-) : BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ useHdr || deep, /* texturePoolCapacity= */ 1) {
+) : androidx.media3.effect.SmoothPreview.Sized(/* useHighPrecisionColorComponents= */ useHdr || deep) {
 
     private val program: GlProgram
+    private var outW = fullW
+    private var outH = fullH
+    private var scale = 1f
     private var srcW = 1
     private var srcH = 1
 
     init {
         try {
-            program = GlProgram(VERTEX, FRAGMENT)
+            program = Programs.get("place", VERTEX, FRAGMENT)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }
@@ -174,7 +177,16 @@ internal class ClipTransformProgram(
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
         srcW = max(1, inputWidth)
         srcH = max(1, inputHeight)
+        outW = ((fullW * scale / 2f).toInt() * 2).coerceAtLeast(16); outH = ((fullH * scale / 2f).toInt() * 2).coerceAtLeast(16)
         return Size(outW, outH)
+    }
+
+    /** While the preview plays, all effects work on as many pixels as the screen shows; a paused picture is full size. */
+    override fun resized(): Boolean {
+        val k = if (holder.realtime && !alphaOut) holder.playScale else 1f
+        if (k == scale) return false
+        scale = k
+        return true
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
@@ -220,7 +232,7 @@ internal class ClipTransformProgram(
     override fun release() {
         super.release()
         try {
-            program.delete()
+            Programs.drop(program)
         } catch (e: GlUtil.GlException) {
             throw VideoFrameProcessingException(e)
         }

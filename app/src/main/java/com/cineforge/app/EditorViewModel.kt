@@ -127,14 +127,10 @@ import kotlin.math.min
 @Serializable
 data class GradePreset(val name: String, val grade: GradeParams, val createdAt: Long = System.currentTimeMillis())
 
-enum class ExportQuality(val label: String, val bitsPerPixel: Float) {
-    MASTER("Master", 0.80f),
-    MAX("Max", 0.40f),
-    HIGH("High", 0.24f),
-    STANDARD("Standard", 0.12f),
-}
-
 /** Below the timeline's minimum (60 dp) the toolbar slides down out of the way (to −92 = hidden). */
+/** Highest export bitrate on offer. */
+const val MAX_MBPS = 200f
+
 const val TIMELINE_MIN_DP = 120f
 const val TIMELINE_MAX_DP = 460f
 
@@ -169,6 +165,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun newPlayer(): CompositionPlayer = CompositionPlayer.Builder(ctx)
         .experimentalSetEnableReplayableCache(true)
+        // Four frames ready instead of two: small delays no longer show as stutter.
+        .setVideoGraphFactory(androidx.media3.effect.SingleInputVideoGraph.Factory(androidx.media3.effect.SmoothPreview.factory()))
         .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
         .build()
 
@@ -274,15 +272,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     // export
-    var exportShortSide by mutableIntStateOf(2160)
-    var quality by mutableStateOf(ExportQuality.MAX)
+    /** Auto = the footage's own size and frame rate with a bitrate that fits; else what is chosen below. */
+    var exportAuto by mutableStateOf(prefs.getBoolean("ex_auto", true))
+    var exportShortSide by mutableIntStateOf(prefs.getInt("ex_size", 2160))
+    /** Mbit/s; 0 = the recommended one for the size and frame rate. */
+    var exportMbps by androidx.compose.runtime.mutableFloatStateOf(0f)
+    var exportAudioOnly by mutableStateOf(false)
+    /** Another frame rate than filmed: make the missing frames (true) or repeat / skip (false). */
+    var exportSmooth by mutableStateOf(prefs.getBoolean("ex_smooth", true))
     var keepHdr by mutableStateOf(true)
     /** HDR also when standard clips or photos are in the film. */
     var mixHdr by mutableStateOf(true)
     /** 0 = same as the footage; else 24 / 25 / 30 / 50 / 60. */
-    var exportFpsChoice by mutableIntStateOf(0)
+    var exportFpsChoice by mutableIntStateOf(prefs.getInt("ex_fps", 0))
     /** false = HEVC (best quality per MB, HDR), true = H.264 (plays everywhere, SDR). */
-    var exportH264 by mutableStateOf(false)
+    var exportH264 by mutableStateOf(prefs.getBoolean("ex_h264", false))
     /** Exports waiting their turn (made from snapshots, so editing on doesn't change them). */
     var exportQueue by mutableStateOf<List<String>>(emptyList())
         private set
@@ -292,6 +296,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var exportProgress by mutableIntStateOf(0)
         private set
     var savedUri by mutableStateOf<Uri?>(null)
+        private set
+    var savedAudio by mutableStateOf(false)
         private set
     private var transformer: Transformer? = null
 
@@ -373,8 +379,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val playerListener: Player.Listener = object : Player.Listener {
             // The button and the timeline follow what the user asked for: while the picture catches up after an
             // edit it is still "playing" (before, the button flipped back and a tap started again instead of pausing).
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { isPlaying = going() }
-            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = going() }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { isPlaying = going(); playSize() }
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = going(); playSize() }
             override fun onPlaybackStateChanged(state: Int) {
                 isPlaying = going()
                 if (state == Player.STATE_READY) { readyAt = System.currentTimeMillis(); if (redrawWanted) redraw() }
@@ -455,6 +461,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     } else { bufferingSince = 0L; if (st == Player.STATE_READY && player.isPlaying && cur != lastPos) bufferingFixes = 0 }
                     if (st != Player.STATE_IDLE && !seeking) lastGoodPos = positionMs
+                    meter(now)
                 }
                 if (isRecording) recordMs = System.currentTimeMillis() - recordStartedAt
                 delay(40)
@@ -950,7 +957,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (playerHdrMode != null && playerHdrMode != mode) renewPlayer("HDR mode $playerHdrMode → $mode")
         else if (player.playerError != null) renewPlayer("the old one had failed")
         playerHdrMode = mode
-        val comp = CompositionFactory.build(p, holder, 1080, mode, preview = true) { c ->
+        val comp = CompositionFactory.build(p, holder, 1080, mode, preview = true, previewCap = capNow) { c ->
             com.cineforge.app.engine.Proxies.ready(ctx, c)?.let { android.net.Uri.fromFile(it).toString() }
         }
         if (comp == null) {
@@ -1011,6 +1018,70 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { player.setScrubbingModeEnabled(on) }
         // Finger up: land exactly where the playhead was left (scrub mode may skip seeks).
         if (!on) seek(positionMs)
+    }
+
+    // ---- smooth playback
+    /** 0 = by itself, 1 = always the best picture, 2 = always the smoothest. */
+    var playMode by mutableIntStateOf(prefs.getInt("play_mode", 0))
+        private set
+    /** How far the preview has stepped down to keep up (0 = not at all). */
+    private var playStep = prefs.getInt("play_step", 0).coerceIn(0, com.cineforge.app.engine.PlayQuality.LAST)
+    /** Short side of the picture on the screen, in pixels (set by the preview). */
+    @Volatile var shownShort = 1080
+    private val stepNow: Int get() = when (playMode) { 1 -> 0; 2 -> com.cineforge.app.engine.PlayQuality.LAST; else -> playStep }
+    private val capNow: Boolean get() = stepNow >= 2
+
+    fun nextPlayMode() {
+        playMode = (playMode + 1) % 3
+        if (playMode == 0) { playStep = 0; prefs.edit().putInt("play_step", 0).apply() }
+        prefs.edit().putInt("play_mode", playMode).apply()
+        note(when (playMode) { 0 -> "Playback: Auto. The preview lowers its picture a little when the phone can't keep up. Exports are never affected."
+            1 -> "Playback: Best picture. Always full quality, may stutter with heavy effects."; else -> "Playback: Smoothest. A lighter picture and 30 fps while playing; sharp again when paused." })
+        playSize(); if (project?.clips?.any { it.fps > 32f } == true) rebuild()
+    }
+
+    /** While playing the effects work on as many pixels as are on the screen (or fewer); a paused picture is always full size. */
+    private fun playSize() {
+        val on = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        val k = if (!on || viewZoom > 1.05f) 1f else ((shownShort / 1080f).coerceIn(0.5f, 1f) * com.cineforge.app.engine.PlayQuality.SCALE[stepNow]).coerceIn(0.34f, 1f)
+        val was = holder.playScale
+        holder.playScale = k
+        if (!on && was != 1f) viewModelScope.launch { delay(60); redraw() }
+    }
+
+    private var meterFrames = 0L; private var meterAt = 0L; private var meterBad = 0
+    private var ranFrames = 0L; private var ranWant = 0.0; private var loadsWhilePlaying = 0
+
+    /** Counts the frames that reach the screen while playing; too few twice in a row and the preview gets lighter. */
+    private fun meter(now: Long) {
+        val n = androidx.media3.effect.SmoothPreview.shown()
+        val steady = player.playWhenReady && now - lastRebuildAt > 2500 && now - seekAt > 2000 && !exporting
+        if (!steady) {
+            if (ranWant > 30) CrashLog.log("play", "${ranFrames} of ${ranWant.toInt()} frames shown, $loadsWhilePlaying stops to load, step $stepNow, size ${"%.2f".format(holder.playScale)}, cap $capNow")
+            ranFrames = 0; ranWant = 0.0; loadsWhilePlaying = 0; meterAt = 0; meterBad = 0
+            return
+        }
+        if (meterAt == 0L) { meterAt = now; meterFrames = n; return }
+        val dt = now - meterAt
+        if (dt < 1000) return
+        val p = project ?: return
+        val c = p.clips.firstOrNull { playheadInside(it) }
+        val fps = if (c == null || c.isImage) 30f else minOf(60f, if (capNow) 30f else 60f, c.fps * c.speed.coerceIn(0.1f, 4f))
+        val want = fps * dt / 1000.0; val got = n - meterFrames
+        ranFrames += got; ranWant += want; meterAt = now; meterFrames = n
+        val loading = player.playbackState == Player.STATE_BUFFERING
+        if (loading) loadsWhilePlaying++
+        if (durationMs - positionMs < 1200) return
+        if (got < want * 0.86 || loading) meterBad += if (got < want * 0.6) 2 else 1 else meterBad = 0
+        if (meterBad >= 2 && playMode == 0 && playStep < com.cineforge.app.engine.PlayQuality.LAST) {
+            meterBad = 0
+            val cap = capNow
+            playStep++
+            CrashLog.log("play", "only $got of ${want.toInt()} frames in a second: step $playStep")
+            prefs.edit().putInt("play_step", playStep).apply()
+            playSize()
+            if (capNow && !cap && p.clips.any { it.fps > 32f }) rebuild(positionMs)
+        }
     }
 
     private fun redraw() {
@@ -6369,41 +6440,75 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val hdrIsMixed: Boolean get() = project?.let { com.cineforge.app.engine.HdrMix.mixed(it) } == true
     val anyHdr: Boolean get() = project?.clips?.any { it.isHdr } == true
 
-    fun exportSize(): Pair<Int, Int> =
-        CompositionFactory.canvasSize(project?.aspect ?: Project.ASPECT_16_9, exportShortSide)
+    private fun filmed() = project?.clips?.filter { !it.isImage }.orEmpty()
 
-    fun exportFps(): Float = if (exportFpsChoice > 0) exportFpsChoice.toFloat() else
-        project?.clips?.filter { !it.isImage }?.maxOfOrNull { it.fps }?.coerceIn(24f, 60f) ?: 30f
-
-    fun estimatedBitrate(): Int {
-        val (w, h) = exportSize()
-        val bps = (w.toLong() * h * exportFps() * quality.bitsPerPixel).toLong()
-        return bps.coerceIn(8_000_000L, if (quality == ExportQuality.MASTER) 300_000_000L else 200_000_000L).toInt()
+    /** Short side of the exported picture. */
+    fun outShort(): Int = if (!exportAuto) exportShortSide else {
+        val s = filmed().maxOfOrNull { minOf(it.width, it.height) } ?: 2160
+        if (s >= 1900) 2160 else if (s >= 1500) 1520 else if (s >= 1300) 1440 else 1080
     }
 
-    fun estimatedSizeMb(): Int = (estimatedBitrate() / 8.0 * durationMs / 1000.0 / 1_000_000.0).toInt()
+    fun exportSize(): Pair<Int, Int> =
+        CompositionFactory.canvasSize(project?.aspect ?: Project.ASPECT_16_9, outShort())
+
+    /** Frame rate of the footage (the fastest clip's), as the usual number. */
+    fun filmedFps(): Float = filmed().maxOfOrNull { it.fps }?.let { com.cineforge.app.engine.FrameRate.usual(it) }?.coerceIn(23.976f, 120f) ?: 30f
+
+    fun exportFps(): Float = if (project?.cine24 == true) 24f else if (!exportAuto && exportFpsChoice > 0) exportFpsChoice.toFloat() else filmedFps()
+
+    /** Some clip has another frame rate than the export: frames must be made (or repeated and skipped). */
+    fun fpsChanges(): Boolean = filmed().any { com.cineforge.app.engine.FrameRate.needsNew(it.fps, exportFps()) }
+
+    /** What phones and cameras use for this size and rate: clean, and it plays smoothly everywhere. */
+    fun recommendedMbps(): Float {
+        val (w, h) = exportSize()
+        val m = 50.0 * Math.pow(w.toDouble() * h / (3840 * 2160), 0.75) * Math.pow(exportFps() / 30.0, 0.6) * (if (exportH264) 1.35 else 1.0)
+        return Math.round(m).toFloat().coerceIn(6f, MAX_MBPS)
+    }
+
+    fun mbps(): Float = if (exportAuto || exportMbps <= 0f) recommendedMbps() else exportMbps.coerceIn(1f, MAX_MBPS)
+
+    fun estimatedBitrate(): Int = (mbps() * 1_000_000f).toInt()
+
+    fun estimatedMb(): Float = (((if (exportAudioOnly) 0.0 else estimatedBitrate().toDouble()) + 320_000.0) / 8.0 * durationMs / 1000.0 / 1_000_000.0).toFloat()
+
+    fun saveExportChoices() {
+        prefs.edit().putBoolean("ex_auto", exportAuto).putInt("ex_size", exportShortSide).putInt("ex_fps", exportFpsChoice)
+            .putBoolean("ex_h264", exportH264).putBoolean("ex_smooth", exportSmooth).apply()
+    }
 
     /** Starts the export, or queues it behind the one running (each uses a snapshot of the project now). */
     fun export() {
         val p = project ?: return
         if (p.clips.isEmpty()) return
         player.pause()
+        saveExportChoices()
+        if (exportAudioOnly) {
+            val sound = { CompositionFactory.buildSound(playable(p)) }
+            val comp = sound() ?: run { message = "This film has no sound to export."; return }
+            start(p) { runExport(p, comp, 0, false, null, sound, audio = true) }
+            return
+        }
         val snapshot = holder.snapshot()
         val h264 = exportH264
         val hdr = keepHdr && !h264
-        val fps = exportFpsChoice
+        val rate = exportFps()
+        val fill = exportSmooth && !exportAuto
         val hdrMode = CompositionFactory.hdrMode(playable(p), hdr, mix = mixHdr)
         // Beta: when the phone refuses the mix, the film is still saved, as standard video.
         val mixing = hdrMode == Composition.HDR_MODE_KEEP_HDR && com.cineforge.app.engine.HdrMix.mixed(playable(p))
+        val shortSide = outShort()
         // 16-bit float processing up to 4K (SDR too): smooth skies and shadows through heavy grades.
         // 8K stays 8-bit + dither (16-bit 8K frames are too big for the GPU memory).
-        val deep = exportShortSide <= 2160
-        val shortSide = exportShortSide
-        val comp = CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = deep) ?: return
-        val fallback = if (mixing) ({ message = "This phone couldn't mix HDR with the standard clips. Saving as standard video instead."; CompositionFactory.build(playable(p), snapshot, shortSide, Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, targetFps = fps, deep = deep) }) else if (deep) ({ CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = false) }) else null
+        val deep = shortSide <= 2160
+        fun film(mode: Int = hdrMode, fine: Boolean = deep) = CompositionFactory.build(playable(p), snapshot, shortSide, mode, deep = fine, rate = rate, fill = fill)
+        val comp = film() ?: return
+        val fallback: (() -> Composition?)? = if (mixing) ({ message = "This phone couldn't mix HDR with the standard clips. Saving as standard video instead."; film(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL) }) else if (deep) ({ film(fine = false) }) else null
         val bitrate = estimatedBitrate()
-        val again = { CompositionFactory.build(playable(p), snapshot, shortSide, hdrMode, targetFps = fps, deep = deep) }
-        val job = { runExport(p, comp, bitrate, h264, fallback, again) }
+        start(p) { runExport(p, comp, bitrate, h264, fallback, { film() }, fps = rate) }
+    }
+
+    private fun start(p: Project, job: () -> Unit) {
         if (exporting) {
             pendingExports.addLast(job)
             exportQueue = exportQueue + p.name
@@ -6438,10 +6543,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         j()
     }
 
-    private fun runExport(p: Project, comp: Composition, bitrate: Int, h264: Boolean, fallback: (() -> Composition?)? = null, again: (() -> Composition?)? = null, tries: Int = 0) {
-        val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.mp4")
+    private fun runExport(p: Project, comp: Composition, bitrate: Int, h264: Boolean, fallback: (() -> Composition?)? = null, again: (() -> Composition?)? = null, tries: Int = 0, fps: Float = 0f, audio: Boolean = false) {
+        val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.${if (audio) "m4a" else "mp4"}")
         val encoderFactory = DefaultEncoderFactory.Builder(ctx)
-            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().apply { if (bitrate > 0) setBitrate(bitrate) }.build())
             // The encoder's default is 128 kb/s; music and effects need more.
             .setRequestedAudioEncoderSettings(androidx.media3.transformer.AudioEncoderSettings.Builder().setBitrate(320_000).build())
             .setEnableFallback(true)
@@ -6450,7 +6555,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             .setVideoMimeType(if (h264) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
-            .setEncoderFactory(encoderFactory)
+            .setEncoderFactory(com.cineforge.app.engine.RatedEncoders(encoderFactory, fps))
             // Heavy effects (AI depth, first shader build) can take a while per frame: don't abort the export.
             .setMaxDelayBetweenMuxerSamplesMs(180_000L)
             .addListener(object : Transformer.Listener {
@@ -6458,6 +6563,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     transformer = null
                     viewModelScope.launch {
                         val saved = withContext(Dispatchers.IO) { saveToGallery(out, p.name) }
+                        savedAudio = out.name.endsWith(".m4a")
                         exporting = false
                         exportProgress = 100
                         savedUri = saved
@@ -6479,7 +6585,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val fb = fallback?.invoke()
                     if (fb != null) {
                         CrashLog.log("export", "16-bit export failed, retrying 8-bit: ${exportException.errorCodeName}")
-                        runExport(p, fb, bitrate, h264, null, fallback, tries)
+                        runExport(p, fb, bitrate, h264, null, fallback, tries, fps, audio)
                         return
                     }
                     ExportService.stop(ctx, false)
@@ -6506,7 +6612,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 else if ((System.currentTimeMillis() - alive > 60_000L || testStall && tries == 0 && com.cineforge.app.engine.Pulse.count.get() > 5) && tries < 3 && again != null) {
                     CrashLog.log("export", "no progress for 60 s at $exportProgress%, starting again (${tries + 1})")
                     val next = again()
-                    if (next != null) { runCatching { t.cancel() }; transformer = null; out.delete(); runExport(p, next, bitrate, h264, fallback, again, tries + 1); return@launch }
+                    if (next != null) { runCatching { t.cancel() }; transformer = null; out.delete(); runExport(p, next, bitrate, h264, fallback, again, tries + 1, fps, audio); return@launch }
                 }
                 if (t.getProgress(ph) == Transformer.PROGRESS_STATE_AVAILABLE) {
                     exportProgress = ph.progress
@@ -6528,17 +6634,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun saveToGallery(file: File, name: String): Uri? {
+        val audio = file.name.endsWith(".m4a")
         val resolver = ctx.contentResolver
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val safe = name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "Project" }
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "${BuildConfigInfo.APP_NAME}_${safe.replace(' ', '_')}_$stamp.mp4")
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/" + BuildConfigInfo.APP_NAME)
+            put(MediaStore.Video.Media.DISPLAY_NAME, "${BuildConfigInfo.APP_NAME}_${safe.replace(' ', '_')}_$stamp.${if (audio) "m4a" else "mp4"}")
+            put(MediaStore.Video.Media.MIME_TYPE, if (audio) "audio/mp4" else "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, (if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) + "/" + BuildConfigInfo.APP_NAME)
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         return try {
-            val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+            val uri = resolver.insert(if (audio) MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
                 ?: return null
             resolver.openOutputStream(uri)?.use { output -> file.inputStream().use { it.copyTo(output, 1 shl 20) } }
             values.clear()
@@ -7610,6 +7717,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- test hooks (instrumented tests)
     fun testSetPosition(ms: Long) { positionMs = ms }
+    fun testHolder() = holder.snapshot()
     fun testClearMessage() { message = null }
     fun testReleasePreview() = releasePreview()
     fun testRestorePreview() = restorePreview()
