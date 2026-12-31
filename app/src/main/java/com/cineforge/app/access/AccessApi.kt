@@ -139,7 +139,8 @@ class AccessApi(private val c: AccessConfig, private val headers: Map<String, St
         if (code == 404 || code == 403) return null
         if (code != 200) throw refused(code, o)
         val f = o["fields"] as? JsonObject ?: return null
-        fun t(k: String) = f.value(k, "stringValue").orEmpty(); fun n(k: String) = f.value(k, "integerValue")?.toLongOrNull() ?: 0L
+        fun t(k: String) = f.value(k, "stringValue").orEmpty()
+        fun n(k: String) = f.value(k, "integerValue")?.toLongOrNull() ?: 0L
         return Update(n("code").toInt(), t("name"), t("notes"), t("url"), n("size"), t("sha256"))
     }
 
