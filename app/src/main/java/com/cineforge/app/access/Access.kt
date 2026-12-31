@@ -96,9 +96,9 @@ object Access {
 
     fun check() { scope.launch { checkNow() } }
 
-    suspend fun checkNow(quiet: Boolean = false) = guarded(quiet) { a, s -> answered(a.check(s)) }
+    suspend fun checkNow(quiet: Boolean = false) = guarded(quiet) { a, s -> answered(net { a.check(s) }) }
 
-    fun askAgain() { scope.launch { guarded(false) { a, s -> a.ask(s); answered(Answer.WAITING) } } }
+    fun askAgain() { scope.launch { guarded(false) { a, s -> net { a.ask(s) }; answered(Answer.WAITING) } } }
 
     /** The phone's Google account sheet, then the approval list. */
     fun signIn(activity: Activity) {
@@ -126,8 +126,8 @@ object Access {
         lock.withLock {
             busy = true; problem = null
             try {
-                val s = withContext(Dispatchers.IO) { a.signIn(google) }
-                val r = withContext(Dispatchers.IO) { a.check(s) }
+                val s = net { a.signIn(google) }
+                val r = net { a.check(s) }
                 session = s; name = s.name; email = s.email; answered(r)
             } catch (e: AccessException) { problem = e.message } finally { busy = false }
         }
@@ -143,13 +143,13 @@ object Access {
 
     suspend fun loadPeople() {
         if (!owner) return
-        guarded(true) { a, s -> val l = withContext(Dispatchers.IO) { a.people(s) }; people = l; peopleLoaded = true }
+        guarded(true) { a, s -> val l = net { a.people(s) }; people = l; peopleLoaded = true }
     }
 
     fun decide(p: Person, yes: Boolean) {
         val before = people
         people = people.map { if (it.uid == p.uid) it.copy(status = if (yes) "yes" else "no") else it }
-        scope.launch { if (!guarded(false) { a, s -> withContext(Dispatchers.IO) { a.decide(s, p.uid, yes) } }) people = before }
+        scope.launch { if (!guarded(false) { a, s -> net { a.decide(s, p.uid, yes) } }) people = before }
     }
 
     // ---------- inside ----------
@@ -158,7 +158,7 @@ object Access {
         val a = api ?: return false; val s0 = session ?: return false
         if (!quiet) { busy = true; problem = null }
         try {
-            val s = withContext(Dispatchers.IO) { a.fresh(s0) }
+            val s = net { a.fresh(s0) }
             if (session?.uid != s0.uid) return false   // signed out meanwhile
             session = s
             f(a, s); true
@@ -172,7 +172,11 @@ object Access {
         } finally { if (!quiet) busy = false }
     }
 
-    private suspend fun AccessApi.check(s: Session): Answer = withContext(Dispatchers.IO) { this@check.check(s) }
+    /** Every talk with the server goes through here: off the main thread, and nothing unexpected can close the app. */
+    private suspend fun <T> net(f: () -> T): T = withContext(Dispatchers.IO) {
+        try { f() } catch (e: AccessException) { throw e }
+        catch (e: Exception) { throw AccessException(AccessException.Kind.OTHER, "The approval list couldn't be read (${e.javaClass.simpleName}).") }
+    }
 
     private fun answered(r: Answer) {
         val now = System.currentTimeMillis(); checked = now; seen = now
