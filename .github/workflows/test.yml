@@ -124,6 +124,7 @@ jobs:
             ${{ contains(github.event.inputs.only, 'UpdateTest') && 'bash tools/update_test.sh' || 'true' }}
             adb pull /sdcard/Android/data/com.cineforge.app/files/testout testout || true
             grep -E "F/libc|F/DEBUG|am_crash|am_anr|ANR in|lowmemorykiller|has died|OutOfMemory|GL_OUT_OF" logcat.txt | grep -iE "cineforge|libc|DEBUG|lowmem|memory" | tail -70 | cut -c1-230 || true
+            grep -nE "FATAL EXCEPTION|FATAL EXCEPTION IN SYSTEM|WATCHDOG KILLING|Watchdog|am_proc_died|am_kill|Process com.cineforge|signal [0-9]+ \\(SIG|backtrace:|      #0[0-9] pc" logcat.txt | grep -vE "am_kill.*(cached|empty)" | tail -40 | cut -c1-240 | sed 's/^/DIED /' || true
             pkill -f "[a]db logcat" || true
 
       - name: Publish results to the device-results branch
