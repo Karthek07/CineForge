@@ -116,6 +116,25 @@ class NewTest {
         done()
     }
 
+    /** The film of e through the app's own Export, without and with the added sounds. */
+    @Test
+    fun e_soundsReal() {
+        TestKit.log("== Movie sounds, the app's own export ==")
+        open(TestKit.asset("scene.png"), TestKit.asset("take1.mp4"))
+        fun real(n: String) {
+            TestKit.main { vm.clearMessage(); vm.exportAuto = false; vm.exportShortSide = 720; vm.exportH264 = true; vm.export() }
+            check(TestKit.waitFor(20) { vm.exporting }, "$n: export runs"); check(TestKit.waitFor(700) { !vm.exporting }, "$n: export ends"); TestKit.main { TestKit.log("     $n says ${vm.message}") }
+            CrashLog.snapshot().lines().filter { it.contains("[export") || it.contains("Caused by") }.takeLast(10).forEach { TestKit.log("     $n $it".take(300)) }
+            TestKit.main { check(vm.message?.contains("fail", true) != true && vm.message?.contains("couldn't", true) != true, "$n: finished without an error") }
+            SystemClock.sleep(3000)
+        }
+        real("plain")
+        TestKit.main { vm.testCues(listOf(com.cineforge.app.engine.MovieSounds.Cue(kind = com.cineforge.app.engine.MovieSounds.Kind.BED, name = "Waves", query = "", synth = "ocean", atMs = 0, lenMs = 3000, volume = 0.5f),
+            com.cineforge.app.engine.MovieSounds.Cue(kind = com.cineforge.app.engine.MovieSounds.Kind.STEPS, name = "Footsteps", query = "", synth = "hard", atMs = 500, lenMs = 2000, volume = 0.5f, times = listOf(100, 600, 1100, 1600)))); vm.addCues() }
+        check(TestKit.waitFor(120) { vm.filmSounds == 2 }, "sounds added"); real("sounds")
+        done()
+    }
+
     @Test
     fun f_upscale() {
         TestKit.log("== AI upscale ==")
