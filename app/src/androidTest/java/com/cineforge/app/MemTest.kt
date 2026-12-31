@@ -21,6 +21,30 @@ class MemTest {
         if (full) sh("dumpsys meminfo com.cineforge.app").lines().take(60).forEach { TestKit.log("     $it") }
     }
 
+    /** Says what every busy thread does whenever the native memory jumps. */
+    private fun watch() = Thread {
+        var last = Debug.getNativeHeapAllocatedSize() / 1048576
+        while (true) {
+            Thread.sleep(40); val m = Debug.getNativeHeapAllocatedSize() / 1048576
+            if (m - last > 25) {
+                TestKit.log("JUMP $last -> $m MB")
+                for ((t, st) in Thread.getAllStackTraces()) { val top = st.take(26).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }
+                    if (st.isEmpty() || t.name.contains("mem-watch") || top.startsWith("MessageQueue.nativePollOnce") || top.startsWith("Object.wait") || top.startsWith("Unsafe.park") || top.startsWith("VMStack") || top.startsWith("Thread.sleep")) continue
+                    TestKit.log("     [${t.name}] ${top.take(900)}") }
+            }
+            if (m != last) last = m
+        }
+    }.apply { name = "mem-watch"; isDaemon = true; priority = Thread.MAX_PRIORITY }.start()
+
+    /** What takes the memory: one photo, then one film. */
+    @Test
+    fun who() {
+        val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        SystemClock.sleep(6000); watch(); lateinit var vm: EditorViewModel; TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createPhotoProject(TestKit.asset("coffee.jpg")) }
+        SystemClock.sleep(30_000); mem("photo open"); TestKit.main { vm.closeProject() }; SystemClock.sleep(6000); mem("photo closed")
+        CrashLog.snapshot().lines().takeLast(60).forEach { TestKit.log("     event: ${it.take(200)}") }
+    }
+
     @Test
     fun all() {
         mem("before the app"); val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
