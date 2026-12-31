@@ -16,11 +16,14 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          # the test server needs 25, the app is built with 21 (as everywhere)
+          java-version: |
+            21
+            25
       - uses: gradle/actions/setup-gradle@v4
       - name: Run
         run: |
           sed "s/YOUR_GMAIL/owner@example.com/" firebase/firestore.rules > firebase/test.rules
           npm i -g firebase-tools@16 >/dev/null 2>&1; chmod +x gradlew
           cd firebase && FIREBASE_TEST=127.0.0.1 firebase emulators:exec --project demo-amarudu --only auth,firestore \
-            "cd .. && ./gradlew testDebugUnitTest --tests '*AccessApiTest*' --stacktrace -i | grep -vE '^(Caching|Build cache|file or dir|Resolve|Skipping|Transforming)' | tail -120; exit \${PIPESTATUS[0]}"
+            "cd .. && JAVA_HOME=\$JAVA_HOME_21_X64 ./gradlew testDebugUnitTest --tests '*AccessApiTest*' --stacktrace -i | grep -vE '^(Caching|Build cache|file or dir|Resolve|Skipping|Transforming)' | tail -120; exit \${PIPESTATUS[0]}"

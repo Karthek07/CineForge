@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -317,7 +318,7 @@ private fun SettingsDialog(vm: EditorViewModel, onPeople: () -> Unit, onBackup: 
         containerColor = PanelBg,
         title = { Text("Settings", color = White) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Sound library key (Freesound)", fontSize = 13.sp, color = Muted)
                 OutlinedTextField(
                     value = key, onValueChange = { key = it }, singleLine = true,
