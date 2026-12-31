@@ -69,7 +69,19 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    // Headphones pulled out: silence instead of the loudspeaker.
+    private val unplugged = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) { if (vmUsed) vm.quiet() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        androidx.core.content.ContextCompat.registerReceiver(this, unplugged, android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
     override fun onStop() {
+        runCatching { unregisterReceiver(unplugged) }
+        if (vmUsed && !isChangingConfigurations) vm.leftApp()
         if (vmUsed) vm.saveBlocking()  // no-op when nothing changed since onPause
         super.onStop()
     }

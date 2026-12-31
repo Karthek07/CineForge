@@ -22,8 +22,7 @@ class VoiceRecorder(private val context: Context) {
         r.setAudioEncodingBitRate(192_000)
         r.setAudioChannels(1)
         r.setOutputFile(f.absolutePath)
-        r.prepare()
-        r.start()
+        try { r.prepare(); r.start() } catch (e: Exception) { runCatching { r.release() }; f.delete(); throw e }   // (else the microphone stays taken)
         recorder = r
         file = f
         return f
@@ -35,6 +34,7 @@ class VoiceRecorder(private val context: Context) {
         recorder = null
         val ok = runCatching { r.stop() }.isSuccess
         runCatching { r.release() }
+        if (!ok) file?.delete()
         return if (ok) file else null
     }
 

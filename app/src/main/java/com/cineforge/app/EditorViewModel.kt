@@ -169,6 +169,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // Four frames ready instead of two: small delays no longer show as stutter.
         .setVideoGraphFactory(androidx.media3.effect.SingleInputVideoGraph.Factory(androidx.media3.effect.SmoothPreview.factory()))
         .setAudioMixerFactory(com.cineforge.app.engine.SafeAudioMixer.Factory())
+        // A call or another app's sound pauses it, like every player.
+        .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_MEDIA).setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .build()
 
     /**
@@ -509,7 +511,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun createProject(uris: List<Uri>, aspect: String) {
         viewModelScope.launch {
             // "" = Original: the frame of the first clip.
-            val p = Project(name = "Project ${projects.size + 1}", aspect = aspect.ifEmpty { Project.ASPECT_16_9 }, frameSet = aspect.isNotEmpty())
+            val names = projects.map { it.name }.toSet()   // (after deleting one, the number was used twice)
+            val p = Project(name = generateSequence(projects.size + 1) { it + 1 }.map { "Project $it" }.first { it !in names }, aspect = aspect.ifEmpty { Project.ASPECT_16_9 }, frameSet = aspect.isNotEmpty())
             withContext(Dispatchers.IO) { store.save(p) }
             open(p)
             if (uris.isNotEmpty()) addClips(uris)
@@ -686,6 +689,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         } else p1
         CrashLog.log("open", "${p.clips.size} clips (" + p.clips.take(6).joinToString { "${it.width}x${it.height} ${it.fps.toInt()}fps ${if (it.isImage) "photo" else "${it.lengthMs / 1000}s"}${if (it.powers != null) " powers" else ""}" } + "), cinemaFx ${p.cinemaFx}")
         checkMissing(p)
+        // Pictures and sound curves of other films go: after many projects they filled the memory.
+        if (!inside) {
+            val used = (p.clips.map { it.uri } + p.overlays.map { it.clip.uri } + p.audio.map { it.uri } + p.nested.flatMap { n -> n.clips.map { it.uri } + n.overlays.map { it.clip.uri } + n.audio.map { it.uri } }).toSet()
+            thumbs.keys.toList().forEach { if (it !in used) thumbs.remove(it) }; waves.keys.toList().forEach { if (it !in used) waves.remove(it) }
+        }
         undoStack.clear()
         redoStack.clear()
         updateUndoFlags()
@@ -715,7 +723,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         queueProxies((p.clips + p.overlays.map { it.clip }).filter { com.cineforge.app.engine.Proxies.recommended(it) })
     }
 
+    /** Every sound off. */
+    fun quiet() { runCatching { if (player.playWhenReady) player.pause() }; stopPreview() }
+
+    /** The app is no longer on the screen: nothing plays on behind another app, and a voice recording ends (and is kept). */
+    fun leftApp() { if (isRecording) stopRecording(); quiet() }
+
     fun closeProject() {
+        if (isRecording) stopRecording()
         if (outer.isNotEmpty()) { leaveCompound(); return }
         frameReader.close()
         saveBlocking()  // on disk before Home reads the list
@@ -6527,12 +6542,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun addSound(s: SoundResult) {
         if (downloadingId >= 0) return
         stopPreview()
+        val filmId = project?.id
         viewModelScope.launch {
             downloadingId = s.id
             try {
                 val f = withContext(Dispatchers.IO) { SoundLibrary.download(File(ctx.filesDir, "sounds"), s) }
                 val kind = if (s.durationSec > 45) AudioClip.KIND_MUSIC else AudioClip.KIND_SFX
                 val ms = (s.durationSec * 1000).toLong().coerceAtLeast(200L)
+                if (still(filmId) == null) return@launch
                 addAudioLayer(Uri.fromFile(f).toString(), s.name, kind, ms, positionMs)
                 message = "Added “${s.name}” at the playhead." +
                     if (s.license != "CC0") " License ${s.license}: credit ${s.author}." else ""
