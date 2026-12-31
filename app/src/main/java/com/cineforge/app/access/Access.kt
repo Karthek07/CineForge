@@ -147,9 +147,11 @@ object Access {
     }
 
     fun decide(p: Person, yes: Boolean) {
-        val before = people
-        people = people.map { if (it.uid == p.uid) it.copy(status = if (yes) "yes" else "no") else it }
-        scope.launch { if (!guarded(false) { a, s -> net { a.decide(s, p.uid, yes) } }) people = before }
+        fun show(status: String) { people = people.map { if (it.uid == p.uid) it.copy(status = status) else it } }
+        val answer = if (yes) "yes" else "no"
+        show(answer)
+        // Shown again afterwards: the list may have been read just before the answer arrived.
+        scope.launch { show(if (guarded(false) { a, s -> net { a.decide(s, p.uid, yes) } }) answer else p.status) }
     }
 
     // ---------- inside ----------

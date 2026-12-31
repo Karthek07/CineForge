@@ -44,6 +44,7 @@ class AccessTest {
 
     @Test
     fun login() {
+        ins.uiAutomation.executeShellCommand("settings put global hide_error_dialogs 1").close()
         val owner = AccessApi(cfg()); val me = owner.signIn(google("own1", "owner@example.com", "Karthek"))
         forget(); TestKit.main { Access.start(TestKit.ctx, cfg()) }
         var act = open()
@@ -82,7 +83,7 @@ class AccessTest {
         assertTrue(see(act, "New project")); assertTrue(see(act, "2 people want access")); pic("home"); step("the owner sees who is asking")
         TestKit.main { nodes(act).first { x -> x.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "2 people want access" } == true && x.config.getOrNull(SemanticsActions.OnClick) != null }.config[SemanticsActions.OnClick].action?.invoke() }
         assertTrue(see(act, "Asking for access")); pic("people")
-        tap(act, "Approve", 0); tap(act, "Decline", 0); assertTrue(see(act, "Nobody is waiting")); SystemClock.sleep(3000); pic("people2")
+        tap(act, "Approve", 0); SystemClock.sleep(1500); tap(act, "Decline", 0); assertTrue("${texts(act)}", see(act, "Nobody is waiting")); SystemClock.sleep(3000); pic("people2")
         val now = owner.people(me).associate { it.name to it.status }; TestKit.log("LIST $now"); assertEquals("yes", now["Kiran Kumar"]); assertEquals("no", now["Anu"])
         tap(act, "Remove", 0); SystemClock.sleep(3000); assertEquals("no", owner.people(me).first { it.name == "Kiran Kumar" }.status); step("approve, decline and remove reach the list")
         val raw = TestKit.ctx.getSharedPreferences("access", 0).getString("a", "")!!; assertTrue(raw.isNotEmpty() && !raw.contains("owner")); step("kept encrypted")
