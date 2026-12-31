@@ -105,16 +105,20 @@ object Updater {
         if (step == Step.READY) { if (!canInstall(c)) allow(ctx) else install(c, u); return }
         if (step != Step.OFFER) return
         clear(c)
+        if (!load(c, u)) return
+        if (!canInstall(c)) allow(ctx)   // asked right away, so the update can go on by itself afterwards
+    }
+
+    private fun load(c: Context, u: Update, tries: Int = 0): Boolean {
         val id = try {
             dm(c).enqueue(
                 DownloadManager.Request(Uri.parse(u.url)).setTitle("${BuildConfigInfo.APP_NAME} ${u.name}").setDescription("Update")
                     .setAllowedOverMetered(true).setAllowedOverRoaming(true).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                     .setMimeType("application/vnd.android.package-archive").setDestinationInExternalFilesDir(c, null, "update/amarudu-${u.code}.apk"),
             )
-        } catch (e: Exception) { problem = "The download could not start (${e.javaClass.simpleName})."; return }
-        prefs(c).edit().putLong("id", id).putLong("at", System.currentTimeMillis()).putString("u", Json.encodeToString(Update.serializer(), u)).apply()
-        watch(c, id, u)
-        if (!canInstall(c)) allow(ctx)   // asked right away, so the update can go on by itself afterwards
+        } catch (e: Exception) { problem = "The download could not start (${e.javaClass.simpleName})."; return false }
+        prefs(c).edit().putLong("id", id).putLong("at", System.currentTimeMillis()).putInt("tries", tries).putString("u", Json.encodeToString(Update.serializer(), u)).apply()
+        watch(c, id, u); return true
     }
 
     fun cancel(ctx: Context) { watching?.cancel(); clear(ctx.applicationContext); step = Step.OFFER; problem = null }
@@ -149,7 +153,11 @@ object Updater {
                 if (u.size > 0) progress = (s.done.toFloat() / u.size).coerceIn(0f, 1f)
                 offline = s.status == DownloadManager.STATUS_PAUSED || (s.status == DownloadManager.STATUS_PENDING && s.done > 0)
                 if (s.status == DownloadManager.STATUS_FAILED) {
-                    clear(c); step = Step.OFFER
+                    val tries = prefs(c).getInt("tries", 0)
+                    clear(c)
+                    // A broken connection that could not be resumed: once more from the start, by itself.
+                    if (tries < 3 && s.reason in listOf(DownloadManager.ERROR_CANNOT_RESUME, DownloadManager.ERROR_HTTP_DATA_ERROR, DownloadManager.ERROR_UNKNOWN)) { load(c, u, tries + 1); return@launch }
+                    step = Step.OFFER
                     problem = if (s.reason == DownloadManager.ERROR_INSUFFICIENT_SPACE) "Not enough free space on this phone. The update needs about ${u.size * 5 / 2 / 1_000_000} MB."
                     else "The download stopped (error ${s.reason}). Tap Update to try again."
                     return@launch

@@ -15,3 +15,4 @@ echo "UPDATE left over: $(adb shell ls /sdcard/Android/data/$P/files/update 2>/d
 adb shell am start -n $P/.MainActivity >/dev/null; sleep 12; adb shell am force-stop com.google.android.apps.nexuslauncher; sleep 3
 echo "UPDATE projects kept: $(adb shell run-as $P grep -rl 'Before the update' files 2>/dev/null | wc -l)"
 adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; echo "UPDATE home: $(adb shell cat /sdcard/u.xml | grep -o 'text="[^"]\+"' | head -30 | tr '\n' ' ')"
+echo "UPDATE server: $(tr '\n' ';' < /tmp/up/www.log)"

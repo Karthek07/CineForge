@@ -99,7 +99,7 @@ jobs:
           u = {"code": 99999, "name": "9.99.0", "notes": "New: smoother playback and 24 cinematic looks.", "size": len(b), "sha256": hashlib.sha256(b).hexdigest(), "url": "http://10.0.2.2:8000/newer.apk"}
           json.dump(u, open('/tmp/www/newer.json', 'w')); json.dump({**u, "code": int(sys.argv[1]), "name": "9.13.0"}, open('/tmp/www/same.json', 'w')); print(u)
           P
-          nohup python3 -m http.server 8000 -d /tmp/www > /tmp/up/www.log 2>&1 &
+          nohup python3 tools/update_server.py /tmp/www > /tmp/up/www.log 2>&1 &
 
       - name: Run on an Android emulator
         env:
