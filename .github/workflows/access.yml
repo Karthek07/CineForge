@@ -25,5 +25,16 @@ jobs:
         run: |
           sed "s/YOUR_GMAIL/owner@example.com/" firebase/firestore.rules > firebase/test.rules
           npm i -g firebase-tools@16 >/dev/null 2>&1; chmod +x gradlew
-          cd firebase && FIREBASE_TEST=127.0.0.1 firebase emulators:exec --project demo-amarudu --only auth,firestore \
-            "cd .. && JAVA_HOME=\$JAVA_HOME_21_X64 ./gradlew testDebugUnitTest --tests '*AccessApiTest*' --stacktrace -i | grep -vE '^(Caching|Build cache|file or dir|Resolve|Skipping|Transforming)' | tail -120; exit \${PIPESTATUS[0]}"
+          cat > /tmp/t.sh <<'E'
+          cd "$GITHUB_WORKSPACE"; export JAVA_HOME=$JAVA_HOME_21_X64; ./gradlew testDebugUnitTest --tests '*AccessApiTest*' > /tmp/g.txt 2>&1; C=$?
+          grep -E '^e: |FAILED|BUILD|What went' /tmp/g.txt || true
+          python3 - <<'P'
+          import glob, xml.etree.ElementTree as E
+          for f in glob.glob('app/build/test-results/testDebugUnitTest/*.xml'):
+              for c in E.parse(f).getroot().iter('testcase'):
+                  bad = c.find('failure'); print('CHECK', c.get('name'), 'FAILED' if bad is not None else 'skipped' if c.find('skipped') is not None else 'passed', c.get('time') + 's')
+                  if bad is not None: print('\n'.join(l for l in bad.text.splitlines() if 'cineforge' in l or 'xpected' in l or 'Exception' in l)[:1500])
+          P
+          exit $C
+          E
+          cd firebase && FIREBASE_TEST=127.0.0.1 firebase emulators:exec --project demo-amarudu --only auth,firestore "bash /tmp/t.sh"
