@@ -83,7 +83,8 @@ class MonkeyTest {
 
     private fun open() { sh("am start -n com.cineforge.app/.MainActivity"); for (i in 0 until 40) { SystemClock.sleep(500); if (now() != null) return } }
     private fun fresh() {
-        TestKit.main { vm = ViewModelProvider(now()!!)[EditorViewModel::class.java]
+        val act = now() ?: run { open(); now()!! }
+        TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]
             if (photo) vm.createPhotoProject(TestKit.asset("coffee.jpg")) else vm.createProject(listOf(TestKit.asset("take1.mp4"), TestKit.asset("person.mp4"), TestKit.asset("scene.png"), TestKit.asset("tall.mp4")), Project.ASPECT_16_9) }
         TestKit.waitFor(90) { vm.project?.clips?.size == (if (photo) 1 else 4) }; SystemClock.sleep(3000)
         if (!photo) TestKit.main { vm.project?.let { p -> vm.applyEdit(p.copy(audio = listOf(AudioClip(uri = TestKit.asset("music.m4a").toString(), name = "Score", sourceDurationMs = 40000, endMs = 6000)))) } }

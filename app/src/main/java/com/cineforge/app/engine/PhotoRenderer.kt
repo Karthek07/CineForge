@@ -366,7 +366,7 @@ object PhotoRenderer {
             val ok = when (format) {
                 Format.JPEG -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, os)
                 Format.PNG -> bmp.compress(Bitmap.CompressFormat.PNG, 100, os)
-                Format.WEBP -> bmp.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, os)
+                Format.WEBP -> bmp.compress(if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP, 100, os)
             }
             if (!ok) error("Couldn't write the photo")
         }
