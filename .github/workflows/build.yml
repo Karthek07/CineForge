@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      no_login:
+        description: "Rescue only: build without the login (if the owner is locked out)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -23,7 +28,8 @@ jobs:
 
       - name: Login values (from the secret FIREBASE_CONFIG)
         env:
-          AMARUDU_FIREBASE: ${{ secrets.FIREBASE_CONFIG }}
+          AMARUDU_FIREBASE: ${{ inputs.no_login != true && secrets.FIREBASE_CONFIG || '' }}
+          NO_LOGIN: ${{ inputs.no_login }}
         run: python3 tools/check_firebase.py
 
       - name: Fetch AI tracker model (OpenCV Zoo VitTrack, Apache-2.0)
@@ -93,7 +99,7 @@ jobs:
       - name: Build release APK
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-          AMARUDU_FIREBASE: ${{ secrets.FIREBASE_CONFIG }}
+          AMARUDU_FIREBASE: ${{ inputs.no_login != true && secrets.FIREBASE_CONFIG || '' }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace

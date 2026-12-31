@@ -15,7 +15,8 @@ def call(url, body=None):
         except Exception: return e.code, {}
 
 t = os.environ.get("AMARUDU_FIREBASE", "").strip()
-if not t: print("::warning::No FIREBASE_CONFIG secret: this app is built WITHOUT the login."); sys.exit(0)
+if not t and os.environ.get("NO_LOGIN") == "true": print("::warning::Rescue build WITHOUT the login."); sys.exit(0)
+if not t: fail("The secret FIREBASE_CONFIG is missing: the app would have no login."); sys.exit(1)
 try: j = json.loads(t)
 except ValueError as e: fail(f"FIREBASE_CONFIG is not the whole text of google-services.json (broken at character {e.pos} of {len(t)})."); sys.exit(1)
 apps = [c for c in j.get("client", []) if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == PKG]
