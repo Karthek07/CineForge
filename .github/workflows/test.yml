@@ -76,7 +76,7 @@ jobs:
           npm i -g firebase-tools@16 >/dev/null 2>&1
           J=$(ls -d /usr/lib/jvm/temurin-25* 2>/dev/null | head -1); [ -n "$J" ] || { sudo apt-get install -y -qq temurin-25-jdk >/dev/null; J=$(ls -d /usr/lib/jvm/temurin-25* | head -1); }
           cd firebase; JAVA_HOME=$J PATH=$J/bin:$PATH nohup firebase emulators:start --project demo-amarudu --only auth,firestore > emu.log 2>&1 &
-          for i in $(seq 1 60); do curl -s localhost:8080 >/dev/null && curl -s localhost:9099 >/dev/null && break; sleep 2; done; curl -s localhost:8080; tail -5 firebase/emu.log
+          for i in $(seq 1 60); do curl -s localhost:8080 >/dev/null && curl -s localhost:9099 >/dev/null && break; sleep 2; done; curl -s localhost:8080; tail -5 emu.log
 
       - name: Build app + tests for the emulator
         env:
