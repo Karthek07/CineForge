@@ -44,6 +44,9 @@ class UpdateTest {
     private fun see(act: MainActivity, t: String, sec: Int = 25): Boolean { val end = SystemClock.uptimeMillis() + sec * 1000; while (SystemClock.uptimeMillis() < end) { if (texts(act).any { it.contains(t) }) return true; SystemClock.sleep(200) }; return false }
     private fun tap(act: MainActivity, t: String) { var ok = false; TestKit.main { nodes(act).firstOrNull { x -> x.config.getOrNull(SemanticsProperties.Text)?.any { it.text == t } == true && x.config.getOrNull(SemanticsActions.OnClick) != null }?.let { it.config[SemanticsActions.OnClick].action?.invoke(); ok = true } }; assertTrue("tap $t in ${texts(act)}", ok) }
     private fun pic(name: String) { sh("am force-stop com.google.android.apps.nexuslauncher"); SystemClock.sleep(900); for (i in 0 until 20) { ins.uiAutomation.takeScreenshot()?.let { TestKit.show(it, "up_$name", 420); return }; SystemClock.sleep(500) } }
+    private fun front() = sh("dumpsys activity activities").lines().firstOrNull { it.contains("ResumedActivity") }.orEmpty()
+    /** Back from Android's "allow" page, as a person does. */
+    private fun back() { SystemClock.sleep(2500); assertTrue(front(), front().contains("settings")); sh("input keyevent BACK"); for (i in 0 until 30) { if (front().contains("MainActivity")) return; SystemClock.sleep(500) }; throw AssertionError("not back: ${front()}") }
     private fun step(t: String) = TestKit.log("OK $t")
     private fun open(): MainActivity = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
     private fun again() = runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { Updater.check(TestKit.ctx, now = true) } }
@@ -72,12 +75,12 @@ class UpdateTest {
         signedIn("maya"); act = open(); assertTrue(see(act, "New project")); again(); SystemClock.sleep(1500); assertTrue(texts(act).none { it.contains("Update ready") }); step("the others don't see it yet")
         api.share(owner, newer.copy(sha256 = "00")); again(); assertTrue(see(act, "Update ready")); assertTrue(texts(act).any { it.contains("${(newer.size + 500_000) / 1_000_000} MB") }); pic("offer"); step("shared: the card is there")
         // A file that isn't the shared one is thrown away.
-        tap(act, "Update"); SystemClock.sleep(2500); TestKit.log("in front ${sh("dumpsys activity activities").lines().firstOrNull { it.contains("ResumedActivity") }?.takeLast(90)}")
+        tap(act, "Update"); back()
         assertTrue("${Updater.step} ${Updater.problem}", TestKit.waitFor(240) { Updater.problem != null }); assertTrue("${Updater.problem}", Updater.problem!!.contains("damaged")); assertEquals(0, TestKit.ctx.getExternalFilesDir("update")!!.listFiles()!!.size); step("a wrong file is not installed")
         // The right one: downloaded, checked, and it waits for the permission.
-        api.share(owner, newer); act = open(); again(); assertTrue(see(act, "Update ready")); tap(act, "Update")
-        SystemClock.sleep(1200); act = open(); see(act, "Downloading", 6); pic("loading")
-        assertTrue("${Updater.step} ${Updater.problem}", TestKit.waitFor(240) { Updater.step == Updater.Step.READY }); act = open(); assertTrue(see(act, "Android asks once")); pic("allow"); assertEquals(have, TestKit.ctx.packageManager.getPackageInfo(TestKit.ctx.packageName, 0).longVersionCode.toInt()); step("checked, and nothing is installed without the permission")
+        TestKit.main { Updater.problem = null }; api.share(owner, newer); again(); SystemClock.sleep(1000); assertTrue(see(act, "Update ready")); tap(act, "Update"); back()
+        see(act, "Downloading", 6); pic("loading")
+        assertTrue("${Updater.step} ${Updater.problem}", TestKit.waitFor(240) { Updater.step == Updater.Step.READY }); assertTrue(see(act, "Android asks once")); pic("allow"); assertEquals(have, TestKit.ctx.packageManager.getPackageInfo(TestKit.ctx.packageName, 0).longVersionCode.toInt()); step("checked, and nothing is installed without the permission")
         TestKit.main { Updater.cancel(TestKit.ctx) }; api.share(owner, null); again(); SystemClock.sleep(1000); assertTrue(texts(act).none { it.contains("Update ready") }); step("no longer shared: the card is gone")
     }
 
