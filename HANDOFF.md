@@ -824,3 +824,12 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 - If the login ever locks the owner out: run "Build APK" by hand with `no_login` ticked and send him that APK (it installs over). A normal build fails when the secret is missing.
 - Tests: workflow "Login check" (`access.yml`, rules + connection against the Firebase test server, 2 minutes); `AccessTest` on the emulator (screens).
 - State: the setup check passes with the owner's Firebase; `AccessTest` 12/12 on the emulator against the Firebase test server. Google's own account sheet and the real project were not tried on a phone yet. Still to do with the owner: make the repo private, then decide about deleting old releases (they have no login).
+
+## v9.13.0 (versionCode 125): updates inside the app
+- `access/Updater.kt`, `UpdateCard` in `ui/AccessUi.kt` (home screen). Every "Build APK" run puts `update.json` (code, name, notes from **WHATSNEW.txt**, url, size, sha256) next to the APK in the release. The **owner's** app reads it from `releases/latest` and offers the new version to him first; once he runs it he gets "Share with everyone", which writes Firestore `app/update`. Approved people see only that document (rules), waiting/removed people nothing. Settings (owner): Stop sharing.
+- For every release: bump versionCode/versionName **and write WHATSNEW.txt** (one or two plain lines, shown on the card).
+- Download through Android's DownloadManager (Wi-Fi or mobile data, goes on when the app is closed, resumes; up to 3 fresh starts by itself). Checked: sha256, package, higher versionCode; Android checks the signing key. Installed with PackageInstaller, without a question where Android allows it (12+, after "allow this source" once). Not while exporting or backing up. Afterwards a notification "was updated".
+- Only release links of this repository are accepted (`UPDATE_REPO` = GITHUB_REPOSITORY of the build). It needs the releases to be public; if the repository goes private, the APK and update.json need another public place.
+- The rules in the owner's Firebase must be the new ones (`match /app/{doc}`); with the old ones nobody sees an update and sharing says so.
+- Rescue builds (`no_login`) are never offered. Test: `UpdateTest#card` (also runs `tools/update_test.sh`: the app really replaces itself, project kept; the server breaks the download off once).
+- GitHub releases cannot be deleted from a Claude session (blocked); 89 old versions without a login are still on the page, the owner knows and decided to leave it.
