@@ -166,7 +166,7 @@ object Captions {
     /**
      * Timed sentences of [uri] between [fromMs] and [toMs] (source time). [language] null = detect.
      */
-    fun transcribe(ctx: Context, uri: String, fromMs: Long, toMs: Long, language: String?, progress: (Float) -> Unit, cancelled: () -> Boolean = { false }): List<Segment> {
+    fun transcribe(ctx: Context, uri: String, fromMs: Long, toMs: Long, language: String?, progress: (Float) -> Unit, cancelled: () -> Boolean = { false }): List<Segment> { return Ort.busy {
         val st = AudioLab.decode(ctx, uri, fromMs * 1000L, toMs * 1000L) ?: return emptyList()
         val mono = FloatArray(st.size) { (st.l[it] + st.r[it]) * 0.5f }
         val a = to16k(mono)
@@ -260,7 +260,7 @@ object Captions {
         }
         progress(1f)
         return segs
-    }
+    } }
 
     /** Long sentences split into caption-sized pieces (≤ ~42 characters, time shared by length). */
     fun lines(segs: List<Segment>): List<Segment> = segs.flatMap { s ->

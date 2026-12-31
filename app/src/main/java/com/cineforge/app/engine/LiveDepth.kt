@@ -26,7 +26,13 @@ class LiveDepth(private val ctx: Context) {
 
         fun available(ctx: Context): Boolean = !failed && runCatching { ctx.assets.open(ASSET).close(); true }.getOrDefault(false)
 
+        @Volatile private var usedAt = 0L
+        val loaded get() = net != null
+        /** Lets the model go when nobody asked for it since [idleMs] (called by [Ort] while nobody works). */
+        fun free(idleMs: Long): Boolean = if (net != null && android.os.SystemClock.elapsedRealtime() - usedAt >= idleMs) { net = null; true } else false
+
         @Synchronized private fun net(ctx: Context): Net? {
+            usedAt = android.os.SystemClock.elapsedRealtime()
             net?.let { return it }
             if (failed) return null
             return runCatching {
@@ -73,7 +79,7 @@ class LiveDepth(private val ctx: Context) {
         return latest
     }
 
-    private fun compute(src: Bitmap): FloatArray? {
+    private fun compute(src: Bitmap): FloatArray? { return Ort.busy {
         val n = net(ctx) ?: return null
         val b = Bitmap.createScaledBitmap(src, N, N, true)
         val px = IntArray(N * N); b.getPixels(px, 0, N, 0, 0, N, N)
@@ -108,5 +114,5 @@ class LiveDepth(private val ctx: Context) {
         val res = FloatArray(total) { i -> ((raw[i] - lo) / span).coerceIn(0f, 1f) }
         if (prev != null && prev.size == total) for (i in res.indices) res[i] = res[i] * 0.6f + prev[i] * 0.4f
         return res
-    }
+    } }
 }

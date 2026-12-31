@@ -729,7 +729,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun quiet() { runCatching { if (player.playWhenReady) player.pause() }; stopPreview() }
 
     /** The app is no longer on the screen: nothing plays on behind another app, and a voice recording ends (and is kept). */
-    fun leftApp() { if (isRecording) stopRecording(); quiet() }
+    fun leftApp() { if (isRecording) stopRecording(); quiet(); viewModelScope.launch(Dispatchers.IO) { com.cineforge.app.engine.Ort.free() } }
 
     fun closeProject() {
         if (isRecording) stopRecording()
@@ -7442,7 +7442,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         selfTestBusy = true
         viewModelScope.launch {
             try {
-                val r = com.cineforge.app.engine.PhotoRenderer.selfTest(ctx)
+                val r = com.cineforge.app.engine.PhotoRenderer.selfTest(ctx, ai = false)
                 prefs.edit().putString("ver", ver).putString("last", r).apply()
                 selfTestResult = r + "\n--- app ---\n" + CrashLog.snapshot()
                 if (r.contains("FAIL") || r.contains("ERR") || r.contains("could not start")) selfTestProblem = selfTestResult

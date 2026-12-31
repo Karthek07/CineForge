@@ -62,7 +62,7 @@ object Photo3D {
     private fun mat(a: FloatArray, w: Int, h: Int, type: Int = CvType.CV_32F) = Mat(h, w, type).also { it.put(0, 0, a) }
 
     /** Nearness 0..1 of [b], from Depth Anything V2 (sharper outlines) or MiDaS. */
-    private fun nearness(ctx: Context, b: Bitmap): Mat {
+    private fun nearness(ctx: Context, b: Bitmap): Mat { return Ort.busy {
         val raw: FloatArray; val w: Int; val h: Int
         val da = if (Ort.has(ctx, DEPTH_MODEL)) runCatching {
             val k = 560.0 / sqrt(b.width.toDouble() * b.height)
@@ -81,7 +81,7 @@ object Photo3D {
         else { raw = LiveDepth(ctx).frame({ b.copy(Bitmap.Config.ARGB_8888, false) }, false) {} ?: error("the depth model didn't answer"); w = LiveDepth.N; h = LiveDepth.N; CrashLog.log("photo3d", "midas") }
         val s = raw.copyOf().also { it.sort() }; val lo = s[(s.size * 0.01f).toInt()]; val hi = s[(s.size * 0.995f).toInt().coerceAtMost(s.size - 1)]
         return mat(FloatArray(raw.size) { ((raw[it] - lo) / max(1e-6f, hi - lo)).coerceIn(0f, 1f) }, w, h)
-    }
+    } }
 
     /** Builds the scene of the photo [uri] into [dir]. Slow (seconds); once per photo. */
     fun prepare(ctx: Context, uri: String, progress: (String) -> Unit): File {

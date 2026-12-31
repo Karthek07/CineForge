@@ -19,6 +19,33 @@ import kotlin.math.roundToInt
 object Ort {
     val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
     private val sessions = HashMap<String, OrtSession>()
+    private val used = HashMap<String, Long>()
+    private var users = 0
+    private const val IDLE_MS = 60_000L
+
+    /** Around everything that works with a model: while anybody is in here, no model is taken away. */
+    inline fun <T> busy(work: () -> T): T { enter(); try { return work() } finally { leave() } }
+    @Synchronized fun enter() { users++ }
+    @Synchronized fun leave() { users--; if (!sweeping) { sweeping = true; sweeper.schedule({ sweep() }, IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
+
+    // One person cut-out or sky keeps up to 900 MB; before, every model ever used stayed until the app was closed.
+    private var sweeping = false
+    private val sweeper = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ai-models").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private fun sweep() {
+        val again = synchronized(this) { free(IDLE_MS); sweeping = sessions.isNotEmpty() || LiveDepth.loaded || AiImage.loaded; sweeping }
+        if (again) sweeper.schedule({ sweep() }, 10, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    /** Gives back models nobody used for [idleMs]. */
+    @Synchronized fun free(idleMs: Long = 0L) {
+        if (users > 0) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val old = sessions.keys.filter { now - (used[it] ?: 0L) >= idleMs }
+        for (k in old) { runCatching { sessions.remove(k)?.close() }.onFailure { com.cineforge.app.CrashLog.error("ai-model", it) } }
+        val nets = LiveDepth.free(idleMs) or AiImage.free(idleMs)
+        if (old.isNotEmpty() || nets) { com.cineforge.app.CrashLog.log("ai-model", "given back: ${old.joinToString { it.substringAfterLast('/') }}${if (nets) " and depth/fill" else ""}"); System.gc() }
+    }
+    @get:Synchronized val loaded: Int get() = sessions.size
 
     private fun opts() = OrtSession.SessionOptions().apply {
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
@@ -35,9 +62,9 @@ object Ort {
             tmp.renameTo(f)
         }
         env.createSession(f.absolutePath, opts())
-    }
+    }.also { used[name] = android.os.SystemClock.elapsedRealtime() }
 
-    @Synchronized fun file(f: File): OrtSession = sessions.getOrPut(f.absolutePath) { env.createSession(f.absolutePath, opts()) }
+    @Synchronized fun file(f: File): OrtSession = sessions.getOrPut(f.absolutePath) { env.createSession(f.absolutePath, opts()) }.also { used[f.absolutePath] = android.os.SystemClock.elapsedRealtime() }
 
     fun has(ctx: Context, name: String): Boolean = runCatching { ctx.assets.open("models/$name").close(); true }.getOrDefault(false)
 
@@ -64,7 +91,7 @@ class Matting(private val ctx: Context) {
     @Synchronized fun reset() { rec?.forEach { it.close() }; rec = null }
 
     /** Alpha (0..1, [bmp] size, top row first). [ratio] = how much the model looks at (0.25 for 1080p, 0.5 for small). */
-    @Synchronized fun alpha(bmp: Bitmap, ratio: Float, passes: Int = 1): FloatArray {
+    @Synchronized fun alpha(bmp: Bitmap, ratio: Float, passes: Int = 1): FloatArray { return Ort.busy {
         val s = Ort.asset(ctx, MODEL)
         val w = bmp.width; val h = bmp.height
         if (w != recW || h != recH) { reset(); recW = w; recH = h }
@@ -89,7 +116,7 @@ class Matting(private val ctx: Context) {
             }
         } finally { src.close(); ds.close() }
         return out
-    }
+    } }
 
     companion object {
         /** The model looks best at the picture when its inner copy is about 512 px on the long side. */
@@ -110,7 +137,7 @@ object Salient {
     fun available(ctx: Context) = Ort.has(ctx, MODEL)
 
     /** How much every pixel belongs to the subject (0..1, [bmp] size, top row first). [bmp] is only read here, never kept. */
-    fun find(ctx: Context, bmp: Bitmap): AiMasks.Coverage {
+    fun find(ctx: Context, bmp: Bitmap): AiMasks.Coverage { return Ort.busy {
         val s = Ort.asset(ctx, MODEL)
         val small = Bitmap.createScaledBitmap(bmp, N, N, true)
         val a = Ort.chw(small); if (small !== bmp) small.recycle()
@@ -124,7 +151,7 @@ object Salient {
         }
         for (i in v.indices) v[i] = v[i].coerceIn(0f, 1f)
         return AiMasks.resize(AiMasks.Coverage(N, N, v), bmp.width, bmp.height)
-    }
+    } }
 }
 
 /**
@@ -138,7 +165,7 @@ object Sam {
 
     class Embedding(val data: FloatArray, val shape: LongArray, val rw: Int, val rh: Int)
 
-    @Synchronized fun encode(ctx: Context, bmp: Bitmap): Embedding {
+    @Synchronized fun encode(ctx: Context, bmp: Bitmap): Embedding { return Ort.busy {
         val s = Ort.asset(ctx, ENC)
         val k = 1024f / max(bmp.width, bmp.height)
         val rw = (bmp.width * k).roundToInt().coerceIn(1, 1024); val rh = (bmp.height * k).roundToInt().coerceIn(1, 1024)
@@ -163,12 +190,12 @@ object Sam {
             val fb = o.floatBuffer; val d = FloatArray(fb.remaining()); fb.get(d)
             return Embedding(d, o.info.shape, rw, rh)
         } }
-    }
+    } }
 
     /**
      * Soft mask (0..1, outW × outH, top row first). [box] = x0, y0, x1, y1 and [point] = x, y (0..1, any of them).
      */
-    @Synchronized fun mask(ctx: Context, e: Embedding, box: FloatArray?, point: FloatArray?, outW: Int, outH: Int): FloatArray {
+    @Synchronized fun mask(ctx: Context, e: Embedding, box: FloatArray?, point: FloatArray?, outW: Int, outH: Int): FloatArray { return Ort.busy {
         val s = Ort.asset(ctx, DEC)
         val pts = ArrayList<Float>(); val lab = ArrayList<Float>()
         point?.let { pts += it[0] * e.rw; pts += it[1] * e.rh; lab += 1f }
@@ -195,7 +222,7 @@ object Sam {
                 return if (mw == outW && mh == outH) soft else AiMasks.resize(AiMasks.Coverage(mw, mh, soft), outW, outH).v
             }
         } finally { inputs.values.forEach { it.close() } }
-    }
+    } }
 }
 
 /**
@@ -231,7 +258,7 @@ object Lama {
     }
 
     /** Fills [img] where [keep] is false (worked at 512²; the rest of the picture is untouched). */
-    @Synchronized fun inpaint(ctx: Context, img: Bitmap, keep: BooleanArray): Bitmap {
+    @Synchronized fun inpaint(ctx: Context, img: Bitmap, keep: BooleanArray): Bitmap { return Ort.busy {
         val s = Ort.file(file(ctx))
         val n = 512
         val sm = Bitmap.createScaledBitmap(img, n, n, true)
@@ -265,5 +292,5 @@ object Lama {
         val f = IntArray(w * h); filled.getPixels(f, 0, w, 0, 0, w, h); filled.recycle()
         for (i in src.indices) if (!keep[i]) src[i] = f[i]
         return Bitmap.createBitmap(src, w, h, Bitmap.Config.ARGB_8888)
-    }
+    } }
 }

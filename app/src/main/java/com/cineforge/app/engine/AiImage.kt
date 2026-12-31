@@ -23,21 +23,25 @@ object AiImage {
 
     @Volatile private var esr: Net? = null
     @Volatile private var mig: Net? = null
+    @Volatile private var usedAt = 0L
+    val loaded get() = esr != null || mig != null
+    /** Lets the models go when nobody asked for them since [idleMs] (called by [Ort] while nobody works). */
+    fun free(idleMs: Long): Boolean = if (loaded && android.os.SystemClock.elapsedRealtime() - usedAt >= idleMs) { esr = null; mig = null; true } else false
 
     private fun load(ctx: Context, name: String): Net {
-        check(OpenCVLoader.initLocal())
+        check(OpenCVLoader.initLocal()); usedAt = android.os.SystemClock.elapsedRealtime()
         val f = File(ctx.filesDir, "models/$name")
         if (!f.exists() || f.length() < 1000) { f.parentFile?.mkdirs(); ctx.assets.open("models/$name").use { i -> f.outputStream().use { i.copyTo(it) } } }
         return Dnn.readNetFromONNX(f.absolutePath)
     }
 
-    @Synchronized private fun esr(ctx: Context) = esr ?: load(ctx, "realesr_x4v3.onnx").also { esr = it }
-    @Synchronized private fun mig(ctx: Context) = mig ?: load(ctx, "migan.onnx").also { mig = it }
+    @Synchronized private fun esr(ctx: Context) = (esr ?: load(ctx, "realesr_x4v3.onnx").also { esr = it }).also { usedAt = android.os.SystemClock.elapsedRealtime() }
+    @Synchronized private fun mig(ctx: Context) = (mig ?: load(ctx, "migan.onnx").also { mig = it }).also { usedAt = android.os.SystemClock.elapsedRealtime() }
 
     fun available(ctx: Context, name: String) = runCatching { ctx.assets.open("models/$name").close(); true }.getOrDefault(false)
 
     /** AI upscale of [src] by [scale] (2 or 4; 2 = the 4× result averaged down, sharper than resizing). */
-    fun upscale(ctx: Context, src: Bitmap, scale: Int, progress: (Float) -> Unit): Bitmap {
+    fun upscale(ctx: Context, src: Bitmap, scale: Int, progress: (Float) -> Unit): Bitmap { return Ort.busy {
         // ONNX Runtime is the faster engine for this model; OpenCV stands in when it can't load it.
         val ort = runCatching { Ort.asset(ctx, "realesr_x4v3.onnx") }.getOrNull()
         val net = if (ort == null) esr(ctx) else null
@@ -83,7 +87,7 @@ object AiImage {
         }
         blob.release()
         return out
-    }
+    } }
 
     private fun q01(v: Float) = (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
 
@@ -91,7 +95,7 @@ object AiImage {
      * Inpaints [img] (any size; worked at 512²) where [keep] is false: returns a new bitmap the size of
      * [img] with the hole filled (the rest is the original, untouched).
      */
-    fun inpaint(ctx: Context, img: Bitmap, keep: BooleanArray): Bitmap {
+    fun inpaint(ctx: Context, img: Bitmap, keep: BooleanArray): Bitmap { return Ort.busy {
         val net = mig(ctx)
         val n = 512
         val s = Bitmap.createScaledBitmap(img, n, n, true)
@@ -119,7 +123,7 @@ object AiImage {
         for (i in op.indices) if (!keep[i]) op[i] = bp[i]
         big.setPixels(op, 0, w, 0, 0, w, h)
         return big
-    }
+    } }
 
     private fun q(v: Float) = v.coerceIn(0f, 255f).toInt()
 }

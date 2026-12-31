@@ -36,6 +36,27 @@ class MemTest {
         }
     }.apply { name = "mem-watch"; isDaemon = true; priority = Thread.MAX_PRIORITY }.start()
 
+    /** AI models: loaded when needed, given back when nobody uses them, and they work again afterwards. */
+    @Test
+    fun models() {
+        val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        lateinit var vm: EditorViewModel; TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createPhotoProject(TestKit.asset("coffee.jpg")) }
+        TestKit.waitFor(90) { vm.selfTestResult != null }; TestKit.log(vm.selfTestResult!!.lines().first()); mem("photo open, self-test over"); org.junit.Assert.assertTrue(vm.selfTestResult!!.lines().first(), vm.selfTestResult!!.contains("10 / 10 passed"))
+        org.junit.Assert.assertTrue("no models for nothing", com.cineforge.app.engine.Ort.loaded == 0 && Debug.getNativeHeapAllocatedSize() / 1048576 < 300)
+        val b = android.graphics.BitmapFactory.decodeStream(ins.context.assets.open("scene.png"))
+        fun work(): Float { val c = com.cineforge.app.engine.Salient.find(TestKit.ctx, b); val e = com.cineforge.app.engine.Sam.encode(TestKit.ctx, b); val m = com.cineforge.app.engine.Sam.mask(TestKit.ctx, e, null, floatArrayOf(0.5f, 0.5f), b.width, b.height)
+            val d = com.cineforge.app.engine.LiveDepth(TestKit.ctx).frame({ b.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }, false) {}; return c.v.average().toFloat() + m.average().toFloat() + d!!.average().toFloat() }
+        val a = work(); mem("models in use"); org.junit.Assert.assertTrue(com.cineforge.app.engine.Ort.loaded == 3)
+        // One is busy: nothing may be taken away. Then nobody is.
+        com.cineforge.app.engine.Ort.busy { com.cineforge.app.engine.Ort.free(); org.junit.Assert.assertEquals(3, com.cineforge.app.engine.Ort.loaded) }
+        com.cineforge.app.engine.Ort.free(); mem("given back"); org.junit.Assert.assertEquals(0, com.cineforge.app.engine.Ort.loaded)
+        org.junit.Assert.assertEquals("same result with fresh models", a, work(), 1e-4f)
+        // Many at once while somebody keeps giving them back.
+        val bad = java.util.concurrent.atomic.AtomicInteger(); val ts = List(3) { Thread { repeat(4) { runCatching { if (Math.abs(work() - a) > 1e-3f) bad.incrementAndGet() }.onFailure { TestKit.log("FAIL $it"); bad.incrementAndGet() } } }.apply { start() } }
+        while (ts.any { it.isAlive }) { com.cineforge.app.engine.Ort.free(); SystemClock.sleep(30) }; org.junit.Assert.assertEquals(0, bad.get()); TestKit.log("OK models come and go")
+        SystemClock.sleep(85_000); org.junit.Assert.assertEquals("by themselves after a minute", 0, com.cineforge.app.engine.Ort.loaded); mem("by itself after a minute"); TestKit.log("OK given back by itself")
+    }
+
     /** What takes the memory: one photo, then one film. */
     @Test
     fun who() {
