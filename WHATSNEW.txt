@@ -1,1 +1,1 @@
-Fixed: the preview could stop on slower phones. A shorter Settings menu.
+Many bugs fixed: undo, cancelled exports, sound outside the app. Uses far less memory and storage.
