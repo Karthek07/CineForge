@@ -1,0 +1,9 @@
+OK ready to install
+step LOADING 0% 
+step LOADING 15% 
+step LOADING 29% 
+step LOADING 51% 
+step LOADING 72% 
+step LOADING 78% 
+step LOADING 78% 
+step LOADING 78% 
