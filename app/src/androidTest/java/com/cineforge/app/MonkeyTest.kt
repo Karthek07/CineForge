@@ -92,6 +92,21 @@ class MonkeyTest {
         SystemClock.sleep(1500); TestKit.log("NEW PROJECT")
     }
 
+    /** Every time the screen doesn't answer for 6 s: what each thread is doing then, and how long it took in the end. */
+    private fun hangs() = Thread {
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        while (true) {
+            val ok = java.util.concurrent.CountDownLatch(1); h.post { ok.countDown() }; val t0 = SystemClock.elapsedRealtime(); var said = 0
+            while (!ok.await(6, java.util.concurrent.TimeUnit.SECONDS)) if (said++ < 2) {
+                TestKit.log("HANG ${(SystemClock.elapsedRealtime() - t0) / 1000} s, native ${android.os.Debug.getNativeHeapAllocatedSize() / 1048576} MB")
+                for ((t, st) in Thread.getAllStackTraces()) { val top = st.take(16).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber }
+                    if (st.isEmpty() || (t.name != "main" && (top.startsWith("MessageQueue.nativePollOnce") || top.startsWith("Object.wait") || top.startsWith("Unsafe.park") || top.startsWith("VMStack") || top.startsWith("Thread.sleep") || top.startsWith("CountDownLatch")))) continue
+                    TestKit.log("     [${t.name}] ${top.take(700)}") }
+            }
+            if (said > 0) TestKit.log("HANG over after ${(SystemClock.elapsedRealtime() - t0) / 1000} s"); SystemClock.sleep(1000)
+        }
+    }.apply { name = "hangs"; isDaemon = true }.start()
+
     private val left = ArrayList<String>()
     /** Every tool gets its turn: something suitable is selected, the playhead goes somewhere, the tool opens. */
     private fun jump(n: Int) {
@@ -110,7 +125,7 @@ class MonkeyTest {
 
     private fun run(seed: Int, minutes: Int, photo: Boolean = false) {
         this.photo = photo; r = Random(seed); sh("settings put global hide_error_dialogs 1"); sh("settings put secure immersive_mode_confirmations confirmed")
-        CrashLog.clearReports(); open(); SystemClock.sleep(3000); fresh()
+        CrashLog.clearReports(); hangs(); open(); SystemClock.sleep(3000); fresh()
         val end = SystemClock.elapsedRealtime() + minutes * 60_000L; var n = 0; var out = 0; var errs = 0; var undoBad = 0; var lastBack = 0
         while (SystemClock.elapsedRealtime() < end) {
             n++
