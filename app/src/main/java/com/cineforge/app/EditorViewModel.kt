@@ -723,6 +723,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         queueProxies((p.clips + p.overlays.map { it.clip }).filter { com.cineforge.app.engine.Proxies.recommended(it) })
     }
 
+    fun say(text: String) { message = text }
+
     /** Every sound off. */
     fun quiet() { runCatching { if (player.playWhenReady) player.pause() }; stopPreview() }
 

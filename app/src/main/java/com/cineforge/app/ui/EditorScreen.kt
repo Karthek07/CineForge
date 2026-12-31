@@ -129,7 +129,8 @@ fun EditorScreen(vm: EditorViewModel) {
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasMic = granted
-        if (granted) tool = Tool.VOICE
+        // (refused twice, Android doesn't ask any more and nothing would happen)
+        if (granted) tool = Tool.VOICE else vm.say("Amarudu needs the microphone to record your voice. Allow it in your phone's settings: Apps → Amarudu → Permissions → Microphone.")
     }
     val systemClipPicker = { clipPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     val addClips = { showGallery = true }

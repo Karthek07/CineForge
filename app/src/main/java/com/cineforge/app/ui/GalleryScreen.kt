@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -76,9 +77,11 @@ fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPi
     var album by remember { mutableStateOf<String?>(null) }
     val selected = remember { mutableStateListOf<Uri>() }
 
+    val asked = remember { mutableLongStateOf(0L) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         access = MediaLibrary.visualAccess(context)
         reloadKey++
+        if (access == MediaAccess.NONE && noQuestion(asked.longValue)) openAppSettings(context)
     }
     LaunchedEffect(Unit) {
         if (access == MediaAccess.NONE) permission.launch(MediaLibrary.visualPermissions())
@@ -120,7 +123,7 @@ fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPi
                         "Allow access to your videos and photos",
                         "Amarudu needs to see your gallery to add clips. Choose “Allow all” for full access.",
                         "Allow access",
-                    ) { permission.launch(MediaLibrary.visualPermissions()) }
+                    ) { asked.longValue = System.currentTimeMillis(); permission.launch(MediaLibrary.visualPermissions()) }
                     return@Column
                 }
                 MediaAccess.PARTIAL -> LimitedBanner {
@@ -249,15 +252,25 @@ private fun AccessCard(title: String, body: String, button: String, onClick: () 
     }
 }
 
+/** After two refusals Android answers "no" by itself, at once and without a question; then only the phone's settings help. */
+private fun noQuestion(askedAt: Long) = askedAt > 0 && System.currentTimeMillis() - askedAt < 500
+
+private fun openAppSettings(context: android.content.Context) {
+    runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
 /** Every song / audio file on the phone. */
 @Composable
 fun MusicScreen(onClose: () -> Unit, onPicked: (Uri) -> Unit, onFiles: () -> Unit) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(MediaLibrary.audioAccess(context)) }
     var songs by remember { mutableStateOf<List<SongItem>?>(null) }
+    val asked = remember { mutableLongStateOf(0L) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = MediaLibrary.audioAccess(context)
+        if (!granted && noQuestion(asked.longValue)) openAppSettings(context)
     }
+    LifecycleResumeEffect(Unit) { granted = MediaLibrary.audioAccess(context); onPauseOrDispose { } }
     LaunchedEffect(Unit) { if (!granted) permission.launch(MediaLibrary.audioPermissions()) }
     LaunchedEffect(granted) { if (granted) songs = withContext(Dispatchers.IO) { MediaLibrary.loadSongs(context) } }
     BackHandler(onBack = onClose)
@@ -277,7 +290,7 @@ fun MusicScreen(onClose: () -> Unit, onPicked: (Uri) -> Unit, onFiles: () -> Uni
             }
             if (!granted) {
                 AccessCard("Allow access to your music", "Amarudu lists the songs and sounds on your phone so you can add them.", "Allow access") {
-                    permission.launch(MediaLibrary.audioPermissions())
+                    asked.longValue = System.currentTimeMillis(); permission.launch(MediaLibrary.audioPermissions())
                 }
                 return@Column
             }
