@@ -709,7 +709,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
                 loadBitmap(rt.p.plate, 8192)?.let { b ->
                     com.cineforge.app.CrashLog.log("powers", "background ${b.width}x${b.height}")
                     if (plateTex == 0) plateTex = tex(); upload(plateTex, b)
-                    plateSmall?.recycle(); plateSmall = Bitmap.createScaledBitmap(b, 320, max(8, 320 * b.height / b.width), true); b.recycle()
+                    plateSmall = Bitmap.createScaledBitmap(b, 320, max(8, 320 * b.height / b.width), true).also { if (it !== b) b.recycle() }   // the old small one is not recycled: the mask thread may still read it
                     plateFile = rt.p.plate
                 }
             }
@@ -870,7 +870,7 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
             for (i in 0..3) if (histTex[i] != 0) { GlUtil.deleteFbo(histFbo[i]); GlUtil.deleteTexture(histTex[i]) }
             if (thumbTex != 0) { GlUtil.deleteFbo(thumbFbo); GlUtil.deleteTexture(thumbTex) }
             for (i in 0..1) if (accTex[i] != 0) { GlUtil.deleteFbo(accFbo[i]); GlUtil.deleteTexture(accTex[i]) }
-            plateSmall?.recycle()
+            plateSmall = null
             matting?.reset()
             main.delete(); copy.delete(); trailProg.delete()
         }

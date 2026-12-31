@@ -5610,7 +5610,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         if (director.isNotBlank()) append("Directed by: ${director.trim()}\n")
                         if (director.isNotBlank()) append("Edited by: ${director.trim()}\n")
                         if (music != null) append("Music: ${music.name.substringBeforeLast('.').ifBlank { "Score" }}\n")
-                        append("\nShot on\nCamera: Galaxy S25 Ultra\n\nThank you for watching")
+                        append("\nThank you for watching")
                     }
                     val (f, hF) = withContext(Dispatchers.Default) { com.cineforge.app.engine.Titles.crawl(ctx, name, text, fa) }
                     val blackF = withContext(Dispatchers.IO) { com.cineforge.app.engine.Titles.black(ctx, fa) }

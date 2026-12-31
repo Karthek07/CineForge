@@ -49,7 +49,7 @@ fun TitlesPanel(vm: EditorViewModel) {
     var style by remember { mutableStateOf(Titles.Style.FEATURE) }
     var l1 by remember(style) { mutableStateOf(style.def1) }
     var l2 by remember(style) { mutableStateOf(style.def2) }
-    var credits by remember { mutableStateOf("Directed by\nDirector: Your Name\nCinematography: Your Name\nEdited by: Your Name\nMusic: Composer\n\nShot on\nCamera: Galaxy S25 Ultra\nDrone: DJI\n\nThank you for watching") }
+    var credits by remember { mutableStateOf("Directed by\nDirector: Your Name\nCinematography: Your Name\nEdited by: Your Name\nMusic: Composer\n\nShot on\nCamera: Your camera\n\nThank you for watching") }
     var dur by remember { mutableLongStateOf(4000L) }
     var behind by remember { mutableStateOf(false) }
     var fx by remember { mutableStateOf(1) }

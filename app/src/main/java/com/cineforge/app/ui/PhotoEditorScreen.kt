@@ -331,7 +331,7 @@ private fun SavePanel(vm: EditorViewModel, src: PhotoRenderer.Decoded?, onClose:
                 Pill(if (aiHdr) "✓ Ultra HDR (AI)" else "Ultra HDR (AI)", aiHdr) { aiHdr = !aiHdr }
             }
             if (fmt == PhotoRenderer.Format.JPEG && aiHdr && android.os.Build.VERSION.SDK_INT >= 34)
-                Text("The sun, lights, bright sky and reflections glow on HDR screens like your S25; faces stay natural. Looks normal on other screens.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                Text("The sun, lights, bright sky and reflections glow on HDR screens; faces stay natural. Looks normal on other screens.", fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
             val t = vm.project?.clips?.firstOrNull()?.transform ?: com.cineforge.app.engine.ClipTransform()
             val w0 = src?.fullW ?: 0
             val h0 = src?.fullH ?: 0
