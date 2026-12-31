@@ -152,9 +152,11 @@ object Bake {
         val jsons = File(ctx.filesDir, "projects").listFiles { f -> f.name.endsWith(".json") } ?: return@runCatching
         if (jsons.size > films.size) return@runCatching   // one of them can't be read: better keep everything
         val rest = old("imports") + old("voice") + old("freezes") + old("ai", listOf("fill_", "up_"))
-        if (rest.isNotEmpty()) {
+        val restored = File(ctx.filesDir, "restored").listFiles { f -> f.isDirectory && f.lastModified() < dayAgo }.orEmpty()   // the originals of a restored backup
+        if (rest.isNotEmpty() || restored.isNotEmpty()) {
             val text = (jsons.toList() + File(ctx.filesDir, "mytemplates").walk().filter { it.name == "template.json" }).joinToString("\n") { it.readText() }
             rest.forEach { if (!text.contains(it.name)) go(it) }
+            restored.forEach { d -> if (!text.contains("restored/${d.name}/")) { d.walk().filter { it.isFile }.toList().forEach { go(it) }; d.deleteRecursively() } }
         }
         val copies = old("proxies")
         if (copies.isNotEmpty()) {
