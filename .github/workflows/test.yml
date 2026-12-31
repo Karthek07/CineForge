@@ -117,6 +117,8 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
+            # The random test runs long on a slow emulator: Android's own time limits (app not responding, system watchdog) x 12.
+            ${{ (contains(github.event.inputs.only, 'MonkeyTest') || contains(github.event.inputs.only, 'PanelTest')) && 'bash tools/slow_emulator.sh' || 'true' }}
             adb logcat -c || true
             adb logcat -v time > logcat.txt &
             adb logcat -v brief -s AmaruduTest:I AndroidRuntime:E &
