@@ -815,3 +815,11 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 ## v9.11.2 / v9.11.3 (versionCode 123): second native crash fixed (decoder memory)
 - Found by the emulator (SIGSEGV in NuMediaExtractor::readSampleData): samples were read straight into a decoder's input buffer; when that decoder fails or is taken away in that moment, its memory is gone. All six places now use `engine/SampleReader` (own memory first, then a quick copy). Never pass `codec.getInputBuffer(i)` to an extractor. `VideoFrames.openDecoder` also asks a new decoder for a picture before anything is fed (`healthy`), so one that breaks at once fails with an error and the next one is tried.
 - Tests: `DecodeTest#damagedVideos` (four threads reading damaged files), `PanelTest#subjectLive`.
+
+## v9.12.0 (versionCode 124): login with approval
+- People sign in with Google, the owner approves in **People** (card on his home screen while somebody waits, also in Settings); before that the app shows only the login / waiting / no access screens (`ui/AccessUi.kt`, `Gate` in MainActivity). Someone removed while a project is open can finish and close it first.
+- `access/AccessApi.kt`: Firebase Auth + Firestore over plain HTTPS (no Firebase library). `access/Access.kt`: the state, Google's account sheet (Credential Manager), saved encrypted with a phone-bound key. A yes works 7 days offline (`Offline`), a clock turned back doesn't help.
+- The rules that protect the list: `firebase/firestore.rules` (the owner pastes them in the Firebase console with his Gmail in place of YOUR_GMAIL; the address is not in the repo). The app learns that it is the owner from `owner/check`: 404 for him, 403 for everybody else.
+- The Firebase values come from the GitHub secret `FIREBASE_CONFIG` (google-services.json), passed as env `AMARUDU_FIREBASE` (Firebase's tools use the name FIREBASE_CONFIG themselves). `tools/check_firebase.py` stops a build whose setup would lock everybody out. Without the secret there is no login: that is how the device tests run (never pass it to test.yml).
+- If the login ever locks the owner out: build once without `AMARUDU_FIREBASE` and send that APK (it installs over).
+- Tests: workflow "Login check" (`access.yml`, rules + connection against the Firebase test server, 2 minutes); `AccessTest` on the emulator (screens).
