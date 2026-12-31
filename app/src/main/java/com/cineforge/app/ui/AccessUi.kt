@@ -53,6 +53,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.cineforge.app.BuildConfigInfo
 import com.cineforge.app.access.Access
 import com.cineforge.app.access.Person
+import com.cineforge.app.access.Updater
 import kotlinx.coroutines.delay
 
 private val Edge = Color(0xFF2C2C2C)
@@ -185,6 +186,46 @@ fun RequestCard(modifier: Modifier, onOpen: () -> Unit) {
             Modifier.weight(1f),
         )
         GlyphIcon(Glyph.RIGHT, Modifier.size(16.dp), color = Muted)
+    }
+}
+
+/** On the home screen: a new version to install, or (owner) the version on this phone to share with the others. */
+@Composable
+fun UpdateCard(modifier: Modifier, free: () -> Boolean) {
+    if (Access.stage != Access.Stage.IN) return
+    val ctx = LocalContext.current
+    androidx.compose.runtime.DisposableEffect(Unit) { Updater.free = free; Updater.atHome = true; onDispose { Updater.atHome = false } }
+    WhileShown(600_000) { Updater.check(ctx) }
+    val offer = Updater.offer; val mine = Updater.mine
+    if (offer == null && mine == null) return
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(PanelBg).border(1.dp, White, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        val mb = "${((offer ?: mine)!!.size + 500_000) / 1_000_000} MB"
+        if (offer != null) {
+            Text("Update ready: ${offer.name}", fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = White)
+            val line = when (Updater.step) {
+                Updater.Step.OFFER -> (if (offer.notes.isBlank()) "" else offer.notes + "\n") + mb
+                Updater.Step.LOADING -> if (Updater.offline) "Waiting for internet" else "Downloading ${(Updater.progress * 100).toInt()}% of $mb"
+                Updater.Step.CHECKING -> "Checking the file…"
+                Updater.Step.READY -> if (Updater.needsAllow) "Android asks once: allow Amarudu to install its updates." else "Amarudu closes for a moment. Your projects stay."
+                Updater.Step.INSTALLING -> "Installing. Amarudu closes for a moment, then open it again."
+            }
+            Text(line, fontSize = 13.sp, lineHeight = 19.sp, color = Muted, modifier = Modifier.padding(top = 2.dp))
+            if (Updater.step == Updater.Step.LOADING) Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(ChipSel)) {
+                Box(Modifier.fillMaxWidth(Updater.progress).height(4.dp).background(White))
+            }
+            Updater.problem?.let { Text(it, fontSize = 13.sp, lineHeight = 19.sp, color = White, modifier = Modifier.padding(top = 8.dp)) }
+            when (Updater.step) {
+                Updater.Step.OFFER -> SmallButton("Update", true, Modifier.padding(top = 14.dp).fillMaxWidth()) { Updater.start(ctx) }
+                Updater.Step.LOADING -> SmallButton("Cancel", false, Modifier.padding(top = 14.dp).fillMaxWidth()) { Updater.cancel(ctx) }
+                Updater.Step.READY -> SmallButton(if (Updater.needsAllow) "Allow" else "Install now", true, Modifier.padding(top = 14.dp).fillMaxWidth()) { Updater.start(ctx) }
+                else -> Unit
+            }
+        } else if (mine != null) {
+            Text("Version ${mine.name} is on your phone", fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = White)
+            Text("Only you have it so far.", fontSize = 13.sp, lineHeight = 19.sp, color = Muted, modifier = Modifier.padding(top = 2.dp))
+            Updater.problem?.let { Text(it, fontSize = 13.sp, lineHeight = 19.sp, color = White, modifier = Modifier.padding(top = 8.dp)) }
+            SmallButton(if (Updater.sharing) "Sharing…" else "Share with everyone", true, Modifier.padding(top = 14.dp).fillMaxWidth()) { Updater.share() }
+        }
     }
 }
 

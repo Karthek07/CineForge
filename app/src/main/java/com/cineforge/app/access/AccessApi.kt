@@ -133,6 +133,32 @@ class AccessApi(private val c: AccessConfig, private val headers: Map<String, St
         if (code != 200) throw refused(code, o)
     }
 
+    /** The version the owner has shared; null when there is none or this account may not see it. */
+    fun update(s: Session): Update? {
+        val (code, o) = call("${c.store}/$docs/app/update", null, s)
+        if (code == 404 || code == 403) return null
+        if (code != 200) throw refused(code, o)
+        val f = o["fields"] as? JsonObject ?: return null
+        fun t(k: String) = f.value(k, "stringValue").orEmpty(); fun n(k: String) = f.value(k, "integerValue")?.toLongOrNull() ?: 0L
+        return Update(n("code").toInt(), t("name"), t("notes"), t("url"), n("size"), t("sha256"))
+    }
+
+    /** Shares [u] with everybody who is approved, or stops sharing (owner only). */
+    fun share(s: Session, u: Update?) {
+        val (code, o) = commit(s) {
+            if (u == null) put("delete", "$docs/app/update")
+            else putJsonObject("update") {
+                put("name", "$docs/app/update")
+                putJsonObject("fields") {
+                    text("name", u.name); text("notes", u.notes); text("url", u.url); text("sha256", u.sha256)
+                    putJsonObject("code") { put("integerValue", u.code.toString()) }; putJsonObject("size") { put("integerValue", u.size.toString()) }
+                }
+            }
+        }
+        if (code == 403) throw AccessException(AccessException.Kind.OTHER, "Firebase refused. Paste the new rules there first, then tap again.")
+        if (code != 200) throw refused(code, o)
+    }
+
     private fun commit(s: Session, write: JsonObjectBuilder.() -> Unit) =
         call("${c.store}/$docs:commit", buildJsonObject { put("writes", buildJsonArray { add(buildJsonObject(write)) }) }.toString(), s)
 

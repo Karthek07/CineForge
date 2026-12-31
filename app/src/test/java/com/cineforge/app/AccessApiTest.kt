@@ -71,6 +71,20 @@ class AccessApiTest {
         assertEquals(Answer.WAITING, api.check(x))
     }
 
+    @Test fun sharedVersion() {
+        assumeTrue(host.isNotEmpty())
+        val own = api.signIn(google("own1", "Owner@Example.com", "Karthek")); val p = api.signIn(google("p1", "p@example.com", "P")); val q = api.signIn(google("q1", "q@example.com", "Q"))
+        val u = com.cineforge.app.access.Update(130, "9.20.0", "Line one\nand \"two\"", "https://github.com/x/y.apk", 253_085_879L, "ab12")
+        api.share(own, null); assertEquals(null, api.update(own))
+        api.check(p); api.check(q); api.share(own, u); assertEquals(u, api.update(own))
+        assertEquals("waiting: sees nothing", null, api.update(p)); assertEquals(403, raw("GET", "$docs/app/update", null, p)); assertEquals(403, raw("GET", "$docs/app/update", null, null))
+        val never = api.signIn(google("n1", "n@example.com", "N")); assertEquals(403, raw("GET", "$docs/app/update", null, never))
+        api.decide(own, p.uid, true); assertEquals(u, api.update(p)); assertEquals(403, raw("GET", "$docs/app", null, p))
+        fails(Kind.OTHER) { api.share(p, u.copy(url = "https://bad")) }; fails(Kind.OTHER) { api.share(p, null) }; fails(Kind.OTHER) { api.share(q, u) }
+        api.decide(own, p.uid, false); assertEquals("removed: sees nothing", null, api.update(p))
+        api.share(own, null); assertEquals(null, api.update(own))
+    }
+
     @Test fun noInternet() {
         val dead = AccessApi(AccessConfig("p", "k", "", "http://127.0.0.1:9", "http://127.0.0.1:9", "http://127.0.0.1:9"))
         fails(Kind.NETWORK) { dead.signIn("x") }; fails(Kind.NETWORK) { dead.fresh(Session("u", "e", "n", "r")) }

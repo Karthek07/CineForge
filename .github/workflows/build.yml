@@ -105,11 +105,25 @@ jobs:
           ./gradlew assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk Amarudu.apk
 
+      # What the app reads to offer this version (access/Updater.kt). A rescue build is never offered.
+      - name: Update file
+        if: inputs.no_login != true
+        run: |
+          python3 - <<'P'
+          import hashlib, json, os
+          m = json.load(open('app/build/outputs/apk/release/output-metadata.json'))['elements'][0]; b = open('Amarudu.apk', 'rb').read()
+          u = {"code": m["versionCode"], "name": m["versionName"], "notes": open('WHATSNEW.txt').read().strip()[:300], "size": len(b), "sha256": hashlib.sha256(b).hexdigest(),
+               "url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/build-{os.environ['GITHUB_RUN_NUMBER']}/Amarudu.apk"}
+          json.dump(u, open('update.json', 'w')); print(u)
+          P
+
       - name: Publish to Releases (download this on your phone)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Amarudu build ${{ github.run_number }}
           body: "Open this on your phone and tap Amarudu.apk to install."
-          files: Amarudu.apk
-          make_latest: true
+          files: |
+            Amarudu.apk
+            update.json
+          make_latest: ${{ inputs.no_login != true }}

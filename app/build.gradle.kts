@@ -30,8 +30,8 @@ android {
         applicationId = "com.cineforge.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 124
-        versionName = "9.12.0"
+        versionCode = (project.findProperty("vCode") as String?)?.toInt() ?: 125   // (vCode: the update test builds a "newer" app)
+        versionName = "9.13.0"
         // The phone is arm64 (Snapdragon 8 Elite): ship only arm64 native code (keeps OpenCV small).
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -39,6 +39,7 @@ android {
             if (project.hasProperty("emu")) abiFilters += listOf("x86_64")
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "UPDATE_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: "Karthek07/CineForge"}\"")
         for (k in listOf("project", "key", "web")) buildConfigField("String", "ACCESS_${k.uppercase()}", "\"${firebase[k] ?: ""}\"")
     }
 

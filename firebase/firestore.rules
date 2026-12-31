@@ -14,6 +14,13 @@ service cloud.firestore {
       allow get: if owner();
     }
 
+    // The version you share: only approved people can see it, only you can change it.
+    match /app/{doc} {
+      allow get: if owner() || (me()
+        && get(/databases/$(database)/documents/people/$(request.auth.uid)).data.status == 'yes');
+      allow create, update, delete: if owner();
+    }
+
     match /people/{uid} {
       allow get: if owner() || (me() && request.auth.uid == uid);
       allow list: if owner();

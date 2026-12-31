@@ -154,6 +154,19 @@ object Access {
         scope.launch { show(if (guarded(false) { a, s -> net { a.decide(s, p.uid, yes) } }) answer else p.status) }
     }
 
+    // ---------- updates (see Updater) ----------
+
+    /** False when the server could not be asked. */
+    internal suspend fun readUpdate(got: (Update?) -> Unit): Boolean = guarded(true) { a, s -> got(net { a.update(s) }) }
+
+    /** Returns what went wrong, or null. */
+    internal suspend fun shareUpdate(u: Update?): String? {
+        if (!owner) return "Only the owner can do this."
+        var e: String? = null
+        val done = guarded(true) { a, s -> try { net { a.share(s, u) } } catch (x: AccessException) { e = x.message } }
+        return e ?: if (done) null else "No internet connection."
+    }
+
     // ---------- inside ----------
 
     private suspend fun guarded(quiet: Boolean, f: suspend (AccessApi, Session) -> Unit): Boolean = lock.withLock {

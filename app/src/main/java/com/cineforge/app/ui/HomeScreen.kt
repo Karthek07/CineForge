@@ -106,6 +106,7 @@ fun HomeScreen(vm: EditorViewModel) {
                         .clip(RoundedCornerShape(12.dp)).background(PanelBg).clickable { vm.clearMessage() }.padding(12.dp))
                 }
                 RequestCard(Modifier.padding(top = 14.dp)) { showPeople = true }
+                UpdateCard(Modifier.padding(top = 14.dp)) { !vm.exporting && vm.backupBusy == null }
                 Column(
                     Modifier.padding(top = 16.dp).fillMaxWidth().height(120.dp).clip(RoundedCornerShape(18.dp)).background(White)
                         .clickable(onClick = newProject),
@@ -346,6 +347,11 @@ private fun SettingsDialog(vm: EditorViewModel, onPeople: () -> Unit, onBackup: 
                     Row {
                         if (Access.owner) TextButton(onClick = onPeople) { Text("People", color = White) }
                         TextButton(onClick = { onDismiss(); Access.signOut() }) { Text("Sign out", color = White) }
+                    }
+                    val shared = com.cineforge.app.access.Updater.shared
+                    if (Access.owner && shared != null) {
+                        Text("Shared with everyone: version ${shared.name}", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
+                        TextButton(onClick = { com.cineforge.app.access.Updater.stopSharing() }) { Text("Stop sharing", color = White) }
                     }
                 }
                 Text("Projects", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 16.dp))

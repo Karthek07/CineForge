@@ -70,7 +70,7 @@ jobs:
           mkdir -p signing && echo "$SIGNING_KEYSTORE_B64" | base64 -d > signing/cineforge.keystore
 
       - name: Firebase test server (login test only; no real project)
-        if: contains(github.event.inputs.only, 'AccessTest')
+        if: contains(github.event.inputs.only, 'AccessTest') || contains(github.event.inputs.only, 'UpdateTest')
         run: |
           sed "s/YOUR_GMAIL/owner@example.com/" firebase/firestore.rules > firebase/test.rules
           npm i -g firebase-tools@16 >/dev/null 2>&1
@@ -85,6 +85,22 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug assembleDebugAndroidTest -Pemu --stacktrace
 
+      - name: A newer app to update to (update test only)
+        if: contains(github.event.inputs.only, 'UpdateTest')
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          mkdir -p /tmp/up /tmp/www; cp app/build/outputs/apk/debug/app-debug.apk /tmp/up/old.apk; cp app/build/outputs/apk/androidTest/debug/*.apk /tmp/up/test.apk
+          C=$(python3 -c "import json;print(json.load(open('app/build/outputs/apk/debug/output-metadata.json'))['elements'][0]['versionCode'])")
+          ./gradlew assembleDebug -Pemu -PvCode=99999 -q; cp app/build/outputs/apk/debug/app-debug.apk /tmp/www/newer.apk
+          python3 - $C <<'P'
+          import hashlib, json, sys
+          b = open('/tmp/www/newer.apk', 'rb').read()
+          u = {"code": 99999, "name": "9.99.0", "notes": "New: smoother playback and 24 cinematic looks.", "size": len(b), "sha256": hashlib.sha256(b).hexdigest(), "url": "http://10.0.2.2:8000/newer.apk"}
+          json.dump(u, open('/tmp/www/newer.json', 'w')); json.dump({**u, "code": int(sys.argv[1]), "name": "9.13.0"}, open('/tmp/www/same.json', 'w')); print(u)
+          P
+          nohup python3 -m http.server 8000 -d /tmp/www > /tmp/up/www.log 2>&1 &
+
       - name: Run on an Android emulator
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
@@ -95,8 +111,8 @@ jobs:
           target: google_apis
           ram-size: 3072M
           # The panel check runs at the size of the owner's phone (411 x 891 dp, 560 dpi).
-          profile: ${{ (contains(github.event.inputs.only, 'PanelTest') || contains(github.event.inputs.only, 'AccessTest') || contains(github.event.inputs.only, 'c_screens') || contains(github.event.inputs.only, 'MainTest') || contains(github.event.inputs.only, 'PlayTest#c')) && 'pixel_7_pro' || '' }}
-          disk-size: 3G
+          profile: ${{ (contains(github.event.inputs.only, 'PanelTest') || contains(github.event.inputs.only, 'AccessTest') || contains(github.event.inputs.only, 'UpdateTest') || contains(github.event.inputs.only, 'c_screens') || contains(github.event.inputs.only, 'MainTest') || contains(github.event.inputs.only, 'PlayTest#c')) && 'pixel_7_pro' || '' }}
+          disk-size: ${{ contains(github.event.inputs.only, 'UpdateTest') && '7G' || '3G' }}
           cores: 4
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
@@ -105,6 +121,7 @@ jobs:
             adb logcat -v time > logcat.txt &
             adb logcat -v brief -s AmaruduTest:I AndroidRuntime:E &
             ./gradlew connectedDebugAndroidTest -Pemu --stacktrace ${{ github.event.inputs.only != '' && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', github.event.inputs.only) || '' }} || echo "TESTS_FAILED" > failed.txt
+            ${{ contains(github.event.inputs.only, 'UpdateTest') && 'bash tools/update_test.sh' || 'true' }}
             adb pull /sdcard/Android/data/com.cineforge.app/files/testout testout || true
             grep -E "F/libc|F/DEBUG|am_crash|am_anr|ANR in|lowmemorykiller|has died|OutOfMemory|GL_OUT_OF" logcat.txt | grep -iE "cineforge|libc|DEBUG|lowmem|memory" | tail -70 | cut -c1-230 || true
             pkill -f "[a]db logcat" || true
