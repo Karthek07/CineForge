@@ -36,23 +36,30 @@ class BusyTest {
     }
     private fun back() { sh("am start -n com.cineforge.app/.MainActivity"); SystemClock.sleep(4000) }
 
-    @Test
-    fun slowPhone() {
+    private fun open() {
         sh("settings put global hide_error_dialogs 1")
         act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(TestKit.asset("take1.mp4")), Project.ASPECT_16_9) }
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 1 }); SystemClock.sleep(5000); assertTrue("plays at first", plays())
+    }
+    private fun away(): Int { val e = errors(); assertTrue("busy", SmoothPreview.busy(7000)); SystemClock.sleep(200); sh("input keyevent HOME"); SystemClock.sleep(9500); return errors() - e }
 
+    @Test
+    fun slowPhone() {
+        open()
         val e2 = errors(); assertTrue("busy", SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.seek(1500) }; SystemClock.sleep(9500); assertEquals(0, errors() - e2); assertTrue("plays after the jump", plays()); TestKit.log("OK a jump while the chip is busy"); froze("jump")
-
-        for (patient in listOf(true, false)) {
-            SmoothPreview.patient = patient; val e0 = errors()
-            assertTrue(SmoothPreview.busy(7000)); SystemClock.sleep(200); sh("input keyevent HOME"); SystemClock.sleep(9500); val e1 = errors() - e0
-            TestKit.log("RESULT ${if (patient) "new" else "old"}: background while busy -> $e1 errors"); back()
-            if (patient) { assertEquals(0, e1); assertTrue("plays after coming back", plays()); TestKit.log("OK the picture goes away while the chip is busy: no error, and it plays again"); froze("background") }
-            else { TestKit.log("OK (the old way failed here: ${e1 > 0})"); SmoothPreview.patient = true; SystemClock.sleep(6000); TestKit.log("OK it had started again by itself: ${plays()}"); froze("the old way") }
-        }
+        val n = away(); TestKit.log("RESULT new: background while busy -> $n errors"); back(); assertEquals(0, n); assertTrue("plays after coming back", plays()); TestKit.log("OK the picture goes away while the chip is busy: no error, and it plays again"); froze("background")
         val e3 = errors(); assertTrue("busy", SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.closeProject() }; SystemClock.sleep(9500); assertEquals(0, errors() - e3); TestKit.log("OK closing while the chip is busy"); froze("closing")
+    }
+
+    /** For comparison only: what Media3 does by itself. */
+    @Test
+    fun oldWay() { open(); SmoothPreview.patient = false; try { TestKit.log("RESULT old: background while busy -> ${away()} errors") } finally { SmoothPreview.patient = true } }
+
+    @Test
+    fun reports() {
+        act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        SystemClock.sleep(3000); CrashLog.clearReports(); for (i in 0 until 120) CrashLog.log("test", "line $i of a longer history")
         CrashLog.error("player", IllegalStateException("made up by the test")); SystemClock.sleep(500)
         // The preview's own trouble is in the report, but the app does not claim that it closed.
         assertTrue(CrashLog.diagnostics(TestKit.ctx).contains("--- error.txt")); assertNull(CrashLog.pendingReport()); TestKit.log("OK no 'closed unexpectedly' for a preview that recovered")
