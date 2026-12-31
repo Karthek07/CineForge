@@ -88,7 +88,24 @@ class MonkeyTest {
             if (photo) vm.createPhotoProject(TestKit.asset("coffee.jpg")) else vm.createProject(listOf(TestKit.asset("take1.mp4"), TestKit.asset("person.mp4"), TestKit.asset("scene.png"), TestKit.asset("tall.mp4")), Project.ASPECT_16_9) }
         TestKit.waitFor(90) { vm.project?.clips?.size == (if (photo) 1 else 4) }; SystemClock.sleep(3000)
         if (!photo) TestKit.main { vm.project?.let { p -> vm.applyEdit(p.copy(audio = listOf(AudioClip(uri = TestKit.asset("music.m4a").toString(), name = "Score", sourceDurationMs = 40000, endMs = 6000)))) } }
+        if (!photo) { TestKit.main { vm.addOverlays(listOf(TestKit.asset("scene.png"))) }; TestKit.waitFor(60) { vm.project?.overlays?.isNotEmpty() == true } }
         SystemClock.sleep(1500); TestKit.log("NEW PROJECT")
+    }
+
+    private val left = ArrayList<String>()
+    /** Every tool gets its turn: something suitable is selected, the playhead goes somewhere, the tool opens. */
+    private fun jump(n: Int) {
+        val audio = setOf("AUDIO_VOLUME", "AUDIO_FADE", "AUDIO_TRIM", "AUDIO_POSITION")
+        val over = setOf("OVERLAY", "KEY", "SHAPE", "SCENE")
+        val clip = setOf("CLIP_TRIM", "CLIP_SPEED", "CLIP_VOLUME", "TRANSFORM", "STABILIZE", "REFRAME", "CROP", "KEYFRAMES")
+        if (left.isEmpty()) left += (if (photo) PHOTO else com.cineforge.app.ui.Tool.entries.map { it.name }.filter { it != "SELFTEST" }).shuffled(r)
+        val t = left.removeAt(0); val a = now() ?: return
+        TestKit.main { vm = ViewModelProvider(a)[EditorViewModel::class.java]; vm.testTool = null; val p = vm.project
+            if (p != null && !photo) { vm.clearSelection()
+                when { t in audio -> p.audio.randomOrNull(r)?.let { vm.select(Selection.Audio(it.id)) }; t in over -> p.overlays.randomOrNull(r)?.let { vm.select(Selection.Clip(it.id)) }; t == "TRANSITION" -> vm.selectNearestCut()
+                    t in clip || r.nextBoolean() -> p.clips.randomOrNull(r)?.let { vm.select(Selection.Clip(it.id)) } }
+                vm.seek((vm.durationMs * r.nextFloat()).toLong()) } }
+        SystemClock.sleep(300); TestKit.main { if (vm.project != null) vm.testTool = t }; TestKit.log("$n TOOL $t"); SystemClock.sleep(900)
     }
 
     private fun run(seed: Int, minutes: Int, photo: Boolean = false) {
@@ -107,6 +124,7 @@ class MonkeyTest {
                 val s = File(TestKit.ctx.filesDir, "diag/stall.txt"); if (s.exists()) { TestKit.log("STALL after $n: " + s.readText().lines().firstOrNull { it.startsWith("STALL") }); s.delete() }
             }
             if (n % 150 == 0) { val rt = Runtime.getRuntime(); TestKit.log("STEP $n, places ${seen.size}, java ${(rt.totalMemory() - rt.freeMemory()) / 1048576} MB, native ${android.os.Debug.getNativeHeapAllocatedSize() / 1048576} MB") }
+            if (n % 16 == 0) { runCatching { jump(n) }.onFailure { TestKit.log("$n jump: ${it.message}") }; continue }
             when (r.nextInt(100)) {
                 0 -> { TestKit.log("$n away and back"); sh("input keyevent HOME"); SystemClock.sleep(1200L + r.nextInt(3000)); open(); continue }
                 1 -> { TestKit.log("$n turn"); TestKit.main { a.requestedOrientation = if (r.nextBoolean()) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }; SystemClock.sleep(1500); continue }
@@ -162,6 +180,7 @@ class MonkeyTest {
 
     private companion object {
         const val MIN = 28
+        val PHOTO = listOf("FILTERS", "PRESETS", "ADJUST", "CURVES", "WHEELS", "HSL", "EFFECTS", "LENS", "CINEMA", "FOCUS", "NIGHT", "RAYS", "HAZE", "GOLDEN", "TILT", "POV", "FILMGATE", "CROP", "MASKS", "LOOKS", "SAVE")
         val WORDS = listOf("", "Hi", "  ", "Amarudu", "నమస్తే సినిమా", "A very long title that does not fit on one line of any phone, whatever its size may be", "12", "-5", "1e9", "🎬🔥", "\"quotes\" & <tags>\nsecond line")
         /** Leaves the app, needs the internet for minutes, or ends the run. */
         val SKIP = listOf("Sign out", "Open freesound", "Open huggingface", "Report a problem", "Back up all", "Restore", "Share")
