@@ -12,5 +12,6 @@ for i in $(seq 1 90); do sleep 3; V=$(ver); [ "$V" = 99999 ] && break; grep -q "
 echo "UPDATE after: $(ver) ($((i * 3)) s)"; tail -4 /tmp/up/ins.txt
 sleep 5; echo "UPDATE notice: $(adb shell dumpsys notification --noredact | grep -o 'Amarudu was updated to [0-9.]*' | head -1)"
 echo "UPDATE left over: $(adb shell ls /sdcard/Android/data/$P/files/update 2>/dev/null | wc -l)"
-adb shell am start -n $P/.MainActivity >/dev/null; sleep 15
+adb shell am start -n $P/.MainActivity >/dev/null; sleep 12; adb shell am force-stop com.google.android.apps.nexuslauncher; sleep 3
+echo "UPDATE projects kept: $(adb shell run-as $P grep -rl 'Before the update' files 2>/dev/null | wc -l)"
 adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; echo "UPDATE home: $(adb shell cat /sdcard/u.xml | grep -o 'text="[^"]\+"' | head -30 | tr '\n' ' ')"

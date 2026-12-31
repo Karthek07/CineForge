@@ -43,7 +43,7 @@ class UpdateTest {
     private fun texts(act: MainActivity): List<String> { var l = emptyList<String>(); TestKit.main { l = nodes(act).flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty() } }; return l }
     private fun see(act: MainActivity, t: String, sec: Int = 25): Boolean { val end = SystemClock.uptimeMillis() + sec * 1000; while (SystemClock.uptimeMillis() < end) { if (texts(act).any { it.contains(t) }) return true; SystemClock.sleep(200) }; return false }
     private fun tap(act: MainActivity, t: String) { var ok = false; TestKit.main { nodes(act).firstOrNull { x -> x.config.getOrNull(SemanticsProperties.Text)?.any { it.text == t } == true && x.config.getOrNull(SemanticsActions.OnClick) != null }?.let { it.config[SemanticsActions.OnClick].action?.invoke(); ok = true } }; assertTrue("tap $t in ${texts(act)}", ok) }
-    private fun pic(name: String) { SystemClock.sleep(900); for (i in 0 until 20) { ins.uiAutomation.takeScreenshot()?.let { TestKit.show(it, "up_$name", 420); return }; SystemClock.sleep(500) } }
+    private fun pic(name: String) { sh("am force-stop com.google.android.apps.nexuslauncher"); SystemClock.sleep(900); for (i in 0 until 20) { ins.uiAutomation.takeScreenshot()?.let { TestKit.show(it, "up_$name", 420); return }; SystemClock.sleep(500) } }
     private fun step(t: String) = TestKit.log("OK $t")
     private fun open(): MainActivity = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
     private fun again() = runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { Updater.check(TestKit.ctx, now = true) } }
@@ -64,7 +64,7 @@ class UpdateTest {
         // Owner: the newest build is the one on this phone -> share it with the others.
         Updater.feed = "$base:8000/same.json"; signedIn(null); var act = open()
         assertTrue("${texts(act)}", see(act, "is on your phone")); pic("owner"); assertEquals(null, api.update(owner))
-        tap(act, "Share with everyone"); assertTrue(TestKit.waitFor(20) { api.update(owner)?.code == have }); SystemClock.sleep(1000); assertTrue(texts(act).none { it.contains("is on your phone") }); step("the owner shares his version with one tap")
+        tap(act, "Share with everyone"); for (i in 0 until 40) { if (api.update(owner)?.code == have) break; SystemClock.sleep(500) }; assertEquals("${Updater.problem}", have, api.update(owner)?.code); SystemClock.sleep(1000); assertTrue(texts(act).none { it.contains("is on your phone") }); step("the owner shares his version with one tap")
         // Owner: a newer build is offered to him first; the others don't have it.
         Updater.feed = "$base:8000/newer.json"; again(); assertTrue(see(act, "Update ready: ${newer.name}")); assertEquals(have, api.update(owner)!!.code); step("the owner gets a newer build first")
 
