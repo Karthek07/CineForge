@@ -153,7 +153,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val holder = ParamsHolder()
     init {
-        viewModelScope.launch(Dispatchers.IO) { delay(20_000); com.cineforge.app.engine.Bake.sweep(ctx) }
+        viewModelScope.launch(Dispatchers.IO) { delay(20_000); com.cineforge.app.engine.Bake.sweep(ctx); com.cineforge.app.engine.Bake.sweepFiles(ctx, store.list()) }
         com.cineforge.app.engine.Pictures.onDamaged = { m -> viewModelScope.launch(Dispatchers.Main) { message = m } }
         holder.appContext = app.applicationContext
         CompositionFactory.appContext = app.applicationContext

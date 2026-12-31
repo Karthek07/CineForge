@@ -67,6 +67,13 @@ class FixTest {
         on { vm.closeProject() }; SystemClock.sleep(1500); val names = on { vm.projects.map { it.name } }; on { vm.deleteProject(first) }; SystemClock.sleep(1500); film("scene.png")
         assertTrue("$names + ${on { vm.project!!.name }}", on { vm.project!!.name } !in (names - "Project 1")); on { vm.closeProject() }; SystemClock.sleep(1500)
         assertEquals(on { vm.projects.map { it.name } }.toSet().size, on { vm.projects.size }); ok("names are used once")
+        // Files of deleted films go after a day; used, new and unreadable ones stay.
+        val dir = TestKit.ctx.filesDir; val films = com.cineforge.app.model.ProjectStore(TestKit.ctx).list(); val uri = films[0].clips[0].uri
+        fun put(f: File, old: Boolean): File { f.parentFile!!.mkdirs(); f.writeText("x"); if (old) f.setLastModified(System.currentTimeMillis() - 3 * 86_400_000L); return f }
+        val gone = listOf(put(File(dir, "imports/pr_gone_1.mp4"), true), put(File(dir, "proxies/q_gone_9.mp4"), true), put(File(dir, "ai/fill_gone.mp4"), true), put(File(dir, "voice/voice_gone.m4a"), true))
+        val stay = listOf(put(com.cineforge.app.engine.Proxies.fileFor(TestKit.ctx, uri), true), put(File(dir, "imports/pr_new_1.mp4"), false), put(File(dir, "ai/song_history.wav"), true))
+        com.cineforge.app.engine.Bake.sweepFiles(TestKit.ctx, films.drop(1)); assertTrue("one can't be read: all stay", gone.all { it.exists() })
+        com.cineforge.app.engine.Bake.sweepFiles(TestKit.ctx, films); assertTrue("${gone.map { it.exists() }}", gone.none { it.exists() }); assertTrue("${stay.map { it.exists() }}", stay.all { it.exists() }); stay.forEach { it.delete() }; ok("unused big files are cleared")
         val d = File(TestKit.ctx.filesDir, "diag"); assertTrue("crash report", !File(d, "crash.txt").exists())
     }
 }

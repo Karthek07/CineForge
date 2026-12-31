@@ -141,6 +141,29 @@ object Bake {
         old.forEach { if (!used.contains(it.name)) { CrashLog.log("bake", "removed ${it.name}"); it.delete() } }
     }
 
+    /**
+     * Big files no film and no own template uses any more: smooth-playback copies, converted ProRes, AI fills and upscales,
+     * recordings, freeze frames. Before, they stayed on the phone for ever, also after the film was deleted.
+     */
+    fun sweepFiles(ctx: Context, films: List<com.cineforge.app.model.Project>) = runCatching {
+        val dayAgo = System.currentTimeMillis() - 86_400_000L; var n = 0; var bytes = 0L
+        fun old(dir: String, starts: List<String> = emptyList()) = File(ctx.filesDir, dir).listFiles { f -> f.isFile && f.lastModified() < dayAgo && (starts.isEmpty() || starts.any { f.name.startsWith(it) }) }.orEmpty().toList()
+        fun go(f: File) { val b = f.length(); if (f.delete()) { n++; bytes += b } }
+        val jsons = File(ctx.filesDir, "projects").listFiles { f -> f.name.endsWith(".json") } ?: return@runCatching
+        if (jsons.size > films.size) return@runCatching   // one of them can't be read: better keep everything
+        val rest = old("imports") + old("voice") + old("freezes") + old("ai", listOf("fill_", "up_"))
+        if (rest.isNotEmpty()) {
+            val text = (jsons.toList() + File(ctx.filesDir, "mytemplates").walk().filter { it.name == "template.json" }).joinToString("\n") { it.readText() }
+            rest.forEach { if (!text.contains(it.name)) go(it) }
+        }
+        val copies = old("proxies")
+        if (copies.isNotEmpty()) {
+            val used = films.flatMap { p -> (listOf(p) + p.nested).flatMap { q -> q.clips.map { it.uri } + q.overlays.map { it.clip.uri } + q.multicam.map { it.uri } } }.map { Proxies.fileFor(ctx, it).name }.toSet()
+            copies.forEach { if (it.name !in used) go(it) }
+        }
+        if (n > 0) CrashLog.log("files", "removed $n unused files, ${bytes / 1_000_000} MB")
+    }
+
     /** Exact pictures for the trim view, newest request first. One reader per file, a few kept open. */
     class FrameReader(private val ctx: Context) {
         private val open = object : LinkedHashMap<String, SafeRetriever>(4, 0.75f, true) {
