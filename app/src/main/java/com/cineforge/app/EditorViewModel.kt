@@ -383,7 +383,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val playerListener: Player.Listener = object : Player.Listener {
             // The button and the timeline follow what the user asked for: while the picture catches up after an
             // edit it is still "playing" (before, the button flipped back and a tap started again instead of pausing).
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { isPlaying = going(); playSize() }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                isPlaying = going(); playSize()
+                // Something that was under way when the app was left (a repair of the preview, an edit) wanted to play on.
+                if (playWhenReady && away) viewModelScope.launch { if (away) quiet() }
+            }
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = going(); playSize() }
             override fun onPlaybackStateChanged(state: Int) {
                 isPlaying = going()
@@ -728,8 +732,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Every sound off. */
     fun quiet() { runCatching { if (player.playWhenReady) player.pause() }; stopPreview() }
 
+    private var away = false
+    /** Another app or window is in front: silence at once (Android may take seconds until it says that the app was left). */
+    fun covered() { away = true; quiet() }
+    fun cameBack() { away = false }
+
     /** The app is no longer on the screen: nothing plays on behind another app, and a voice recording ends (and is kept). */
-    fun leftApp() { if (isRecording) stopRecording(); quiet(); viewModelScope.launch(Dispatchers.IO) { com.cineforge.app.engine.Ort.free() } }
+    fun leftApp() { away = true; if (isRecording) stopRecording(); quiet(); viewModelScope.launch(Dispatchers.IO) { com.cineforge.app.engine.Ort.free() } }
 
     fun closeProject() {
         if (isRecording) stopRecording()

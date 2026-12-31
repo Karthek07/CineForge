@@ -60,12 +60,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (vmUsed) vm.cameBack()
         com.cineforge.app.access.Access.resumed()
     }
 
     // Saved before the app leaves the screen (opening Recents already pauses it), so swiping it away loses nothing.
     override fun onPause() {
-        if (vmUsed) vm.saveBlocking()
+        if (vmUsed) { vm.saveBlocking(); if (!isInMultiWindowMode && !isChangingConfigurations) vm.covered() }
         super.onPause()
     }
 

@@ -54,8 +54,9 @@ class FixTest {
         assertTrue("it plays", TestKit.waitFor(40) { vm.player.isPlaying }); ok("after cancelling, the preview plays again")
 
         // Leaving the app.
-        sh("input keyevent HOME"); SystemClock.sleep(3000); assertEquals("still playing behind another app", false, on { vm.player.playWhenReady }); ok("silent outside the app")
+        sh("input keyevent HOME"); SystemClock.sleep(2000); assertEquals("still playing behind another app", false, on { vm.player.playWhenReady }); ; on { vm.player.play() }; SystemClock.sleep(1500); assertEquals("something started it behind another app", false, on { vm.player.playWhenReady }); ok("silent outside the app")
         sh("am start -n com.cineforge.app/.MainActivity"); SystemClock.sleep(3000)
+        on { vm.togglePlay() }; assertTrue("plays again after coming back", TestKit.waitFor(40) { vm.player.playWhenReady && vm.player.isPlaying }); on { vm.togglePlay() }; ok("plays again after coming back")
 
         // Something slow is still being added when another film is opened.
         val n = on { vm.project!!.clips.size }; on { vm.addClips(listOf(TestKit.asset("tall.mp4"), TestKit.asset("wobbly.mp4"))); vm.closeProject() }; assertNull(on { vm.project })
