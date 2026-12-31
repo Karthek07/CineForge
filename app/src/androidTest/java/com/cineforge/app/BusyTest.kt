@@ -26,6 +26,8 @@ class BusyTest {
     private lateinit var act: MainActivity
     private lateinit var vm: EditorViewModel
     private fun shown() = SmoothPreview.shown()
+    /** What the watchdog saw since the last call: the chip here is busy far longer (7 s) than on any phone, so this is only told. */
+    private fun froze(at: String) { val f = File(TestKit.ctx.filesDir, "diag/freeze.txt"); if (f.exists()) { TestKit.log("FROZE at $at: " + f.readText().lines().filter { it.startsWith("FREEZE") || it.contains("    at ") }.take(26).joinToString(" < ") { it.trim().removePrefix("at ").substringAfterLast("androidx.media3.") }); f.delete() } }
     private fun plays(): Boolean {
         TestKit.main { vm.seek(0); vm.player.play() }; val a = shown(); var ok = false
         for (i in 0 until 60) { SystemClock.sleep(500); if (shown() > a + 15) { ok = true; break }; if (i % 10 == 9) TestKit.main { TestKit.log("  waiting: shown ${shown() - a}, state ${vm.player.playbackState}, playing ${vm.player.isPlaying}, at ${vm.player.currentPosition}, error ${vm.player.playerError?.cause}") } }
@@ -41,16 +43,16 @@ class BusyTest {
         TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(TestKit.asset("take1.mp4")), Project.ASPECT_16_9) }
         assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 1 }); SystemClock.sleep(5000); assertTrue("plays at first", plays())
 
-        val e2 = errors(); assertTrue("busy", SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.seek(1500) }; SystemClock.sleep(9500); assertEquals(0, errors() - e2); assertTrue("plays after the jump", plays()); TestKit.log("OK a jump while the chip is busy")
+        val e2 = errors(); assertTrue("busy", SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.seek(1500) }; SystemClock.sleep(9500); assertEquals(0, errors() - e2); assertTrue("plays after the jump", plays()); TestKit.log("OK a jump while the chip is busy"); froze("jump")
 
         for (patient in listOf(true, false)) {
             SmoothPreview.patient = patient; val e0 = errors()
             assertTrue(SmoothPreview.busy(7000)); SystemClock.sleep(200); sh("input keyevent HOME"); SystemClock.sleep(9500); val e1 = errors() - e0
             TestKit.log("RESULT ${if (patient) "new" else "old"}: background while busy -> $e1 errors"); back()
-            if (patient) { assertEquals(0, e1); assertTrue("plays after coming back", plays()); TestKit.log("OK the picture goes away while the chip is busy: no error, and it plays again") }
-            else { TestKit.log("OK (the old way failed here: ${e1 > 0})"); SmoothPreview.patient = true; SystemClock.sleep(6000); TestKit.log("OK it had started again by itself: ${plays()}") }
+            if (patient) { assertEquals(0, e1); assertTrue("plays after coming back", plays()); TestKit.log("OK the picture goes away while the chip is busy: no error, and it plays again"); froze("background") }
+            else { TestKit.log("OK (the old way failed here: ${e1 > 0})"); SmoothPreview.patient = true; SystemClock.sleep(6000); TestKit.log("OK it had started again by itself: ${plays()}"); froze("the old way") }
         }
-        val e3 = errors(); assertTrue("busy", SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.closeProject() }; SystemClock.sleep(9500); assertEquals(0, errors() - e3); TestKit.log("OK closing while the chip is busy")
+        val e3 = errors(); assertTrue("busy", SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.closeProject() }; SystemClock.sleep(9500); assertEquals(0, errors() - e3); TestKit.log("OK closing while the chip is busy"); froze("closing")
         // The preview's own trouble is in the report, but the app does not claim that it closed.
         assertTrue(CrashLog.diagnostics(TestKit.ctx).contains("--- error.txt")); assertNull(CrashLog.pendingReport()); TestKit.log("OK no 'closed unexpectedly' for a preview that recovered")
         TestKit.main { CrashLog.send(act) }; SystemClock.sleep(2500)
