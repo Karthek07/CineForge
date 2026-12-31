@@ -1,0 +1,53 @@
+package com.cineforge.app
+
+import android.content.Intent
+import android.os.SystemClock
+import androidx.lifecycle.ViewModelProvider
+import androidx.media3.effect.SmoothPreview
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.cineforge.app.model.Project
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * A slow graphics chip: it is kept busy longer than Media3 waits (5 s here, half a second on a phone) while the app goes to
+ * the background, the playhead jumps, and the project is closed. (Nothing A142, 9.13.0: "Error processing video frames".)
+ */
+@RunWith(AndroidJUnit4::class)
+class BusyTest {
+    private val ins = InstrumentationRegistry.getInstrumentation()
+    private fun sh(c: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(ins.uiAutomation.executeShellCommand(c)).use { it.readBytes().decodeToString().trim() }
+    private fun errors() = CrashLog.diagnostics(TestKit.ctx).lines().count { it.contains("[player]") && it.contains("PlaybackException") && !it.startsWith("ERROR") }
+    private lateinit var act: MainActivity
+    private lateinit var vm: EditorViewModel
+    private fun shown() = SmoothPreview.shown()
+    private fun plays(): Boolean { TestKit.main { vm.seek(0); vm.player.play() }; val a = shown(); val ok = (0 until 60).any { SystemClock.sleep(500); shown() > a + 15 }; TestKit.main { vm.player.pause() }; return ok }
+    private fun back() { sh("am start -n com.cineforge.app/.MainActivity"); SystemClock.sleep(4000) }
+
+    @Test
+    fun slowPhone() {
+        sh("settings put global hide_error_dialogs 1")
+        act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java]; vm.createProject(listOf(TestKit.asset("take1.mp4")), Project.ASPECT_16_9) }
+        assertTrue(TestKit.waitFor(60) { vm.project?.clips?.size == 1 }); SystemClock.sleep(5000); assertTrue("plays at first", plays())
+
+        for (patient in listOf(true, false)) {
+            SmoothPreview.patient = patient; val e0 = errors()
+            assertTrue(SmoothPreview.busy(7000)); SystemClock.sleep(200); sh("input keyevent HOME"); SystemClock.sleep(9500); val e1 = errors() - e0
+            TestKit.log("RESULT ${if (patient) "new" else "old"}: background while busy -> $e1 errors"); back()
+            if (patient) { assertEquals(0, e1); assertTrue("plays after coming back", plays()); TestKit.log("OK the picture goes away while the chip is busy: no error, and it plays again") }
+            else { TestKit.log("OK (the old way failed here: ${e1 > 0})"); SmoothPreview.patient = true; SystemClock.sleep(6000); TestKit.log("OK it had started again by itself: ${plays()}") }
+        }
+        val e2 = errors(); assertTrue(SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.seek(1500) }; SystemClock.sleep(9500); assertEquals(0, errors() - e2); assertTrue(plays()); TestKit.log("OK a jump while the chip is busy")
+        val e3 = errors(); assertTrue(SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.closeProject() }; SystemClock.sleep(9500); assertEquals(0, errors() - e3); TestKit.log("OK closing while the chip is busy")
+        // The preview's own trouble is in the report, but the app does not claim that it closed.
+        assertTrue(CrashLog.diagnostics(TestKit.ctx).contains("--- error.txt")); assertNull(CrashLog.pendingReport()); TestKit.log("OK no 'closed unexpectedly' for a preview that recovered")
+        TestKit.main { CrashLog.send(act) }; SystemClock.sleep(2500)
+        val f = File(TestKit.ctx.cacheDir, "reports").listFiles()!!.single(); TestKit.log("REPORT ${f.name} ${f.length()} bytes"); assertTrue(f.length() > 4096 && f.readText().contains("last events")); TestKit.log("OK the whole report goes out as a file")
+    }
+}

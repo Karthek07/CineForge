@@ -15,6 +15,22 @@ public final class SmoothPreview {
     return new SmoothFrameProcessor.Factory.Builder().setEnableReplayableCache(true).build();
   }
 
+  /** Off only in a test, to show what Media3 does by itself. */
+  public static volatile boolean patient = true;
+
+  /* package */ static volatile java.lang.ref.WeakReference<SmoothFrameProcessor> last =
+      new java.lang.ref.WeakReference<>(null);
+
+  /** Test: the preview's graphics thread is busy for {@code ms}. */
+  public static boolean busy(long ms) {
+    SmoothFrameProcessor p = last.get();
+    if (p == null) {
+      return false;
+    }
+    p.busy(ms);
+    return true;
+  }
+
   /** Frames shown on the screen so far. */
   public static long shown() {
     return SmoothFrameCache.shown.get();

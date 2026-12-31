@@ -85,16 +85,11 @@ private fun SafeReport(report: String, onOpen: () -> Unit) {
         ) {
             Text("Amarudu closed unexpectedly", color = White, fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp))
             Text(
-                "A report was saved on your phone. Share it with Claude so the exact cause can be fixed. Your projects are safe.",
+                "A report was saved on your phone. Send it so the exact cause can be fixed. Your projects are safe.",
                 color = Muted, modifier = Modifier.padding(top = 14.dp),
             )
             TextButton(onClick = {
-                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu report")
-                    putExtra(android.content.Intent.EXTRA_TEXT, report)
-                }
-                ctx.startActivity(android.content.Intent.createChooser(send, "Share report"))
+                CrashLog.send(ctx)
             }, modifier = Modifier.padding(top = 14.dp)) { Text("Share report", color = White) }
             TextButton(onClick = onOpen) { Text("Open Amarudu", color = Muted) }
         }
@@ -126,15 +121,10 @@ private fun App(vm: EditorViewModel) {
             onDismissRequest = { CrashLog.clearReports(); report = null },
             containerColor = PanelBg,
             title = { Text(if (r.contains("FREEZE")) "Amarudu froze last time" else "Amarudu closed unexpectedly", color = White) },
-            text = { Text("A report was saved on your phone. Share it with Claude so the exact cause can be fixed.", color = Muted) },
+            text = { Text("A report was saved on your phone. Send it so the exact cause can be fixed.", color = Muted) },
             confirmButton = {
                 TextButton(onClick = {
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu report")
-                        putExtra(android.content.Intent.EXTRA_TEXT, r)
-                    }
-                    ctx.startActivity(android.content.Intent.createChooser(send, "Share report"))
+                    CrashLog.send(ctx)
                     CrashLog.clearReports(); report = null
                 }) { Text("Share report", color = White) }
             },
@@ -149,13 +139,10 @@ private fun App(vm: EditorViewModel) {
             containerColor = PanelBg,
             title = { Text("Some effects don't work on this phone", color = White) },
             text = { Text(r.substringBefore("--- app ---").lines().filter { it.startsWith("FAIL") || it.startsWith("ERR") || it.startsWith("Effects") || it.startsWith("Self-test") }.joinToString("\n") +
-                "\n\nShare the report with Claude so it can be fixed.", color = Muted, fontSize = 12.sp) },
+                "\n\nSend the report so it can be fixed.", color = Muted, fontSize = 12.sp) },
             confirmButton = {
                 TextButton(onClick = {
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = "text/plain"; putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu effects report"); putExtra(android.content.Intent.EXTRA_TEXT, r)
-                    }
-                    ctx.startActivity(android.content.Intent.createChooser(send, "Share report"))
+                    CrashLog.send(ctx, r)
                     vm.selfTestProblem = null
                 }) { Text("Share report", color = White) }
             },
@@ -170,11 +157,7 @@ private fun App(vm: EditorViewModel) {
             dismissButton = if (msg.startsWith("Preview problem") || msg.startsWith("Export failed")) {
                 {
                     TextButton(onClick = {
-                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_TEXT, CrashLog.pendingReport() ?: CrashLog.snapshot())
-                        }
-                        ctx.startActivity(android.content.Intent.createChooser(send, "Share report"))
+                        CrashLog.send(ctx)
                         CrashLog.clearReports(); vm.clearMessage()
                     }) { Text("Share report", color = Muted) }
                 }

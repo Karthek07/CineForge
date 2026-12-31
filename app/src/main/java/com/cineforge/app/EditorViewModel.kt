@@ -5167,7 +5167,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val cur = marked(project ?: return, null)
                 val unread = cur.clips.count { shotCache[shotKey(it)] == null }
                 todo.filter { shotCache[shotKey(it)] == null }.forEach { shotCache.remove(shotKey(it)) }   // try again next time
-                if (unread == cur.clips.size) { message = "Couldn't read your clips to measure them. Please share diagnostics (Settings)."; CrashLog.log("autograde", "no frames from ${cur.clips.size} clips"); return }
+                if (unread == cur.clips.size) { message = "Couldn't read your clips to measure them. Please send a report (Settings, Report a problem)."; CrashLog.log("autograde", "no frames from ${cur.clips.size} clips"); return }
                 val scenes = HashMap<String, com.cineforge.app.engine.AutoGrade.Scene>()
                 val clips = cur.clips.map { c ->
                     val s = shotCache[shotKey(c)] ?: return@map c

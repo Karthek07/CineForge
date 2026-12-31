@@ -1,1 +1,1 @@
-A shorter, cleaner Settings menu.
+Fixed: the preview could stop on slower phones. A shorter Settings menu.

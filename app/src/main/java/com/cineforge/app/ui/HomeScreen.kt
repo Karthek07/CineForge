@@ -348,12 +348,8 @@ private fun SettingsDialog(vm: EditorViewModel, onPeople: () -> Unit, onBackup: 
                     TextButton(onClick = { com.cineforge.app.NativeGuard.reset(); onDismiss() }) { Text("Turn it back on", color = White) }
                 }
                 TextButton(onClick = {
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = "text/plain"; putExtra(android.content.Intent.EXTRA_SUBJECT, "Amarudu diagnostics")
-                        putExtra(android.content.Intent.EXTRA_TEXT, com.cineforge.app.CrashLog.diagnostics(ctx))
-                    }
-                    ctx.startActivity(android.content.Intent.createChooser(send, "Share diagnostics"))
-                }, modifier = Modifier.padding(top = 10.dp)) { Text("Share diagnostics (for Claude)", color = White) }
+                    com.cineforge.app.CrashLog.send(ctx)
+                }, modifier = Modifier.padding(top = 10.dp)) { Text("Report a problem", color = White) }
                 if (hasKeys) TextButton(onClick = { showKeys = !showKeys }) { Text(if (showKeys) "Hide sound keys" else "Sound keys", color = White) }
                 if (showKeys) {
                     Text("Sound library key (Freesound)", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))

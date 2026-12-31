@@ -193,16 +193,31 @@ object CrashLog {
         return txt.lines().filter { l -> l.contains(".so") || l.contains("Abort") || l.contains("SIG") || l.contains("cineforge") || l.contains("mlkit") }.distinct().take(60).joinToString("\n")
     }
 
-    /** The newest unread report (crash first), or null. */
+    /** Why the app really closed or froze last time, or null. (A preview that failed and started again by itself is only in [diagnostics].) */
     fun pendingReport(): String? {
         if (!installed) return null
-        val f = listOf("crash.txt", "freeze.txt", "error.txt", "stall.txt").map { File(dir, it) }.filter { it.exists() }.maxByOrNull { it.lastModified() } ?: return null
+        val f = listOf("crash.txt", "freeze.txt").map { File(dir, it) }.filter { it.exists() }.maxByOrNull { it.lastModified() } ?: return null
         return runCatching { f.readText() }.getOrNull()
     }
 
     fun clearReports() {
         if (!installed) return
         listOf("crash.txt", "freeze.txt", "error.txt", "stall.txt").forEach { File(dir, it).delete() }
+    }
+
+    /** Sends the whole report as a file: as a message, chat apps cut it off after 4096 characters. */
+    fun send(ctx: Context, extra: String = "") {
+        val text = extra + (if (extra.isEmpty()) "" else "\n\n") + diagnostics(ctx)
+        val i = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"; putExtra(android.content.Intent.EXTRA_SUBJECT, "${BuildConfigInfo.APP_NAME} problem report")
+            runCatching {
+                val d = File(ctx.cacheDir, "reports").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+                val f = File(d, "${BuildConfigInfo.APP_NAME}-report-${SimpleDateFormat("MMdd-HHmm", Locale.US).format(Date())}.txt").apply { writeText(text) }
+                val u = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                putExtra(android.content.Intent.EXTRA_STREAM, u); clipData = android.content.ClipData.newRawUri("", u); addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }.onFailure { putExtra(android.content.Intent.EXTRA_TEXT, text) }
+        }
+        ctx.startActivity(android.content.Intent.createChooser(i, "Send the report").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** A report the user can share now (current state + recent events), even without a crash. */

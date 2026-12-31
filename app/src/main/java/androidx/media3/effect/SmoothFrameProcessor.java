@@ -435,7 +435,17 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
       boolean shouldShutdownExecutorService = executorService == null;
       VideoFrameProcessingTaskExecutor videoFrameProcessingTaskExecutor =
           new VideoFrameProcessingTaskExecutor(
-              instanceExecutorService, shouldShutdownExecutorService, listener::onError);
+              instanceExecutorService,
+              shouldShutdownExecutorService,
+              e -> {
+                // Closing takes longer than Media3 allows on slower phones. The GL thread still cleans up after itself, and
+                // nobody is waiting for its pictures any more: not an error.
+                if (String.valueOf(e.getMessage()).startsWith("Release timed out")) {
+                  Log.w(TAG, "Slow release");
+                } else {
+                  listener.onError(e);
+                }
+              });
 
       boolean shouldReleaseGlObjectsProvider = glObjectsProvider == null || executorService == null;
       GlObjectsProvider instanceGlObjectsProvider =
@@ -485,6 +495,10 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
   private final Executor listenerExecutor;
   private final boolean renderFramesAutomatically;
   private final FinalShaderProgramWrapper finalShaderProgramWrapper;
+  private final Thread glThread;
+
+  /** How long the player waits for one step of the graphics chip (Media3: 500 ms). */
+  private static final long PATIENCE_MS = 12_000;
 
   // Shader programs that apply Effects, this doesn't include the frame cache (if present).
   private final List<GlShaderProgram> intermediateGlShaderPrograms;
@@ -547,6 +561,8 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
     this.frameCache = frameCache;
     this.debugViewProvider = debugViewProvider;
     this.finalShaderProgramWrapper = finalShaderProgramWrapper;
+    this.glThread = Thread.currentThread();
+    SmoothPreview.last = new java.lang.ref.WeakReference<>(this);
     this.intermediateGlShaderPrograms = new ArrayList<>();
     this.inputStreamRegisteredCondition = new ConditionVariable();
     inputStreamRegisteredCondition.open();
@@ -791,7 +807,60 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
    */
   @Override
   public void setOutputSurfaceInfo(@Nullable SurfaceInfo outputSurfaceInfo) {
-    finalShaderProgramWrapper.setOutputSurfaceInfo(outputSurfaceInfo);
+    try {
+      invokePatiently(
+          () -> finalShaderProgramWrapper.setOutputSurfaceInfo(outputSurfaceInfo), /* first= */ true);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      listenerExecutor.execute(() -> listener.onError(VideoFrameProcessingException.from(e)));
+    }
+  }
+
+  /**
+   * Runs {@code task} on the GL thread and waits for it, like {@link
+   * VideoFrameProcessingTaskExecutor#invoke}, which gives up after half a second and stops the
+   * player for good. A slower phone can need longer than that for one step (preparing a look).
+   *
+   * @param first Whether the task goes ahead of the frames that are waiting.
+   */
+  private void invokePatiently(VideoFrameProcessingTaskExecutor.Task task, boolean first)
+      throws InterruptedException {
+    if (!SmoothPreview.patient || Thread.currentThread() == glThread) {
+      videoFrameProcessingTaskExecutor.invoke(task);
+      return;
+    }
+    if (released) {
+      return;
+    }
+    CountDownLatch done = new CountDownLatch(1);
+    java.util.concurrent.atomic.AtomicBoolean taken = new java.util.concurrent.atomic.AtomicBoolean();
+    VideoFrameProcessingTaskExecutor.Task once =
+        () -> {
+          if (taken.getAndSet(true)) {
+            return;
+          }
+          try {
+            task.run();
+          } finally {
+            done.countDown();
+          }
+        };
+    if (first) {
+      videoFrameProcessingTaskExecutor.submitWithHighPriority(once);
+    }
+    videoFrameProcessingTaskExecutor.submit(once, /* isCancellable= */ false);
+    if (!done.await(PATIENCE_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+      listenerExecutor.execute(
+          () ->
+              listener.onError(
+                  new VideoFrameProcessingException("The graphics thread is stuck", new java.util.concurrent.TimeoutException())));
+    }
+  }
+
+  /** Test: keeps the GL thread busy, as a slow phone does. */
+  /* package */ void busy(long ms) {
+    videoFrameProcessingTaskExecutor.submit(
+        () -> android.os.SystemClock.sleep(ms), /* isCancellable= */ false);
   }
 
   /**
@@ -854,11 +923,11 @@ public final class SmoothFrameProcessor implements VideoFrameProcessor {
       videoFrameProcessingTaskExecutor.submit(finalShaderProgramWrapper::flush);
       latch.await();
       textureManager.setOnFlushCompleteListener(null);
-      videoFrameProcessingTaskExecutor.invoke(finalShaderProgramWrapper::flushFinished);
+      invokePatiently(finalShaderProgramWrapper::flushFinished, /* first= */ false);
       // Block until configurePendingInputStream returns. Ensures that any pending configuration is
       // actually submitted if the pending tasks on videoFrameProcessingTaskExecutor are flushed
       // before the configuration has a chance to take place.
-      videoFrameProcessingTaskExecutor.invoke(this::configurePendingInputStream);
+      invokePatiently(this::configurePendingInputStream, /* first= */ false);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       listenerExecutor.execute(() -> listener.onError(new VideoFrameProcessingException(e)));
