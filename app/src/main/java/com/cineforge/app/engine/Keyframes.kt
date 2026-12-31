@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
 import kotlin.math.exp
@@ -423,7 +424,7 @@ class ClipTiming(
 ) {
     /** Source time for a composition / timeline time [compUs]. */
     fun sourceUs(compUs: Long): Long {
-        val local = (compUs - clipStartUs).coerceIn(0L, clipLengthUs)
+        val local = (compUs - clipStartUs).safeIn(0L, clipLengthUs)
         val sl = segLocalUs
         val ss = segSrcUs
         val sp = segSpeed

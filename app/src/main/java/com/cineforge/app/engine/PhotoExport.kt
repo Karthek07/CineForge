@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -190,7 +191,7 @@ object PhotoExport {
     }
 
     private fun bilinear(r: FloatArray, w: Int, h: Int, fx: Float, fy: Float, c: FloatArray) {
-        val x = fx.coerceIn(0f, w - 1f); val y = fy.coerceIn(0f, h - 1f)
+        val x = fx.safeIn(0f, w - 1f); val y = fy.safeIn(0f, h - 1f)
         val x0 = min(x.toInt(), w - 2).coerceAtLeast(0); val y0 = min(y.toInt(), h - 2).coerceAtLeast(0)
         val ax = x - x0; val ay = y - y0
         for (ch in 0..2) {

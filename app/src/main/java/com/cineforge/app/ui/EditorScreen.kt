@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import android.Manifest
 import android.view.SurfaceView
 import android.content.pm.PackageManager
@@ -206,9 +207,9 @@ fun EditorScreen(vm: EditorViewModel) {
     val roomDp = if (room.height > 0) room.height / density.density else androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat()
     val picDp = minOf(roomDp * PICTURE, (if (room.width > 0) room.width / density.density else 411f) / filmAspect + 14f)
     val spare = roomDp - TOP_H - PLAY_H - DOCK_H
-    val timeH = if (vm.timelineDp > 0f) vm.timelineDp.coerceIn(com.cineforge.app.TIMELINE_MIN_DP, maxOf(com.cineforge.app.TIMELINE_MIN_DP, spare - 140f))
+    val timeH = if (vm.timelineDp > 0f) vm.timelineDp.safeIn(com.cineforge.app.TIMELINE_MIN_DP, maxOf(com.cineforge.app.TIMELINE_MIN_DP, spare - 140f))
     else minOf(vm.project?.let { timelineBody(it) } ?: 210f, spare - picDp).coerceAtLeast(com.cineforge.app.TIMELINE_MIN_DP)
-    val panelMost = (roomDp - PLAY_H - (if (tool in TIMELINE_TOOLS) 110f else 24f) - picDp).coerceIn(200f, PANEL_MAX.toFloat()).toInt()
+    val panelMost = (roomDp - PLAY_H - (if (tool in TIMELINE_TOOLS) 110f else 24f) - picDp).safeIn(200f, PANEL_MAX.toFloat()).toInt()
     LaunchedEffect(tool) { if (vm.comparing) vm.setCompare(false) }
     val freeH = room.height - with(density) { 104.dp.toPx() }
     val growTo = if (picBox.width <= 0f || picBox.height <= 0f || room.width <= 0) 1f else {
@@ -240,7 +241,7 @@ fun EditorScreen(vm: EditorViewModel) {
                     val px = with(density) { 1.dp.toPx() }
                     val minPx = (timeH - com.cineforge.app.TIMELINE_MAX_DP) * px
                     val maxPx = (timeH - com.cineforge.app.TIMELINE_MIN_DP) * px
-                    barDragPx.floatValue = (barDragPx.floatValue + dy).coerceIn(minPx, maxPx)
+                    barDragPx.floatValue = (barDragPx.floatValue + dy).safeIn(minPx, maxPx)
                 },
                 onDouble = if (tool == null || tool in TIMELINE_TOOLS) null else ({ peek = !peek }),
                 onDragEnd = {
@@ -1048,7 +1049,7 @@ internal class Sec(val name: String, val glyph: Glyph, val tools: List<ToolItem>
 @Composable
 internal fun FloatingDock(key: String, secs: List<Sec>, onLeave: (() -> Unit)? = null) {
     val one = secs.size == 1
-    val open = (dockTest ?: if (one) 0 else dockOpen[key] ?: if (onLeave != null) 0 else -1).coerceIn(-1, secs.lastIndex)
+    val open = (dockTest ?: if (one) 0 else dockOpen[key] ?: if (onLeave != null) 0 else -1).safeIn(-1, secs.lastIndex)
     androidx.compose.runtime.SideEffect { dockSections = secs.map { it.name } }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF242424)))

@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Effect
@@ -274,7 +275,7 @@ object CompositionFactory {
     }
 
     private fun audioPiece(a: AudioClip, totalMs: Long, act: BooleanArray? = null, duckDb: Float = -12f): Piece? {
-        val offset = a.offsetMs.coerceIn(0L, totalMs)
+        val offset = a.offsetMs.safeIn(0L, totalMs)
         val available = totalMs - offset
         if (available < 100L) return null
         val len = min(a.lengthMs, available)

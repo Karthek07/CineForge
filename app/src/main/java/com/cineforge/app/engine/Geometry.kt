@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -262,8 +263,8 @@ object Geometry {
         if (aspect <= 0f) return floatArrayOf(0f, 0f, 1f, 1f)
         val frameAspect = oW / oH
         val (fw, fh) = if (aspect > frameAspect) 1f to frameAspect / aspect else aspect / frameAspect to 1f
-        val cx = ((t.cropX0 + t.cropX1) / 2f).coerceIn(fw / 2f, 1f - fw / 2f)
-        val cy = ((t.cropY0 + t.cropY1) / 2f).coerceIn(fh / 2f, 1f - fh / 2f)
+        val cx = ((t.cropX0 + t.cropX1) / 2f).safeIn(fw / 2f, 1f - fw / 2f)
+        val cy = ((t.cropY0 + t.cropY1) / 2f).safeIn(fh / 2f, 1f - fh / 2f)
         return floatArrayOf(cx - fw / 2f, cy - fh / 2f, cx + fw / 2f, cy + fh / 2f)
     }
 

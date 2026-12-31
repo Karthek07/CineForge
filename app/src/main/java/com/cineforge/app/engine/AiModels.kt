@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
@@ -237,7 +238,7 @@ object Lama {
         val w = img.width; val h = img.height
         val mask = FloatArray(n * n)
         for (y in 0 until n) for (x in 0 until n) {
-            val sx = (x * w / n).coerceIn(0, w - 1); val sy = (y * h / n).coerceIn(0, h - 1)
+            val sx = (x * w / n).safeIn(0, w - 1); val sy = (y * h / n).safeIn(0, h - 1)
             mask[y * n + x] = if (keep[sy * w + sx]) 0f else 1f
         }
         // Grow the hole a little so no edge of the removed thing survives.

@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.graphics.Bitmap
 import org.opencv.android.OpenCVLoader
@@ -56,9 +57,9 @@ object AiImage {
             // Tile with PAD context on every side (edges clamp), so seams never show.
             val x0 = tx * step - PAD; val y0 = ty * step - PAD
             for (y in 0 until TILE) {
-                val sy = (y0 + y).coerceIn(0, h - 1)
+                val sy = (y0 + y).safeIn(0, h - 1)
                 for (x in 0 until TILE) {
-                    val v = sp[sy * w + (x0 + x).coerceIn(0, w - 1)]; val i = y * TILE + x
+                    val v = sp[sy * w + (x0 + x).safeIn(0, w - 1)]; val i = y * TILE + x
                     data[i] = ((v shr 16) and 255) / 255f; data[TILE * TILE + i] = ((v shr 8) and 255) / 255f; data[2 * TILE * TILE + i] = (v and 255) / 255f
                 }
             }

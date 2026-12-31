@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.opengl.GLES20
 import android.opengl.GLES30
@@ -128,7 +129,7 @@ internal class CineGradeShaderProgram(
         // Median-ish: average a small patch so a tap on an edge still finds the subject.
         var acc = 0f; var cnt = 0
         for (dy in -3..3) for (dx in -3..3) {
-            val xx = (ix + dx).coerceIn(0, n - 1); val yy = (iy + dy).coerceIn(0, n - 1)
+            val xx = (ix + dx).safeIn(0, n - 1); val yy = (iy + dy).safeIn(0, n - 1)
             acc += d[yy * n + xx]; cnt++
         }
         return acc / cnt
@@ -144,9 +145,9 @@ internal class CineGradeShaderProgram(
     private fun smooth(src: FloatArray, n: Int, r: Int): FloatArray {
         var a = src.copyOf(); val b = FloatArray(n * n)
         repeat(2) {
-            for (y in 0 until n) { var acc = 0f; for (x in -r..r) acc += a[y * n + x.coerceIn(0, n - 1)]
+            for (y in 0 until n) { var acc = 0f; for (x in -r..r) acc += a[y * n + x.safeIn(0, n - 1)]
                 for (x in 0 until n) { b[y * n + x] = acc / (2 * r + 1); acc += a[y * n + (x + r + 1).coerceAtMost(n - 1)] - a[y * n + (x - r).coerceAtLeast(0)] } }
-            for (x in 0 until n) { var acc = 0f; for (y in -r..r) acc += b[y.coerceIn(0, n - 1) * n + x]
+            for (x in 0 until n) { var acc = 0f; for (y in -r..r) acc += b[y.safeIn(0, n - 1) * n + x]
                 for (y in 0 until n) { a[y * n + x] = acc / (2 * r + 1); acc += b[(y + r + 1).coerceAtMost(n - 1) * n + x] - b[(y - r).coerceAtLeast(0) * n + x] } }
         }
         return a

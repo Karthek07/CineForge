@@ -1,5 +1,6 @@
 package com.cineforge.app.model
 
+import com.cineforge.app.safeIn
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -39,7 +40,7 @@ object TimelineOps {
     /** 00:00:12:08 (minutes:seconds:frames under an hour). */
     fun timecode(p: Project, ms: Long): String {
         val f = fps(p).roundToLong().coerceAtLeast(1L)
-        val n = frameAt(p, ms); val s = (n / fps(p)).toLong(); val fr = (n - (s * fps(p)).toLong()).coerceIn(0L, f - 1)
+        val n = frameAt(p, ms); val s = (n / fps(p)).toLong(); val fr = (n - (s * fps(p)).toLong()).safeIn(0L, f - 1)
         return "%02d:%02d:%02d".format(s / 60, s % 60, fr)
     }
 
@@ -75,7 +76,7 @@ object TimelineOps {
             val full = max(1L, m.sourceDurationMs)
             val speed = if (m.isImage) 1f else if (s.isImage) min(1f, full.toFloat() / len) else min(s.speed, full.toFloat() / len)
             val use = if (m.isImage) len else min(full, (len * speed.toDouble()).roundToLong())
-            val from = if (m.isImage) 0L else ((full - use) * (if (uses[mi] <= 1) 0.35 else part.toDouble() / (uses[mi] - 1))).toLong().coerceIn(0L, full - use)
+            val from = if (m.isImage) 0L else ((full - use) * (if (uses[mi] <= 1) 0.35 else part.toDouble() / (uses[mi] - 1))).toLong().safeIn(0L, full - use)
             val zoom = fill(m) / fill(s).coerceAtLeast(0.01f)
             val keys = s.keyframes.map { tr -> tr.copy(keys = tr.keys.map { q -> val at = (q.tUs - s.startMs * 1000L) / (if (s.isImage) 1f else s.speed).toDouble()
                 q.copy(tUs = from * 1000L + (at * speed).toLong(), v = if (tr.id == "tx.scale") q.v * zoom else q.v) }) }
@@ -161,11 +162,11 @@ object TimelineOps {
 
     /** Clip with its left edge moved by [d] (> 0 shorter), [d] already allowed. */
     private fun left(c: VideoClip, d: Long): VideoClip =
-        if (c.isImage) c.copy(endMs = max(c.startMs + 1, c.endMs - d)) else c.copy(startMs = (c.startMs + src(c, d)).coerceIn(0L, c.endMs - 1))
+        if (c.isImage) c.copy(endMs = max(c.startMs + 1, c.endMs - d)) else c.copy(startMs = (c.startMs + src(c, d)).safeIn(0L, c.endMs - 1))
     /** Clip with its right edge moved by [d] (> 0 longer). */
     private fun right(c: VideoClip, d: Long): VideoClip {
         val e = c.endMs + src(c, d)
-        return c.copy(endMs = if (c.isImage) max(c.startMs + 1, e) else e.coerceIn(c.startMs + 1, c.sourceDurationMs))
+        return c.copy(endMs = if (c.isImage) max(c.startMs + 1, e) else e.safeIn(c.startMs + 1, c.sourceDurationMs))
     }
 
     fun gapClip(ms: Long, uri: String): VideoClip = VideoClip(uri = uri, name = "Empty", sourceDurationMs = 600_000L, endMs = ms, isImage = true, hasAudio = false, volume = 0f, gap = true,
@@ -212,8 +213,8 @@ object TimelineOps {
             var lo = -handleL(c)
             if (!p.magnetic) lo = max(lo, -(prev?.takeIf { it.gap }?.lengthMs ?: 0L))
             else if (c.isImage) lo = max(lo, -600_000L)
-            val want = onFrame(p, at + d.coerceIn(lo, shrink(len))) - at
-            val k = want.coerceIn(lo, shrink(len))
+            val want = onFrame(p, at + d.safeIn(lo, shrink(len))) - at
+            val k = want.safeIn(lo, shrink(len))
             val n = left(c, k); val real = len - n.lengthMs
             list[i] = n
             if (!p.magnetic) {
@@ -224,8 +225,8 @@ object TimelineOps {
         }
         var hi = handleR(c)
         if (!p.magnetic && next != null) hi = min(hi, if (next.gap) next.lengthMs else 0L) else if (c.isImage) hi = min(hi, 600_000L - len)
-        val want = onFrame(p, at + len + d.coerceIn(-shrink(len), hi)) - at - len
-        val k = want.coerceIn(-shrink(len), hi)
+        val want = onFrame(p, at + len + d.safeIn(-shrink(len), hi)) - at - len
+        val k = want.safeIn(-shrink(len), hi)
         val n = right(c, k); val real = n.lengthMs - len
         list[i] = n
         if (!p.magnetic) {
@@ -242,7 +243,7 @@ object TimelineOps {
         val a = p.clips[i - 1]; val b = p.clips[i]; val at = p.clipStartMs(i)
         val lo = max(-shrink(a.lengthMs), -handleL(b)); val hi = min(handleR(a), shrink(b.lengthMs))
         if (lo > hi) return p to 0L
-        val k = (onFrame(p, at + d.coerceIn(lo, hi)) - at).coerceIn(lo, hi)
+        val k = (onFrame(p, at + d.safeIn(lo, hi)) - at).safeIn(lo, hi)
         val list = p.clips.toMutableList(); list[i - 1] = right(a, k); list[i] = left(b, k)
         return p.copy(clips = list) to k
     }
@@ -251,8 +252,8 @@ object TimelineOps {
     fun slip(p: Project, id: String, d: Long): Pair<Project, Long> {
         val c = p.findClip(id) ?: return p to 0L
         if (c.isImage || locked(p, p.overlay(id)?.let { "o${it.layer}" } ?: "v")) return p to 0L
-        val k = d.coerceIn(-handleR(c), handleL(c))
-        val s = (c.startMs - src(c, k)).coerceIn(0L, c.sourceDurationMs - (c.endMs - c.startMs))
+        val k = d.safeIn(-handleR(c), handleL(c))
+        val s = (c.startMs - src(c, k)).safeIn(0L, c.sourceDurationMs - (c.endMs - c.startMs))
         return p.mapClip(id) { it.copy(startMs = s, endMs = s + (c.endMs - c.startMs)) } to k
     }
 
@@ -263,7 +264,7 @@ object TimelineOps {
         val a = p.clips[i - 1]; val b = p.clips[i + 1]; val at = p.clipStartMs(i)
         val lo = max(-shrink(a.lengthMs), -handleL(b)); val hi = min(handleR(a), shrink(b.lengthMs))
         if (lo > hi) return p to 0L
-        val k = (onFrame(p, at + d.coerceIn(lo, hi)) - at).coerceIn(lo, hi)
+        val k = (onFrame(p, at + d.safeIn(lo, hi)) - at).safeIn(lo, hi)
         val list = p.clips.toMutableList(); list[i - 1] = right(a, k); list[i + 1] = left(b, k)
         return p.copy(clips = list) to k
     }
@@ -282,7 +283,7 @@ object TimelineOps {
         val c = p.clips[i]; val len = c.lengthMs
         if (p.magnetic) {
             val k = dropIndex(p, id, at + len / 2)
-            val list = p.clips.filterNot { it.id == id }.toMutableList(); list.add(k.coerceIn(0, list.size), c)
+            val list = p.clips.filterNot { it.id == id }.toMutableList(); list.add(k.safeIn(0, list.size), c)
             return p.copy(clips = list)
         }
         val rest = tidy(p.clips.flatMap { if (it.id == id) listOf(gapClip(len, gapUri)) else listOf(it) }.let { l -> if (l.lastOrNull()?.gap == true) l.dropLast(1) else l })
@@ -295,7 +296,7 @@ object TimelineOps {
                 val list = rest.toMutableList()
                 if (g.gap && g.lengthMs >= len) {
                     // Room for it here: split the empty space around it.
-                    val before = (target - t).coerceIn(0L, g.lengthMs - len)
+                    val before = (target - t).safeIn(0L, g.lengthMs - len)
                     list.removeAt(j); list.addAll(j, listOf(gapClip(before, gapUri), c, gapClip(g.lengthMs - len - before, gapUri)))
                 } else {
                     // No room: it goes in at the nearest cut and pushes the rest along.
@@ -347,12 +348,12 @@ object TimelineOps {
         val c = o.clip; val len = c.lengthMs
         if (side == Side.LEFT) {
             val lo = max(-handleL(c), -o.offsetMs)
-            val k = (onFrame(p, o.offsetMs + d.coerceIn(lo, shrink(len))) - o.offsetMs).coerceIn(lo, shrink(len))
+            val k = (onFrame(p, o.offsetMs + d.safeIn(lo, shrink(len))) - o.offsetMs).safeIn(lo, shrink(len))
             val n = left(c, k); val real = len - n.lengthMs
             return p.mapOverlay(id) { it.copy(clip = n, offsetMs = o.offsetMs + real) } to real
         }
         val hi = handleR(c)
-        val k = (onFrame(p, o.endMs + d.coerceIn(-shrink(len), hi)) - o.endMs).coerceIn(-shrink(len), hi)
+        val k = (onFrame(p, o.endMs + d.safeIn(-shrink(len), hi)) - o.endMs).safeIn(-shrink(len), hi)
         val n = right(c, k)
         return p.mapOverlay(id) { it.copy(clip = n) } to n.lengthMs - len
     }
@@ -364,11 +365,11 @@ object TimelineOps {
         fun put(n: AudioClip) = p.copy(audio = p.audio.map { if (it.id == id) n else it })
         if (side == Side.LEFT) {
             val lo = max(-a.startMs, -a.offsetMs)
-            val k = (onFrame(p, a.offsetMs + d.coerceIn(lo, shrink(len))) - a.offsetMs).coerceIn(lo, shrink(len))
+            val k = (onFrame(p, a.offsetMs + d.safeIn(lo, shrink(len))) - a.offsetMs).safeIn(lo, shrink(len))
             return put(a.copy(startMs = a.startMs + k, offsetMs = a.offsetMs + k)) to k
         }
         val hi = max(0L, a.sourceDurationMs - a.endMs); val e = a.offsetMs + len
-        val k = (onFrame(p, e + d.coerceIn(-shrink(len), hi)) - e).coerceIn(-shrink(len), hi)
+        val k = (onFrame(p, e + d.safeIn(-shrink(len), hi)) - e).safeIn(-shrink(len), hi)
         return put(a.copy(endMs = a.endMs + k)) to k
     }
 
@@ -376,7 +377,7 @@ object TimelineOps {
     fun moveOverlay(p: Project, id: String, at: Long, layer: Int): Project {
         val o = p.overlay(id) ?: return p
         if (locked(p, "o${o.layer}")) return p
-        val t = onFrame(p, at.coerceIn(0L, max(0L, p.totalMs() - MIN_MS)))
+        val t = onFrame(p, at.safeIn(0L, max(0L, p.totalMs() - MIN_MS)))
         var l = layer.coerceAtLeast(0)
         while (locked(p, "o$l") || p.overlays.any { it.id != id && it.layer == l && it.offsetMs < t + o.clip.lengthMs && it.endMs > t }) l++
         return p.mapOverlay(id) { put(it, t).copy(layer = l) }
@@ -387,7 +388,7 @@ object TimelineOps {
         val a = p.audio.firstOrNull { it.id == id } ?: return p
         val lanes = audioLanes(p)
         if (locked(p, "a${lanes[id]}")) return p
-        val t = onFrame(p, at.coerceIn(0L, max(0L, p.totalMs() - MIN_MS)))
+        val t = onFrame(p, at.safeIn(0L, max(0L, p.totalMs() - MIN_MS)))
         // Everyone else keeps the track they are on now.
         return p.copy(audio = p.audio.map { if (it.id == id) it.copy(offsetMs = t, lane = lane.coerceAtLeast(0), link = if (t == a.offsetMs) it.link else null) else it.copy(lane = lanes[it.id] ?: it.lane) }
             .let { l -> l.filter { it.id != id } + l.first { it.id == id } })
@@ -471,7 +472,7 @@ object TimelineOps {
     /** [p] with the pieces [taken] replaced by the compound clip [c] at index [at]; [inner] is kept inside the project. */
     fun insertCompound(p: Project, inner: Project, at: Int, taken: Set<String>, c: VideoClip): Project {
         val last = p.clips.last().id
-        val clips = p.clips.filterNot { it.id in taken }.toMutableList().apply { add(at.coerceIn(0, size), c) }
+        val clips = p.clips.filterNot { it.id in taken }.toMutableList().apply { add(at.safeIn(0, size), c) }
         val q = p.copy(
             clips = clips, overlays = p.overlays.filterNot { it.id in taken }, audio = p.audio.filterNot { it.id in taken },
             // The transition into the first piece now leads into the compound clip.
@@ -526,7 +527,7 @@ object TimelineOps {
             if (a.link == null || b == null || c == null || had[a.id] != a || (b.startMs == c.startMs && b.endMs == c.endMs && b.uri == c.uri)) return@map a
             changed = true
             if (b.uri != c.uri) return@map a.copy(link = null)
-            val s = (a.startMs + c.startMs - b.startMs).coerceIn(0L, max(0L, a.sourceDurationMs - 2)); val e = (a.endMs + c.endMs - b.endMs).coerceIn(s + 1, a.sourceDurationMs)
+            val s = (a.startMs + c.startMs - b.startMs).safeIn(0L, max(0L, a.sourceDurationMs - 2)); val e = (a.endMs + c.endMs - b.endMs).safeIn(s + 1, a.sourceDurationMs)
             a.copy(startMs = s, endMs = e)
         }
         return if (changed) new.copy(audio = audio) else new

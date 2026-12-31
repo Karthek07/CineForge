@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.SpeedProvider
@@ -273,7 +274,7 @@ object TransitionPlanner {
         val n = l.size
         return DoubleArray(CUSTOM_SLICES) { k ->
             val x = (k + 0.5) / CUSTOM_SLICES * (n - 1)
-            val i = x.toInt().coerceIn(0, n - 2); val t = x - i
+            val i = x.toInt().safeIn(0, n - 2); val t = x - i
             val p0 = l[(i - 1).coerceAtLeast(0)]; val p1 = l[i]; val p2 = l[i + 1]; val p3 = l[(i + 2).coerceAtMost(n - 1)]
             val v = 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t)
             kotlin.math.exp(v)

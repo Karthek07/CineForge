@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -278,7 +279,7 @@ private fun LaneRow(
                 drawPath(path, Color(0x55FFFFFF), style = Stroke(1.2.dp.toPx()))
             }
             // Playhead
-            val px = pad + (playheadLocalMs.coerceIn(0L, clip.lengthMs).toFloat() / clip.lengthMs) * w
+            val px = pad + (playheadLocalMs.safeIn(0L, clip.lengthMs).toFloat() / clip.lengthMs) * w
             drawLine(White, Offset(px, 0f), Offset(px, size.height), 1.5.dp.toPx())
             // Keys
             track.keys.forEach { k ->

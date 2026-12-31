@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -238,7 +239,7 @@ fun AiStudioScreen(vm: EditorViewModel, onClose: () -> Unit) {
                     Text(fmtLen(seconds.roundToInt()), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = White)
                 }
                 Slider(
-                    value = seconds.coerceIn(minSeconds, maxSeconds), onValueChange = { seconds = it },
+                    value = seconds.safeIn(minSeconds, maxSeconds), onValueChange = { seconds = it },
                     valueRange = minSeconds..maxSeconds, colors = panelSliderColors(), modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 if (mode != AiMode.SONG) {

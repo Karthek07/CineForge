@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -41,7 +42,7 @@ object PhotoGeometry {
         }
         if (!crop) return Triple(ow, oh, m)
         val x0 = t.cropX0.coerceIn(0f, 0.98f); val y0 = t.cropY0.coerceIn(0f, 0.98f)
-        val x1 = t.cropX1.coerceIn(x0 + 0.01f, 1f); val y1 = t.cropY1.coerceIn(y0 + 0.01f, 1f)
+        val x1 = t.cropX1.safeIn(x0 + 0.01f, 1f); val y1 = t.cropY1.safeIn(y0 + 0.01f, 1f)
         m.postTranslate(-x0 * ow, -y0 * oh)
         return Triple(((x1 - x0) * ow).roundToInt().coerceAtLeast(1), ((y1 - y0) * oh).roundToInt().coerceAtLeast(1), m)
     }

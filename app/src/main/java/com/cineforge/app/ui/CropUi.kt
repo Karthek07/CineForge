@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -256,7 +257,7 @@ fun RulerDial(
                     var moved = false
                     val vt = VelocityTracker()
                     fun emit(nv: Float) {
-                        val clamped = nv.coerceIn(-max, max)
+                        val clamped = nv.safeIn(-max, max)
                         // Gentle detent at zero.
                         val shown = if (abs(clamped) < 0.35f) 0f else (clamped * 10f).roundToInt() / 10f
                         if (shown != last) {
@@ -275,7 +276,7 @@ fun RulerDial(
                         if (!moved && abs(dx) > 0.5f) { moved = true; onActive(true) }
                         if (moved) {
                             vt.addPosition(ch.uptimeMillis, ch.position)
-                            raw = (raw - dx / pxPerDeg).coerceIn(-max, max)
+                            raw = (raw - dx / pxPerDeg).safeIn(-max, max)
                             emit(raw)
                             ch.consume()
                         }
@@ -438,8 +439,8 @@ fun CropOverlay(vm: EditorViewModel, modifier: Modifier) {
                     val hw0 = oW / 2.0; val hh0 = oH / 2.0
                     if (hit == Hit.MOVE) {
                         val w = x1 - x0; val h = y1 - y0
-                        x0 = x0.coerceIn(-hw0, hw0 - w); x1 = x0 + w
-                        y0 = y0.coerceIn(-hh0, hh0 - h); y1 = y0 + h
+                        x0 = x0.safeIn(-hw0, hw0 - w); x1 = x0 + w
+                        y0 = y0.safeIn(-hh0, hh0 - h); y1 = y0 + h
                     } else {
                         x0 = x0.coerceAtLeast(-hw0); y0 = y0.coerceAtLeast(-hh0)
                         x1 = x1.coerceAtMost(hw0); y1 = y1.coerceAtMost(hh0)

@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -68,7 +69,7 @@ internal fun SeekLine(vm: EditorViewModel) {
     Canvas(Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 18.dp).pointerInput(Unit) {
         awaitEachGesture {
             val d = awaitFirstDown(); d.consume()
-            fun go(x: Float) = vm.seek((x / size.width.coerceAtLeast(1) * vm.durationMs).toLong().coerceIn(0L, vm.durationMs))
+            fun go(x: Float) = vm.seek((x / size.width.coerceAtLeast(1) * vm.durationMs).toLong().safeIn(0L, vm.durationMs))
             vm.pause(); vm.setScrubbing(true)
             try {
                 go(d.position.x)

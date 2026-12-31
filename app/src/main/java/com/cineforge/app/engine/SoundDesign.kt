@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -114,7 +115,7 @@ object SoundDesign {
             val lv = if (!c.isImage && c.hasAudio && c.volume > 0.05f) levels[c.uri] else null
             if (lv != null) {
                 val sorted = lv.filter { it > 0f }.sorted()
-                val floor = if (sorted.isEmpty()) 0f else sorted[(sorted.size * 0.3).toInt().coerceIn(0, sorted.size - 1)]
+                val floor = if (sorted.isEmpty()) 0f else sorted[(sorted.size * 0.3).toInt().safeIn(0, sorted.size - 1)]
                 val thr = max(10f.pow(-38f / 20f), floor * 2f)
                 var t = 0L
                 while (t < len) {
@@ -188,7 +189,7 @@ object SoundDesign {
             val e = env
             if (e != null) {
                 val pos = (offsetMs * 1000 + tUs).toDouble() / STEP_US
-                val i = pos.toInt().coerceIn(0, e.size - 1)
+                val i = pos.toInt().safeIn(0, e.size - 1)
                 val j = (i + 1).coerceAtMost(e.size - 1)
                 val f = (pos - i).toFloat().coerceIn(0f, 1f)
                 g *= e[i] + (e[j] - e[i]) * f

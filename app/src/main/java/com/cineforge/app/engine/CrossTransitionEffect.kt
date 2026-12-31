@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.opengl.GLES20
 import androidx.annotation.OptIn
@@ -145,7 +146,7 @@ private class CrossTransitionProgram(
             var otherTex = -1
             if (s != null && s.other != null) {
                 val o = s.other
-                val srcUs = if (s.side > 0) (o.srcAtCutUs + (local * o.speed).toLong()).coerceIn(0L, max(0L, o.sourceDurationUs - 1_000L))
+                val srcUs = if (s.side > 0) (o.srcAtCutUs + (local * o.speed).toLong()).safeIn(0L, max(0L, o.sourceDurationUs - 1_000L))
                 else max(0L, o.srcAtCutUs - ((len - local) * o.speed).toLong())
                 otherTex = if (otherBroken) -1 else try { renderOther(o, srcUs, t) } catch (e: Exception) {
                     // The other shot can't be decoded here: blend with this shot instead of failing playback.

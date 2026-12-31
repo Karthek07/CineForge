@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -496,12 +497,12 @@ private fun PhotoCropOverlay(vm: EditorViewModel, t: com.cineforge.app.engine.Cl
             val lock = latest.cropAspect
             when (mode) {
                 4 -> { val w = n[2] - n[0]; val h = n[3] - n[1]
-                    n[0] = (n[0] + dx).coerceIn(0f, 1f - w); n[2] = n[0] + w
-                    n[1] = (n[1] + dy).coerceIn(0f, 1f - h); n[3] = n[1] + h }
-                0 -> { n[0] = (n[0] + dx).coerceIn(0f, n[2] - 0.05f); n[1] = (n[1] + dy).coerceIn(0f, n[3] - 0.05f) }
-                1 -> { n[2] = (n[2] + dx).coerceIn(n[0] + 0.05f, 1f); n[1] = (n[1] + dy).coerceIn(0f, n[3] - 0.05f) }
-                2 -> { n[2] = (n[2] + dx).coerceIn(n[0] + 0.05f, 1f); n[3] = (n[3] + dy).coerceIn(n[1] + 0.05f, 1f) }
-                3 -> { n[0] = (n[0] + dx).coerceIn(0f, n[2] - 0.05f); n[3] = (n[3] + dy).coerceIn(n[1] + 0.05f, 1f) }
+                    n[0] = (n[0] + dx).safeIn(0f, 1f - w); n[2] = n[0] + w
+                    n[1] = (n[1] + dy).safeIn(0f, 1f - h); n[3] = n[1] + h }
+                0 -> { n[0] = (n[0] + dx).safeIn(0f, n[2] - 0.05f); n[1] = (n[1] + dy).safeIn(0f, n[3] - 0.05f) }
+                1 -> { n[2] = (n[2] + dx).safeIn(n[0] + 0.05f, 1f); n[1] = (n[1] + dy).safeIn(0f, n[3] - 0.05f) }
+                2 -> { n[2] = (n[2] + dx).safeIn(n[0] + 0.05f, 1f); n[3] = (n[3] + dy).safeIn(n[1] + 0.05f, 1f) }
+                3 -> { n[0] = (n[0] + dx).safeIn(0f, n[2] - 0.05f); n[3] = (n[3] + dy).safeIn(n[1] + 0.05f, 1f) }
             }
             if (lock > 0f && mode in 0..3) {
                 // Keep the chosen shape: height follows width (in picture proportions).

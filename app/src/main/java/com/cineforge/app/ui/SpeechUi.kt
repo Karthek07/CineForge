@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -184,7 +185,7 @@ fun VoicePanel(vm: EditorViewModel, onNeedPermission: () -> Unit, hasPermission:
         if (!vm.isRecording) { roll.scrollTo(0); return@LaunchedEffect }
         // Rolls evenly, so the last line is reached when the text has been read at this speed.
         val total = (words / wpm * 60_000f).coerceAtLeast(1000f)
-        while (true) { androidx.compose.runtime.withFrameNanos { }; if (roll.maxValue in 1 until Int.MAX_VALUE) roll.scrollTo((roll.maxValue * ((vm.recordMs - 1200) / total)).toInt().coerceIn(0, roll.maxValue)) }
+        while (true) { androidx.compose.runtime.withFrameNanos { }; if (roll.maxValue in 1 until Int.MAX_VALUE) roll.scrollTo((roll.maxValue * ((vm.recordMs - 1200) / total)).toInt().safeIn(0, roll.maxValue)) }
     }
     Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 8.dp)) {
         Column(Modifier.weight(1f)) {

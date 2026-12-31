@@ -32,11 +32,22 @@ class ExportService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         }
         runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, 0), type) }
+            .onFailure { e -> CrashLog.log("export", e); runCatching { startForeground(NOTIFICATION_ID, notification(this, 0)) } }
+        up = true
+        // The export was over before Android had started this service (see [stop]).
+        if (over) stopSelf()
         return START_NOT_STICKY
     }
 
+    override fun onDestroy() { up = false; super.onDestroy() }
+
+    /** Android allows such a service only some hours a day; it has to go when told, or the app is closed. The export itself goes on. */
+    override fun onTimeout(startId: Int, fgsType: Int) { CrashLog.log("export", "background time is used up"); stopSelf() }
+
     companion object {
         private const val CHANNEL = "export"
+        private var up = false     // main thread
+        private var over = false
         private const val NOTIFICATION_ID = 42
 
         private fun ensureChannel(context: Context) {
@@ -67,6 +78,7 @@ class ExportService : Service() {
                 .build()
 
         fun start(context: Context) {
+            over = false
             runCatching { ContextCompat.startForegroundService(context, Intent(context, ExportService::class.java)) }
         }
 
@@ -76,7 +88,9 @@ class ExportService : Service() {
         }
 
         fun stop(context: Context, success: Boolean) {
-            context.stopService(Intent(context, ExportService::class.java))
+            // Stopping it before it has shown its notification closes the whole app (an Android rule): then it stops itself.
+            over = true
+            if (up) context.stopService(Intent(context, ExportService::class.java))
             if (success && canNotify(context)) {
                 ensureChannel(context)
                 runCatching {

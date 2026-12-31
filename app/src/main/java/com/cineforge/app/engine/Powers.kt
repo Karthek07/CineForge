@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -185,7 +186,7 @@ object Powers {
         val lab = Mat(); val stats = Mat(); val cen = Mat()
         val n = Imgproc.connectedComponentsWithStats(m, lab, stats, cen, 8, CvType.CV_32S)
         var best = -1; var bestD = Double.MAX_VALUE
-        val px = (u * w).toInt().coerceIn(0, w - 1); val py = (v * h).toInt().coerceIn(0, h - 1)
+        val px = (u * w).toInt().safeIn(0, w - 1); val py = (v * h).toInt().safeIn(0, h - 1)
         val hit = lab.get(py, px)[0].toInt()
         if (hit > 0) best = hit else for (i in 1 until n) {
             val area = stats.get(i, Imgproc.CC_STAT_AREA)[0]; if (area < w * h * 0.002) continue
@@ -336,8 +337,8 @@ object Powers {
         // Holes inside the first frame (never seen clean): AI fill around them; the rest by diffusion.
         if (Core.countNonZero(hole) > 0) {
             progress("Filling what was never seen…")
-            val fx0 = ((0 - x0) / (x1 - x0) * cw).toInt().coerceIn(0, cw - 1); val fx1 = ((1 - x0) / (x1 - x0) * cw).toInt().coerceIn(fx0 + 1, cw)
-            val fy0 = ((0 - y0) / (y1 - y0) * ch).toInt().coerceIn(0, ch - 1); val fy1 = ((1 - y0) / (y1 - y0) * ch).toInt().coerceIn(fy0 + 1, ch)
+            val fx0 = ((0 - x0) / (x1 - x0) * cw).toInt().safeIn(0, cw - 1); val fx1 = ((1 - x0) / (x1 - x0) * cw).toInt().safeIn(fx0 + 1, cw)
+            val fy0 = ((0 - y0) / (y1 - y0) * ch).toInt().safeIn(0, ch - 1); val fy1 = ((1 - y0) / (y1 - y0) * ch).toInt().safeIn(fy0 + 1, ch)
             val inner = hole.submat(fy0, fy1, fx0, fx1)
             val r: Rect = Imgproc.boundingRect(inner)
             if (r.width > 0 && r.height > 0) runCatching {
@@ -633,12 +634,12 @@ private class PowerFxProgram(private val useHdr: Boolean, private val holder: Pa
         var sr = 0.0; var sg = 0.0; var sb = 0.0; var pr = 0.0; var pg = 0.0; var pb = 0.0; var cnt = 0
         for (gy in 1 until 24) for (gx in 1 until 40) {
             val u = gx / 40f; val v = gy / 24f
-            if (m[(v * mh).toInt().coerceIn(0, mh - 1) * mw + (u * mw).toInt().coerceIn(0, mw - 1)] > 0.05f) continue
+            if (m[(v * mh).toInt().safeIn(0, mh - 1) * mw + (u * mw).toInt().safeIn(0, mw - 1)] > 0.05f) continue
             val q = if (hInv != null) Geometry.apply(hInv, u.toDouble(), v.toDouble()) else doubleArrayOf(u.toDouble(), v.toDouble())
             val pu = ((q[0] - box[0]) / (box[2] - box[0])); val pv = ((q[1] - box[1]) / (box[3] - box[1]))
             if (pu !in 0.0..1.0 || pv !in 0.0..1.0) continue
-            val a = bmp.getPixel((u * bmp.width).toInt().coerceIn(0, bmp.width - 1), (v * bmp.height).toInt().coerceIn(0, bmp.height - 1))
-            val b = ps.getPixel((pu * ps.width).toInt().coerceIn(0, ps.width - 1), (pv * ps.height).toInt().coerceIn(0, ps.height - 1))
+            val a = bmp.getPixel((u * bmp.width).toInt().safeIn(0, bmp.width - 1), (v * bmp.height).toInt().safeIn(0, bmp.height - 1))
+            val b = ps.getPixel((pu * ps.width).toInt().safeIn(0, ps.width - 1), (pv * ps.height).toInt().safeIn(0, ps.height - 1))
             sr += (a shr 16) and 255; sg += (a shr 8) and 255; sb += a and 255
             pr += (b shr 16) and 255; pg += (b shr 8) and 255; pb += b and 255; cnt++
         }

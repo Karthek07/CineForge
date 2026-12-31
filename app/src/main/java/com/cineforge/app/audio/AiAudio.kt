@@ -1,5 +1,6 @@
 package com.cineforge.app.audio
 
+import com.cineforge.app.safeIn
 import kotlinx.serialization.Serializable
 import org.json.JSONArray
 import kotlin.random.Random
@@ -232,7 +233,7 @@ object StableAudio3 {
         return JSONArray()
             .put(variant)
             .put(prompt)
-            .put(seconds.coerceIn(1, maxSec).toDouble())
+            .put(seconds.safeIn(1, maxSec).toDouble())
             .put(8.0)
             .put(1.0)
             .put("pingpong")

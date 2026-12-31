@@ -215,7 +215,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun playheadCompUs(c: VideoClip): Long {
         val p = project ?: return 0L
         val start = (p.startMsOf(c.id) ?: return 0L) * 1000L
-        return (positionMs * 1000L).coerceIn(start, start + max(0L, c.lengthMs * 1000L - 1))
+        return (positionMs * 1000L).safeIn(start, start + max(0L, c.lengthMs * 1000L - 1))
     }
 
     /** Clip whose grade the colour tools edit (the selected clip), or null = all clips (project grade). */
@@ -470,6 +470,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshProjects()
+        // Half films an interrupted export left behind (they can be gigabytes).
+        viewModelScope.launch(Dispatchers.IO) { ctx.cacheDir.listFiles { f -> f.name.startsWith("amarudu_") && System.currentTimeMillis() - f.lastModified() > 600_000 }?.forEach { it.delete() } }
         // The app always starts on Home; a project opens only when the user picks it. "open_project" only
         // tells whether a project was open when the last run crashed.
         val wasOpen = prefs.getString("open_project", null)
@@ -847,6 +849,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (rebuild || newProject.isPhoto) rebuild()
     }
 
+    /** The open film if it is still the one with [id]: what a slow job brings must not land in another film. */
+    private fun still(id: String?): Project? = project?.takeIf { it.id == id } ?: run { CrashLog.log("late", "the film was closed or another one opened meanwhile"); null }
+
     private fun updateUndoFlags() {
         canUndo = undoStack.isNotEmpty()
         canRedo = redoStack.isNotEmpty()
@@ -859,6 +864,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         redoStack.addLast(cur)
         updateUndoFlags()
         project = prev
+        settle(cur, prev)
         syncHolder(prev)
         scheduleSave()
         rebuild()
@@ -870,9 +876,32 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         undoStack.addLast(cur)
         updateUndoFlags()
         project = next
+        settle(cur, next)
         syncHolder(next)
         scheduleSave()
         rebuild()
+    }
+
+    /** After undo / redo: nothing may point to pieces that are gone, and an own .cube look comes back or goes with it. */
+    private fun settle(from: Project, to: Project) {
+        draft = null; trimView = null
+        fun there(id: String) = to.findClip(id) != null || to.audio.any { it.id == id }
+        if (picked.isNotEmpty()) picked = picked.filter { there(it) }.toSet()
+        when (val sel = selection) {
+            is Selection.Clip -> if (!there(sel.id)) selection = Selection.None
+            is Selection.Audio -> if (!there(sel.id)) selection = Selection.None
+            is Selection.Cut -> if (sel.clipId != Transition.INTRO && sel.clipId != Transition.OUTRO && to.clips.drop(1).none { it.id == sel.clipId }) selection = Selection.None
+            else -> Unit
+        }
+        if (from.lutUri != to.lutUri) loadCube(to.lutUri)
+    }
+
+    private fun loadCube(uri: String?) {
+        holder.lut = null; holder.lutVersion = holder.lutVersion + 1
+        if (uri != null) viewModelScope.launch {
+            val lut = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(Uri.parse(uri))?.use { CubeLut.parse(it) } }.getOrNull() }
+            if (lut != null && project?.lutUri == uri) { holder.lut = lut; holder.lutVersion = holder.lutVersion + 1; redraw() }
+        }
     }
 
     /** Autosave: at most 400 ms after a change, also in the middle of a long slider drag (never postponed). */
@@ -969,7 +998,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val total = p.totalMs()
-        val pos = (seekTo ?: positionMs).coerceIn(0L, max(0L, total - 1))
+        val pos = (seekTo ?: positionMs).safeIn(0L, max(0L, total - 1))
         lastRebuildAt = System.currentTimeMillis()
         val shownBefore = androidx.media3.effect.SmoothPreview.shown()
         try {
@@ -1022,7 +1051,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seek(ms: Long) {
         if (!compositionSet) return
-        val t = ms.coerceIn(0L, max(0L, durationMs - 1))
+        val t = ms.safeIn(0L, max(0L, durationMs - 1))
         seekTarget = t; seekAt = System.currentTimeMillis()
         positionMs = t; lastGoodPos = t
         if (player.playbackState == Player.STATE_IDLE) { rebuild(t); return }
@@ -1593,7 +1622,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val target = if (dir < 0) times.filter { it < t - tol }.maxOrNull() else times.filter { it > t + tol }.minOrNull()
         if (target == null) return
         pause()
-        seek(st + c.localMsOf(target).coerceIn(0L, c.lengthMs))
+        seek(st + c.localMsOf(target).safeIn(0L, c.lengthMs))
     }
 
     /** Every keyframe time of the selected clip as timeline ms (for the timeline markers). */
@@ -1641,7 +1670,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val lo = (tr.keys.getOrNull(i - 1)?.tUs?.plus(2 * tol)) ?: c.startMs * 1000L
         val hi = (tr.keys.getOrNull(i + 1)?.tUs?.minus(2 * tol)) ?: c.sourceUsAt(c.lengthMs)
         if (lo > hi) return fromUs
-        val t = toUs.coerceIn(lo, hi)
+        val t = toUs.safeIn(lo, hi)
         if (t == fromUs) return fromUs
         val nt = tr.copy(keys = tr.keys.mapIndexed { j, k -> if (j == i) k.copy(tUs = t) else k })
         val now = System.currentTimeMillis()
@@ -1666,7 +1695,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val tol = keyTolerance(c)
         val lo = (tr.keys.getOrNull(i - 1)?.tUs?.plus(2 * tol)) ?: c.startMs * 1000L
         val hi = (tr.keys.getOrNull(i + 1)?.tUs?.minus(2 * tol)) ?: c.sourceUsAt(c.lengthMs)
-        val t = if (lo > hi) fromUs else toUs.coerceIn(lo, hi)
+        val t = if (lo > hi) fromUs else toUs.safeIn(lo, hi)
         val nt = tr.copy(keys = tr.keys.mapIndexed { j, k -> if (j == i) k.copy(tUs = t, v = v) else k })
         val now = System.currentTimeMillis()
         val pushUndo = now - lastGradeUndoAt > 1500
@@ -1763,7 +1792,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val st = p.startMsOf(c.id) ?: return
         pause()
-        seek(st + c.localMsOf(tUs).coerceIn(0L, c.lengthMs))
+        seek(st + c.localMsOf(tUs).safeIn(0L, c.lengthMs))
     }
 
     /** A track's value at source time [tUs] (for lane value read-outs). */
@@ -1878,7 +1907,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val y = ty - 0.5f - (fy - 0.5f) * k
                 val lx = ((wf * k - 1f) / 2f).coerceAtLeast(0f)
                 val ly = ((hf * k - 1f) / 2f).coerceAtLeast(0f)
-                return base.copy(x = x.coerceIn(-lx, lx), y = y.coerceIn(-ly, ly), scale = k, rotation = rot, opacity = t0.opacity)
+                return base.copy(x = x.safeIn(-lx, lx), y = y.safeIn(-ly, ly), scale = k, rotation = rot, opacity = t0.opacity)
             }
             val a = now.sourceUsAt(0)
             val b = now.sourceUsAt(now.lengthMs)
@@ -1897,7 +1926,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             // Camera angles: zoom so the head is a set share of the frame height (medium ≈ 1/4.5,
             // close-up ≈ 1/2.6, extreme ≈ 3/4), placed on the upper third like a real framing.
             val headFrac = (subj?.h ?: 0.12f) * hf * fill
-            fun angle(target: Float, minZ: Float, maxZ: Float) = (target / headFrac.coerceAtLeast(0.01f)).coerceIn(minZ, maxZ)
+            fun angle(target: Float, minZ: Float, maxZ: Float) = (target / headFrac.coerceAtLeast(0.01f)).safeIn(minZ, maxZ)
             when (kind) {
                 com.cineforge.app.ui.Reframe.MEDIUM -> still(place(angle(0.22f, 1.15f, 3f), 0.5f, 0.3f))
                 com.cineforge.app.ui.Reframe.CLOSE -> still(place(angle(0.4f, 1.5f, 4.5f), 0.5f, 0.38f))
@@ -2017,7 +2046,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val bmp = strip?.let { list ->
             val start = p.startMsOf(c.id) ?: 0L
             val f = ((positionMs - start).toFloat() / c.lengthMs.coerceAtLeast(1)).coerceIn(0f, 1f)
-            list[(f * (list.size - 1)).toInt().coerceIn(0, list.lastIndex)]
+            list[(f * (list.size - 1)).toInt().safeIn(0, list.lastIndex)]
         }?.asAndroidBitmap()
         var bx = 0.25f; var by = 0.35f
         if (bmp != null) {
@@ -2639,7 +2668,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val r = com.cineforge.app.engine.SafeRetriever()
                     try {
                         r.setDataSource(ctx, Uri.parse(c.uri))
-                        r.getScaledFrameAtTime(c.sourceUsAt((positionMs - st).coerceIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST, 640, 360)
+                        r.getScaledFrameAtTime(c.sourceUsAt((positionMs - st).safeIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST, 640, 360)
                     } finally { runCatching { r.release() } }
                 } else null)?.let { f ->
                     val g = Bitmap.createScaledBitmap(f, n, n, true)
@@ -2672,7 +2701,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val rx = ry / aspect
         val cx = x * n; val cy = y * n
         val g = brushGuide
-        val ci = (cy.toInt().coerceIn(0, n - 1) * n + cx.toInt().coerceIn(0, n - 1)) * 3
+        val ci = (cy.toInt().safeIn(0, n - 1) * n + cx.toInt().safeIn(0, n - 1)) * 3
         val c0r = g?.get(ci) ?: 0f; val c0g = g?.get(ci + 1) ?: 0f; val c0b = g?.get(ci + 2) ?: 0f
         val x0 = (cx - rx).toInt().coerceAtLeast(0); val x1 = (cx + rx).toInt().coerceAtMost(n - 1)
         val y0 = (cy - ry).toInt().coerceAtLeast(0); val y1 = (cy + ry).toInt().coerceAtMost(n - 1)
@@ -3004,8 +3033,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val zz = z.coerceIn(1f, 8f)
         val lim = 0.5f - 0.5f / zz
         viewZoom = zz
-        viewPanX = px.coerceIn(-lim, lim)
-        viewPanY = py.coerceIn(-lim, lim)
+        viewPanX = px.safeIn(-lim, lim)
+        viewPanY = py.safeIn(-lim, lim)
         // While a paused-frame gesture shows the snapshot, the GPU waits until the fingers lift.
         if (viewGestureSnap == null || player.isPlaying) {
             holder.viewZoom = floatArrayOf(viewZoom, viewPanX, viewPanY)
@@ -3209,6 +3238,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addClips(uris0: List<Uri>) {
         if (uris0.isEmpty()) return
+        val filmId = project?.id
         viewModelScope.launch {
             busy = "Adding ${uris0.size} clip${if (uris0.size > 1) "s" else ""}…"
             val uris = opened(uris0)
@@ -3231,7 +3261,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 message = "Those files couldn't be opened as video or photos."
                 return@launch
             }
-            var p = project ?: return@launch
+            var p = still(filmId) ?: return@launch
             // "Original": a new film takes the shape of its first clip.
             if (p.clips.isEmpty() && !p.frameSet) clips.firstOrNull()?.let { p = p.copy(aspect = Project.original(it.width, it.height)) }
             commit(p.copy(clips = p.clips + clips))
@@ -3243,6 +3273,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addAudio(uri: Uri, kind: String) {
+        val filmId = project?.id
         viewModelScope.launch {
             busy = "Adding audio…"
             persist(uri)
@@ -3252,7 +3283,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 message = "That file has no audio track we can use."
                 return@launch
             }
-            addAudioLayer(uri.toString(), info.name, kind, info.durationMs, positionMs)
+            if (still(filmId) != null) addAudioLayer(uri.toString(), info.name, kind, info.durationMs, positionMs)
         }
     }
 
@@ -3263,10 +3294,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             message = "Add a video clip first, then layer audio on it."
             return
         }
-        val offset = at.coerceIn(0L, max(0L, total - 500))
+        val offset = at.safeIn(0L, max(0L, total - 500))
         val a = AudioClip(
             uri = uri, name = name, kind = kind, sourceDurationMs = durationMs,
-            startMs = 0L, endMs = min(durationMs, total - offset).coerceAtLeast(200L), offsetMs = offset,
+            startMs = 0L, endMs = min(durationMs, total - offset).coerceAtLeast(min(200L, durationMs)).coerceAtLeast(1L), offsetMs = offset,
             volume = if (kind == AudioClip.KIND_MUSIC) 0.8f else 1f,
         )
         commit(p.copy(audio = p.audio + a))
@@ -3403,6 +3434,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (uris0.isEmpty()) return
         val p0 = project ?: return
         if (p0.clips.isEmpty()) { message = "Add a main clip first, then overlays on top of it"; return }
+        val filmId = project?.id
         viewModelScope.launch {
             busy = "Adding overlay…"
             val uris = opened(uris0)
@@ -3423,9 +3455,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
             busy = null
             if (clips.isEmpty()) { message = "Those files couldn't be opened as video or photos."; return@launch }
-            var p = project ?: return@launch
+            var p = still(filmId) ?: return@launch
             val total = p.totalMs()
-            var at = positionMs.coerceIn(0L, (total - 200L).coerceAtLeast(0L))
+            var at = positionMs.safeIn(0L, (total - 200L).coerceAtLeast(0L))
             var last: String? = null
             for (c0 in clips) {
                 val len = c0.lengthMs.coerceAtMost((total - at).coerceAtLeast(200L))
@@ -3446,13 +3478,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p0 = project ?: return
         val i = p0.clipIndexAt(positionMs)
         if (i < 0) { message = "Add a clip with a person first."; return }
+        val filmId = project?.id
         viewModelScope.launch {
             busy = "Adding…"
             val uri = opened(listOf(uri0)).firstOrNull() ?: run { busy = null; return@launch }
             val info = withContext(Dispatchers.IO) { persist(uri); MediaProbe.probe(ctx, uri) }
             busy = null
             if (info == null || (!info.isImage && !info.hasVideo)) { message = "That file couldn't be opened as video or photo."; return@launch }
-            val p = project ?: return@launch
+            val p = still(filmId) ?: return@launch
             val at = p.clipStartMs(i); val len = p.clips.getOrNull(i)?.lengthMs ?: return@launch
             var c = VideoClip(uri = uri.toString(), name = info.name, sourceDurationMs = info.durationMs,
                 endMs = if (info.isImage) len else minOf(len, info.durationMs), width = info.width, height = info.height,
@@ -3475,13 +3508,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun setPlace(uri0: Uri) {
         val p0 = project ?: return
         val i = p0.clipIndexAt(positionMs); val shot = p0.clips.getOrNull(i) ?: run { message = "Put the playhead on a clip with a person."; return }
+        val filmId = project?.id
         viewModelScope.launch {
             busy = "Adding…"
             val uri = opened(listOf(uri0)).firstOrNull() ?: run { busy = null; return@launch }
             val info = withContext(Dispatchers.IO) { persist(uri); MediaProbe.probe(ctx, uri) }
             busy = null
             if (info == null || (!info.isImage && !info.hasVideo)) { message = "That file couldn't be opened as video or photo."; return@launch }
-            val p = project ?: return@launch
+            val p = still(filmId) ?: return@launch
             val at = p.startMsOf(shot.id) ?: return@launch; val len = p.clips.firstOrNull { it.id == shot.id }?.lengthMs ?: return@launch
             // The place that was there before goes; its settings stay.
             val old = p.overlays.firstOrNull { it.place != null && it.offsetMs < at + len && it.endMs > at }
@@ -3660,6 +3694,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val list = soundCues?.filter { it.on } ?: return
         if (list.isEmpty() || filmBusy != null) return
         stopPreview(); previewPlayer?.volume = 1f; cuePlaying = null
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val add = ArrayList<AudioClip>(); val miss = ArrayList<String>()
@@ -3676,7 +3711,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         at += if (more) max(400L, l - x) else l
                     }
                 }
-                val p = project ?: return@launch
+                val p = still(filmId) ?: return@launch
                 val base = p.audio.filterNot { it.name.endsWith(FILM_SOUND) }
                 val lane = (base.maxOfOrNull { it.lane } ?: -1) + 1
                 commit(p.copy(audio = base + add.map { it.copy(lane = lane) }))
@@ -3701,10 +3736,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (com.cineforge.app.engine.Photo3D.ready(d)) { commit(project!!.mapClip(c.id) { it.copy(cam3d = com.cineforge.app.model.Cam3D(move, amount, d.path)) }); return }
         if (player.playWhenReady) player.pause()
         cam3dBusy = "Looking at the photo…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.Default) { com.cineforge.app.engine.Photo3D.prepare(ctx, c.uri) { cam3dBusy = it } }
-                val p = project ?: return@launch
+                val p = still(filmId) ?: return@launch
                 commit(p.mapClip(c.id) { it.copy(cam3d = com.cineforge.app.model.Cam3D(move, amount, d.path)) })
             } catch (e: Throwable) { CrashLog.error("photo3d", e); message = "The 3D scene couldn't be built: ${e.message ?: e.javaClass.simpleName}" }
             finally { cam3dBusy = null }
@@ -3739,7 +3775,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val o = p.overlay(id) ?: return
         val maxStart = (p.totalMs() - 100L).coerceAtLeast(0L)
-        val off = offsetMs.coerceIn(0L, maxStart)
+        val off = offsetMs.safeIn(0L, maxStart)
         commit(TimelineOps.moveOverlay(p, id, off, layer), rebuild = true, undoable = true)
         if (o.offsetMs != off) message = null
     }
@@ -3882,8 +3918,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val cy = (by * (bmp.height - 1)).toInt()
                 var r = 0; var g = 0; var b = 0; var n = 0
                 for (dy in -3..3) for (dx in -3..3) {
-                    val x = (cx + dx).coerceIn(0, bmp.width - 1)
-                    val y = (cy + dy).coerceIn(0, bmp.height - 1)
+                    val x = (cx + dx).safeIn(0, bmp.width - 1)
+                    val y = (cy + dy).safeIn(0, bmp.height - 1)
                     val px = bmp.getPixel(x, y)
                     r += (px shr 16) and 255; g += (px shr 8) and 255; b += px and 255; n++
                 }
@@ -4005,8 +4041,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setClipTrim(id: String, start: Long, end: Long) = updateClip(id) { c ->
-        val s = start.coerceIn(0L, c.sourceDurationMs - 100)
-        c.copy(startMs = s, endMs = end.coerceIn(s + 100, c.sourceDurationMs))
+        val s = start.safeIn(0L, c.sourceDurationMs - 100)
+        c.copy(startMs = s, endMs = end.safeIn(minOf(s + 100, c.sourceDurationMs), c.sourceDurationMs))
     }
 
     fun setClipSpeed(id: String, speed: Float) = updateClip(id) { it.copy(speed = speed.coerceIn(0.25f, 4f)) }
@@ -4120,7 +4156,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun placeTitle(f: java.io.File, name: String, durMs: Long, push: Boolean, scaleTo: Float, crawlH: Float, people: Int = 0, fx: Int = 0, letters: List<Float> = emptyList()) {
         var p = project ?: return
         val total = p.totalMs()
-        val at = positionMs.coerceIn(0L, (total - 500L).coerceAtLeast(0L))
+        val at = positionMs.safeIn(0L, (total - 500L).coerceAtLeast(0L))
         val len = durMs.coerceAtMost((total - at).coerceAtLeast(500L))
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeFile(f.path, o)
@@ -4158,6 +4194,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         if (p.clips.isEmpty()) { message = "Add a clip first."; return }
         titleBusy = true
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val f = withContext(Dispatchers.Default) { com.cineforge.app.engine.TrailerSounds.file(ctx, k) }
@@ -4165,7 +4202,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val at = if (k.peakAtEnd) positionMs - len else positionMs
                 val skip = if (at < 0) -at else 0L
                 addAudioLayer(android.net.Uri.fromFile(f).toString(), k.label, AudioClip.KIND_SFX, len, 0L)
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 val a = cur.audio.lastOrNull() ?: return@launch
                 val total = cur.totalMs()
                 val off = at.coerceAtLeast(0L)
@@ -4413,7 +4450,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val tap = powerTap
         if (powerTarget != 0 && tap == null) { message = "Tap the person or object first (Pick target)."; return }
         if (player.playWhenReady) player.pause()
-        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).safeIn(0L, c.lengthMs)
         val at = c.sourceUsAt(local)
         val E = com.cineforge.app.model.PowerEvent
         val needPlate = E.needsPlate(kind)
@@ -4434,6 +4471,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val fresh = cur == null || cur.target != powerTarget || (powerTarget != 0 && powerTapNew)
         val tapSrc = tap?.let { toSource(c, it[0], it[1]) }
         powerBusy = "Getting ready…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 var pw = if (fresh) com.cineforge.app.model.ClipPowers(target = powerTarget, events = cur?.events.orEmpty()) else cur!!
@@ -4493,7 +4531,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     ev = ev.copy(image = files.first.absolutePath, image2 = files.second.absolutePath)
                 }
-                val now = project ?: return@launch
+                val now = still(filmId) ?: return@launch
                 val evs = (now.clips.firstOrNull { it.id == c.id }?.powers?.events ?: pw.events).let { old ->
                     if (kind == E.REMOVE) old.filter { it.kind != E.REMOVE } + ev else old + ev
                 }
@@ -4531,6 +4569,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val pw = c.powers ?: run { message = "No powers on this clip."; return }
         if (powerBusy != null) return
         powerBusy = "Getting ready…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
@@ -4538,7 +4577,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val pl = withContext(Dispatchers.Default) {
                     com.cineforge.app.engine.Powers.buildPlate(ctx, c, pw.target, box, File(ctx.filesDir, "powers"), { powerBusy = it }, { false }, cin)
                 }
-                val now = project ?: return@launch
+                val now = still(filmId) ?: return@launch
                 commit(now.mapClip(c.id) { it.copy(powers = (it.powers ?: pw).copy(plate = pl.plate.absolutePath, cam = pl.cam?.absolutePath, plateBox = pl.box)) })
                 message = "Clean background rebuilt${if (cin) " at full resolution" else ""}."
             } catch (e: Throwable) { CrashLog.error("powers", e); message = "Couldn't rebuild it: ${e.message ?: e.javaClass.simpleName}" }
@@ -4611,6 +4650,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (!com.cineforge.app.engine.Captions.ready(ctx)) { message = "Get the speech model first (once, ~80 MB)."; return }
         if (player.playWhenReady) player.pause()
         captionBusy = "Listening…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val said = listen(p, language)
@@ -4625,7 +4665,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (caps.isEmpty()) { message = "No speech found."; return@launch }
                 captionBusy = "Writing ${caps.size} captions…"
                 val ovs = captionLayers(caps.map { Triple(it.a, it.b, it.words) }, p, style, wordFx, accent)
-                val now = project ?: return@launch
+                val now = still(filmId) ?: return@launch
                 commit(now.copy(overlays = now.overlays.filter { it.clip.name != "Caption" } + ovs))
                 note("${ovs.size} captions added. Move or delete any of them on the timeline.")
             } catch (e: Throwable) { CrashLog.error("captions", e); message = "Captions didn't work: ${e.message ?: e.javaClass.simpleName}" }
@@ -4750,9 +4790,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (c.isImage) { message = "Put the playhead on a video clip."; return }
         if (!on) { commit(p.mapClip(c.id) { it.copy(powers = it.powers?.copy(lock = false)) }); message = "Effects follow the frame again."; return }
         if (powerBusy != null) return
-        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).safeIn(0L, c.lengthMs)
         val at = c.sourceUsAt(local)
         powerBusy = "Getting ready…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 var pw = c.powers ?: com.cineforge.app.model.ClipPowers(target = powerTarget)
@@ -4764,7 +4805,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     pw = pw.copy(cam = f.absolutePath)
                 }
-                val now = project ?: return@launch
+                val now = still(filmId) ?: return@launch
                 commit(now.mapClip(c.id) { it.copy(powers = (it.powers ?: pw).copy(cam = pw.cam, lock = true, lockAtUs = at)) })
                 message = "Locked to the scene: fire, sparks, explosions and new portals now stay put as the camera moves (place them, then lock)."
             } catch (e: Throwable) { CrashLog.error("powers", e); message = "Couldn't track the camera: ${e.message ?: e.javaClass.simpleName}" }
@@ -4788,7 +4829,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = shotClip() ?: return
         val pw = c.powers ?: run { message = "Add a power first, then touch up its selection."; return }
         if (fixStrokes.isEmpty()) { message = "Paint on the picture first."; return }
-        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).safeIn(0L, c.lengthMs)
         val at = c.sourceUsAt(local)
         val box = pw.track?.let { com.cineforge.app.engine.BoxTrack.load(File(it)) }
         val cam = pw.cam?.let { com.cineforge.app.engine.Powers.loadCam(File(it)) }
@@ -4924,6 +4965,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (c.isImage) { message = "Put the playhead on a video clip."; return }
         if (player.playWhenReady) player.pause()
         val local = positionMs - p.clipStartMs(i)
+        val filmId = project?.id
         viewModelScope.launch {
             val f = withContext(Dispatchers.IO) {
                 runCatching {
@@ -4933,7 +4975,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         // At most 4K wide: an 8K frame would not fit in memory, and the freeze is pushed in anyway.
                         val sw = if (c.width > 0) c.width else 3840; val sh = if (c.height > 0) c.height else 2160
                         val k = minOf(1f, 3840f / maxOf(sw, sh))
-                        val b = r.getScaledFrameAtTime(c.sourceUsAt(local.coerceIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST,
+                        val b = r.getScaledFrameAtTime(c.sourceUsAt(local.safeIn(0L, c.lengthMs)), android.media.MediaMetadataRetriever.OPTION_CLOSEST,
                             (sw * k).toInt().coerceAtLeast(2), (sh * k).toInt().coerceAtLeast(2)) ?: return@runCatching null
                         val out = java.io.File(java.io.File(ctx.filesDir, "freezes").also { it.mkdirs() }, "freeze_${System.currentTimeMillis()}.jpg")
                         out.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 96, it) }
@@ -4942,7 +4984,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             } ?: run { message = "Couldn't grab that frame."; return@launch }
             val (file, fw, fh) = f
-            val cur = project ?: return@launch
+            val cur = still(filmId) ?: return@launch
             val idx = cur.clips.indexOfFirst { it.id == c.id }
             if (idx < 0) return@launch
             val cut = c.startMs + (local * c.speed).toLong()
@@ -5015,8 +5057,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val strokes = removeStrokes.toList()
         val fa = frameAspect(p)
         val clipStart = p.clipStartMs(i)
-        val local = (positionMs - clipStart).coerceIn(0L, c.lengthMs)
+        val local = (positionMs - clipStart).safeIn(0L, c.lengthMs)
         removeBusy = "Reading frames…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val res = withContext(Dispatchers.Default) {
@@ -5110,7 +5153,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     } finally { runCatching { r.release() } }
                 }
                 val (f, w, h) = res
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 val layer = TimelineOps.freeLayer(cur, clipStart, c.lengthMs)
                 val patchClip = com.cineforge.app.model.VideoClip(uri = Uri.fromFile(f).toString(), name = "Removal patch",
                     sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS, startMs = 0L, endMs = c.lengthMs, width = w, height = h,
@@ -5203,13 +5246,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val targets = if (sel != null) listOf(sel) else p.clips.filter { !it.isImage && it.lengthMs >= 20_000L }
         if (targets.isEmpty()) { message = "No long clips to split (select one, or add recordings over 20 s)."; return }
         visionBusy = "Finding the shots…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val cuts = HashMap<String, List<Long>>()
                 targets.forEachIndexed { i, c ->
                     cuts[c.id] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AiVision.sceneCuts(ctx, c) { f -> visionBusy = "Finding the shots… clip ${i + 1}/${targets.size} ${(f * 100).toInt()}%" } }
                 }
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 var added = 0
                 val clips = cur.clips.flatMap { c ->
                     val cs = cuts[c.id]
@@ -5253,7 +5297,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun addMoment(uri: String, ms: Long) {
         val p = project ?: return
         val t = p.clips.firstOrNull { it.uri == uri } ?: return
-        val s = (ms - 1500L).coerceIn(0L, (t.sourceDurationMs - 3000L).coerceAtLeast(0L))
+        val s = (ms - 1500L).safeIn(0L, (t.sourceDurationMs - 3000L).coerceAtLeast(0L))
         val c = t.copy(id = newId(), startMs = s, endMs = (s + 3000L).coerceAtMost(t.sourceDurationMs), speed = 1f, keyframes = emptyList(),
             rampPreset = 0, rampCurve = null, stab = null, maskTracks = emptyList())
         val i = p.clipIndexAt(positionMs).let { if (it < 0) p.clips.lastIndex else it }
@@ -5271,6 +5315,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         if (visionBusy != null) return
         visionBusy = "Following your subjects…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val fa = com.cineforge.app.model.Project.aspectRatio(aspect)
@@ -5279,7 +5324,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 vids.forEachIndexed { i, c ->
                     paths[c.id] = withContext(Dispatchers.Default) { com.cineforge.app.engine.AiVision.subjectPath(ctx, c) { f -> visionBusy = "Following your subjects… ${i + 1}/${vids.size} ${(f * 100).toInt()}%" } }
                 }
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 val clips = cur.clips.map { c ->
                     val path = paths[c.id]
                     val sa = if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height else 16f / 9f
@@ -5290,7 +5335,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val k = maxOf(sa / fa, fa / sa)
                     val wide = sa > fa
                     val lim = (k - 1f) / 2f
-                    val keys = path.map { (ms, x, y) -> Keyframe(ms * 1000L, (-((if (wide) x else y) - 0.5f) * k).coerceIn(-lim, lim), Ease.SMOOTH) }
+                    val keys = path.map { (ms, x, y) -> Keyframe(ms * 1000L, (-((if (wide) x else y) - 0.5f) * k).safeIn(-lim, lim), Ease.SMOOTH) }
                     // Only keys where the framing actually moves (holds stay holds).
                     val lean = keys.filterIndexed { i, kf -> i == 0 || i == keys.lastIndex || kotlin.math.abs(kf.v - keys[i - 1].v) > 1e-4f || kotlin.math.abs(kf.v - keys[i + 1].v) > 1e-4f }
                     val track = KeyTrack(if (wide) "tx.x" else "tx.y", lean)
@@ -5325,8 +5370,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (sa > fa) { dispW = 1f; dispH = fa / sa } else { dispH = 1f; dispW = sa / fa }
         // Frame → source coordinates (the source is fitted inside the frame).
         val strokes = removeStrokes.map { s -> floatArrayOf((s[0] - (1f - dispW) / 2f) / dispW, (s[1] - (1f - dispH) / 2f) / dispH, s[2] / dispH) }
-        val anchorUs = c.sourceUsAt((positionMs - p.clipStartMs(i)).coerceIn(0L, c.lengthMs))
+        val anchorUs = c.sourceUsAt((positionMs - p.clipStartMs(i)).safeIn(0L, c.lengthMs))
         fillBusy = "Preparing…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 var track: com.cineforge.app.engine.BoxTrack? = null
@@ -5369,7 +5415,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 fillTransformer = null
                 if (!ok) { out.delete(); message = "AI fill didn't finish (see the crash log)."; return@launch }
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 val len = c.endMs - c.startMs
                 val shift = c.startMs * 1000L
                 commit(cur.mapClip(c.id) { cl ->
@@ -5403,6 +5449,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (player.playWhenReady) player.pause()
         val (ow, oh) = E.outSize(c.width, c.height, k); val lenUs = (c.endMs - c.startMs) * 1000L; val every = if (fine) 3 else 8
         upscaleStop = false; upscaleBusy = "Preparing…"; val began = System.currentTimeMillis()
+        val filmId = project?.id
         upscaleJob = viewModelScope.launch {
             val out = File(File(ctx.filesDir, "ai").also { it.mkdirs() }, "up_${System.currentTimeMillis()}.mp4")
             try {
@@ -5421,7 +5468,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     if (upscaleStop || x.errorCode != ExportException.ERROR_CODE_ENCODER_INIT_FAILED && x.errorCode != ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) throw x
                     CrashLog.error("upscale-hevc", x); com.cineforge.app.engine.Bake.render(ctx, comp, out, rate, intra = false, h264 = true) {}
                 }
-                val cur = project ?: return@launch; val len = c.endMs - c.startMs; val shift = c.startMs * 1000L
+                val cur = still(filmId) ?: return@launch; val len = c.endMs - c.startMs; val shift = c.startMs * 1000L
                 commit(cur.mapClip(c.id) { cl -> cl.copy(uri = Uri.fromFile(out).toString(), name = cl.name + " (AI 4K)", startMs = 0L, endMs = len, sourceDurationMs = len, width = ow, height = oh, colorTransfer = 0, stab = null, maskTracks = emptyList(),
                     keyframes = cl.keyframes.map { tr -> tr.copy(keys = tr.keys.map { kf -> kf.copy(tUs = (kf.tUs - shift).coerceAtLeast(0L)) }) }) })
                 project?.clips?.firstOrNull { it.id == c.id }?.let { n -> loadThumbs(n); if (com.cineforge.app.engine.Proxies.recommended(n)) queueProxies(listOf(n)) }
@@ -5752,6 +5799,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val ref = p.clips.firstOrNull { it.id == refId } ?: return
         if (ref.isImage) { message = "Pick a video clip as the reference."; return }
         matchBusy = "Reading the reference…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val rs = withContext(Dispatchers.IO) { com.cineforge.app.engine.ColorMatch.stats(ctx, ref) }
@@ -5762,7 +5810,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     matchBusy = "Matching ${i + 1}/${others.size}…"
                     if (!cache.containsKey(c.uri + c.startMs)) cache[c.uri + c.startMs] = withContext(Dispatchers.IO) { com.cineforge.app.engine.ColorMatch.stats(ctx, c) }
                 }
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 commit(cur.copy(clips = cur.clips.map { c ->
                     when {
                         c.id == ref.id -> c.copy(match = null)
@@ -5817,8 +5865,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 beatMarks = marks
                 var start = 0L
                 var changed = 0
-                val clips = p.clips.mapIndexed { i, c ->
-                    if (i == p.clips.lastIndex || c.hasRamp) { start += c.lengthMs; return@mapIndexed c }
+                val now = still(p.id) ?: return@launch
+                val clips = now.clips.mapIndexed { i, c ->
+                    if (i == now.clips.lastIndex || c.hasRamp) { start += c.lengthMs; return@mapIndexed c }
                     val maxLen = if (c.isImage) 20_000L else ((c.sourceDurationMs - c.startMs) / c.speed).toLong()
                     val want = start + c.lengthMs
                     val cut = grid.filter { it > start + 600 && it <= start + maxLen }.minByOrNull { kotlin.math.abs(it - want) }
@@ -5829,7 +5878,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     start += nc.lengthMs
                     nc
                 }
-                commit(p.copy(clips = clips))
+                commit(now.copy(clips = clips))
                 message = "Cut to the beat: ${changed} cut${if (changed == 1) "" else "s"} moved onto the beat (${b.bpm.toInt()} BPM, every ${every} beat${if (every > 1) "s" else ""})."
             } finally {
                 beatBusy = false
@@ -6095,9 +6144,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val p = project ?: return
         val c = p.clips.firstOrNull { playheadInside(it) } ?: return
         val start = p.startMsOf(c.id) ?: return
-        val local = (positionMs - start).coerceIn(0L, c.lengthMs)
-        val t0 = c.sourceUsAt((local - durationMs / 2).coerceIn(0L, c.lengthMs))
-        val t1 = c.sourceUsAt((local + durationMs / 2).coerceIn(0L, c.lengthMs))
+        val local = (positionMs - start).safeIn(0L, c.lengthMs)
+        val t0 = c.sourceUsAt((local - durationMs / 2).safeIn(0L, c.lengthMs))
+        val t1 = c.sourceUsAt((local + durationMs / 2).safeIn(0L, c.lengthMs))
         lastGradeUndoAt = 0L
         update(params.copy(masks = params.masks.filterNot { it.name == FOCUS_NAME_2 } + b))
         val ids = setOf(maskTrackId(a.id, "opacity"), maskTrackId(b.id, "opacity"))
@@ -6217,8 +6266,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setAudioTrim(id: String, start: Long, end: Long) = updateAudio(id) { a ->
-        val s = start.coerceIn(0L, a.sourceDurationMs - 100)
-        a.copy(startMs = s, endMs = end.coerceIn(s + 100, a.sourceDurationMs))
+        val s = start.safeIn(0L, a.sourceDurationMs - 100)
+        a.copy(startMs = s, endMs = end.safeIn(minOf(s + 100, a.sourceDurationMs), a.sourceDurationMs))
     }
 
     fun setAudioVolume(id: String, v: Float) = updateAudio(id) { it.copy(volume = v.coerceIn(0f, 1f)) }
@@ -6570,7 +6619,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // 8K stays 8-bit + dither (16-bit 8K frames are too big for the GPU memory).
         val deep = shortSide <= 2160
         fun film(mode: Int = hdrMode, fine: Boolean = deep) = CompositionFactory.build(playable(p), snapshot, shortSide, mode, deep = fine, rate = rate, fill = fill)
-        val comp = film() ?: return
+        val comp = film() ?: run { message = "There is nothing to export: the files of this film are no longer on your phone."; return }
         val fallback: (() -> Composition?)? = if (mixing) ({ message = "This phone couldn't mix HDR with the standard clips. Saving as standard video instead."; film(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL) }) else if (deep) ({ film(fine = false) }) else null
         val bitrate = estimatedBitrate()
         start(p) { runExport(p, comp, bitrate, h264, fallback, { film() }, fps = rate) }
@@ -6605,6 +6654,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         rebuild(positionMs)
     }
 
+    private var exportFile: File? = null
+
     private fun nextExport() {
         val j = pendingExports.removeFirstOrNull() ?: run { restorePreview(); return }
         exportQueue = exportQueue.drop(1)
@@ -6613,6 +6664,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun runExport(p: Project, comp: Composition, bitrate: Int, h264: Boolean, fallback: (() -> Composition?)? = null, again: (() -> Composition?)? = null, tries: Int = 0, fps: Float = 0f, audio: Boolean = false) {
         val out = File(ctx.cacheDir, "amarudu_${System.currentTimeMillis()}.${if (audio) "m4a" else "mp4"}")
+        exportFile = out
         val encoderFactory = DefaultEncoderFactory.Builder(ctx)
             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().apply { if (bitrate > 0) setBitrate(bitrate) }.build())
             // The encoder's default is 128 kb/s; music and effects need more.
@@ -6636,7 +6688,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         exportProgress = 100
                         savedUri = saved
                         ExportService.stop(ctx, saved != null)
-                        if (saved == null) message = "Export finished, but saving to your gallery failed."
+                        if (saved == null) message = if (noSpace()) NO_SPACE else "Export finished, but saving to your gallery failed."
                         nextExport()
                     }
                 }
@@ -6658,7 +6710,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     ExportService.stop(ctx, false)
                     CrashLog.log("export", exportException)
-                    message = "Export failed: ${exportException.errorCodeName}\n${exportException.message ?: ""}"
+                    message = if (noSpace()) NO_SPACE else "Export failed: ${exportException.errorCodeName}\n${exportException.message ?: ""}"
                     nextExport()
                 }
             })
@@ -6668,7 +6720,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         exportProgress = 0
         savedUri = null
         ExportService.start(ctx)
-        t.start(comp, out.absolutePath)
+        try { t.start(comp, out.absolutePath) } catch (e: Exception) {
+            CrashLog.log("export", e); transformer = null; exporting = false; out.delete()
+            ExportService.stop(ctx, false); message = "Export failed: ${e.message ?: e.javaClass.simpleName}"; nextExport(); return
+        }
         viewModelScope.launch {
             val ph = ProgressHolder()
             var lastNotified = -1
@@ -6695,11 +6750,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelExport() {
-        transformer?.cancel()
+        val t = transformer ?: return   // (already being saved: it is finished)
+        runCatching { t.cancel() }
         transformer = null
         exporting = false
+        exportFile?.delete(); exportFile = null
         ExportService.stop(ctx, false)
+        // The preview comes back, or the next film in the queue starts.
+        nextExport()
     }
+
+    private val NO_SPACE = "Your phone's storage is full. Free some space, then export again."
+    private fun noSpace() = runCatching { ctx.cacheDir.usableSpace < 150_000_000L }.getOrDefault(false)
 
     private fun saveToGallery(file: File, name: String): Uri? {
         val audio = file.name.endsWith(".m4a")
@@ -6712,15 +6774,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             put(MediaStore.Video.Media.RELATIVE_PATH, (if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) + "/" + BuildConfigInfo.APP_NAME)
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
+        var made: Uri? = null
         return try {
             val uri = resolver.insert(if (audio) MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
                 ?: return null
-            resolver.openOutputStream(uri)?.use { output -> file.inputStream().use { it.copyTo(output, 1 shl 20) } }
+            made = uri
+            (resolver.openOutputStream(uri) ?: error("no file")).use { output -> file.inputStream().use { it.copyTo(output, 1 shl 20) } }
             values.clear()
             values.put(MediaStore.Video.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
             uri
         } catch (e: Exception) {
+            CrashLog.log("export", e); made?.let { runCatching { resolver.delete(it, null, null) } }   // no half film in the gallery
             null
         } finally {
             file.delete()
@@ -6780,7 +6845,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val g = c.grade ?: inheritedGrade(c)
         if (g.rackAx < 0f || g.rackBx < 0f) { message = "Tap A and B on the picture first."; return }
         val p = project ?: return
-        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).safeIn(0L, c.lengthMs)
         if (c.lengthMs - local < 200L) { message = "Move the playhead earlier: the pull needs room before the clip ends."; return }
         val end = (local + durMs).coerceAtMost(c.lengthMs)
         setTracks(c, listOf(KeyTrack("rackT", listOf(Keyframe(c.sourceUsAt(local), 0f, Ease.SMOOTH), Keyframe(c.sourceUsAt(end), 1f, Ease.SMOOTH))))) { it }
@@ -6826,7 +6891,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (c.isImage) { message = "Put the playhead on a video clip."; return }
         val p = project ?: return
         val clipStart = p.startMsOf(c.id) ?: 0L
-        val local = (positionMs - clipStart).coerceIn(0L, c.lengthMs)
+        val local = (positionMs - clipStart).safeIn(0L, c.lengthMs)
         // The footage moment under the playhead, as a fraction of the clip's source (right even if the clip already had a ramp).
         val srcA = c.startMs * 1000.0; val srcB = c.sourceUsAt(c.lengthMs).toDouble()
         val target = ((c.sourceUsAt(local) - srcA) / (srcB - srcA).coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
@@ -6840,7 +6905,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // Where in the film the slow part must sit so that it lands on this moment of the footage.
         fun srcFrac(center: Double, u: Double): Double {
             val sl = com.cineforge.app.engine.TransitionPlanner.customCurve(curve(center))
-            val k = (u * sl.size).toInt().coerceIn(0, sl.size)
+            val k = (u * sl.size).toInt().safeIn(0, sl.size)
             return sl.take(k).sum() / sl.sum()
         }
         var lo = 0.0; var hi = 1.0
@@ -6852,8 +6917,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val g = if (green) g0.copy(temperature = (g0.temperature - 0.12f).coerceAtLeast(-1f), tint = (g0.tint - 0.25f).coerceAtLeast(-1f),
             saturation = (g0.saturation - 0.2f).coerceAtLeast(-1f), contrast = (g0.contrast + 0.15f).coerceAtMost(1f)) else g0
         val nc = c.copy(rampCurve = pts, rampPreset = 0, smoothSlowMo = true, grade = if (green || c.grade != null) g else c.grade)
+        val filmId = project?.id
         viewModelScope.launch {
-            var np = (project ?: return@launch).mapClip(c.id) { nc }
+            var np = (still(filmId) ?: return@launch).mapClip(c.id) { nc }
             val slowStart = clipStart + ((center - half) * c.lengthMs).toLong()
             val slowEnd = clipStart + ((center + half) * c.lengthMs).toLong()
             np = sfxAt(com.cineforge.app.engine.TrailerSounds.Kind.WHOOSH, slowStart - 500, 0.7f, np)
@@ -6874,8 +6940,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (g.lightning <= 0.001f) { message = "Turn up Lightning first."; return }
         val from = c?.let { p.startMsOf(it.id) } ?: 0L
         val to = c?.let { from + it.lengthMs } ?: p.totalMs()
+        val filmId = project?.id
         viewModelScope.launch {
-            var np = project ?: return@launch
+            var np = still(filmId) ?: return@launch
             np = np.copy(audio = np.audio.filterNot { it.name == "Thunder" && it.offsetMs in from until to })
             var k = (from / 1000f / com.cineforge.app.engine.Lightning.period(g.lightning)).toInt() - 1
             var added = 0
@@ -6953,8 +7020,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val strokes = removeStrokes.toList()
         val fa = frameAspect(p)
         val clipStart = p.clipStartMs(i)
-        val local = (positionMs - clipStart).coerceIn(0L, c.lengthMs)
+        val local = (positionMs - clipStart).safeIn(0L, c.lengthMs)
         shotBusy = "Making the cinemagraph…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val (f, w, h) = withContext(Dispatchers.Default) {
@@ -6976,7 +7044,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         Triple(file, w, h)
                     } finally { runCatching { r.release() } }
                 }
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 val layer = TimelineOps.freeLayer(cur, clipStart, c.lengthMs)
                 val still = VideoClip(uri = Uri.fromFile(f).toString(), name = "Cinemagraph", sourceDurationMs = com.cineforge.app.model.MediaProbe.IMAGE_MAX_MS,
                     startMs = 0L, endMs = c.lengthMs, width = w, height = h, isImage = true, hasAudio = false, transform = c.transform)
@@ -7006,6 +7074,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val fa = frameAspect(p)
         val clipStart = p.clipStartMs(i)
         shotBusy = "Making the twin shot…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val f = withContext(Dispatchers.Default) {
@@ -7026,7 +7095,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     bmp.recycle(); file
                 }
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 val len = minOf(a.lengthMs, b.lengthMs)
                 val layer = TimelineOps.freeLayer(cur, clipStart, len)
                 val take2 = b.copy(endMs = b.startMs + (len * b.speed).toLong(), volume = 0f)
@@ -7045,8 +7114,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun keyPulse(channel: String, pts: List<Pair<Long, Float>>, grade: (GradeParams) -> GradeParams, done: String, ease: Int = Ease.SMOOTH) {
         val c = shotClip() ?: return
         val p = project ?: return
-        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).coerceIn(0L, c.lengthMs)
-        val keys = pts.map { (dt, v) -> Keyframe(c.sourceUsAt((local + dt).coerceIn(0L, c.lengthMs)), v, ease) }.distinctBy { it.tUs }
+        val local = (positionMs - (p.startMsOf(c.id) ?: 0L)).safeIn(0L, c.lengthMs)
+        val keys = pts.map { (dt, v) -> Keyframe(c.sourceUsAt((local + dt).safeIn(0L, c.lengthMs)), v, ease) }.distinctBy { it.tUs }
         if (keys.size < 2) { message = "Move the playhead earlier: there's no room left in this clip."; return }
         val lo = keys.minOf { it.tUs }; val hi = keys.maxOf { it.tUs }
         val old = c.keyframes.firstOrNull { it.id == channel }?.keys?.filter { it.tUs < lo || it.tUs > hi } ?: emptyList()
@@ -7101,6 +7170,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (a == null && clip == null) { message = "Select a voice layer, or put the playhead on a clip with sound."; return }
         if (clip != null && (kotlin.math.abs(clip.speed - 1f) > 0.01f || clip.hasRamp)) { message = "Clean the sound of clips at normal speed (or extract it to a layer first)."; return }
         soundBusy = "Learning the noise…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val res = withContext(Dispatchers.Default) {
@@ -7112,7 +7182,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val f = soundFile("clean"); com.cineforge.app.engine.AudioLab.write(f, y); f to (y.size * 1000L / com.cineforge.app.engine.AudioLab.RATE)
                 }
                 val (f, len) = res
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 val uri = Uri.fromFile(f).toString()
                 val np = if (a != null) cur.copy(audio = cur.audio.map { if (it.id == a.id) it.copy(uri = uri, original = origTag(it), startMs = 0L, endMs = len, sourceDurationMs = len) else it })
                 else {
@@ -7186,6 +7256,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun master(targetLufs: Float, dialogueEq: Boolean) {
         val p = project ?: return
         soundBusy = "Measuring the mix…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val lufs = withContext(Dispatchers.Default) {
@@ -7211,7 +7282,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (lufs < -60) { message = "There's no sound to master."; return@launch }
                 val gain = (targetLufs - lufs.toFloat()).coerceIn(-15f, 15f)
-                commit((project ?: return@launch).copy(master = com.cineforge.app.model.MasterSettings(true, targetLufs, gain, -1f, dialogueEq, lufs.toFloat())))
+                commit((still(filmId) ?: return@launch).copy(master = com.cineforge.app.model.MasterSettings(true, targetLufs, gain, -1f, dialogueEq, lufs.toFloat())))
                 message = "Mix measured at ${"%.1f".format(lufs)} LUFS → mastered to ${"%.0f".format(targetLufs)} LUFS (${if (gain >= 0) "+" else ""}${"%.1f".format(gain)} dB), peaks held under -1 dB."
             } catch (e: Throwable) { CrashLog.error("master", e); message = "Couldn't measure: ${e.message ?: e.javaClass.simpleName}" }
             finally { soundBusy = null }
@@ -7234,12 +7305,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = p.clips.getOrNull(p.clipIndexAt(positionMs))?.takeIf { !it.isImage } ?: run { message = "Put the playhead on a video clip."; return }
         releasePreview()
         lapseBusy = "Making the time-lapse…"
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val f = com.cineforge.app.engine.Timelapse.bake(ctx, c, speed, blend, deflicker) { lapseBusy = "Making the time-lapse… $it%" } ?: error("export failed")
                 val info = withContext(Dispatchers.IO) { com.cineforge.app.model.MediaProbe.probe(ctx, Uri.fromFile(f)) }
                 val dur = info?.durationMs ?: ((c.endMs - c.startMs) / speed).toLong()
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 val nc = c.copy(uri = Uri.fromFile(f).toString(), name = "${c.name} ${speed.toInt()}×", sourceDurationMs = dur, startMs = 0L, endMs = dur,
                     speed = 1f, hasAudio = false, fps = 30f, rampCurve = null, rampPreset = 0, stab = null, keyframes = emptyList(), maskTracks = emptyList())
                 commit(cur.mapClip(c.id) { nc })
@@ -7281,8 +7353,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = p.clips.getOrNull(i)?.takeIf { !it.isImage } ?: run { message = "The title must sit over a video clip."; return }
         if (!plainTransform(c) || c.hasRamp) { message = "Tracking needs the clip under it without zoom, move, crop or speed ramp."; return }
         val clipStart = p.clipStartMs(i)
-        val fromLocal = (o.offsetMs - clipStart).coerceIn(0L, c.lengthMs)
-        val toLocal = (o.endMs - clipStart).coerceIn(0L, c.lengthMs)
+        val fromLocal = (o.offsetMs - clipStart).safeIn(0L, c.lengthMs)
+        val toLocal = (o.endMs - clipStart).safeIn(0L, c.lengthMs)
         // Where to look: the title's box in the frame (as placed), grown, or the whole frame.
         val region = if (wholeFrame) floatArrayOf(0.03f, 0.03f, 0.97f, 0.97f) else {
             val m = holder.mappingAt(o.id, (o.offsetMs + 10) * 1000L)
@@ -7302,6 +7374,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         trackCancel = false
         trackBusy = "Tracking the scene…"
         val fa = frameAspect(p)
+        val filmId = project?.id
         viewModelScope.launch {
             try {
                 val pl = withContext(Dispatchers.Default) {
@@ -7323,7 +7396,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     })
                 }
                 if (pl.times.size < 3) error("not enough of the scene to follow")
-                val cur = project ?: return@launch
+                val cur = still(filmId) ?: return@launch
                 commit(cur.copy(overlays = cur.overlays.map { if (it.id == o.id) it.copy(plane = pl) else it }))
                 message = "The title now sticks to the scene. If you move the clip or the title later, stick it again."
             } catch (e: com.cineforge.app.engine.PlaneTracker.Cancelled) { message = "Tracking cancelled." }

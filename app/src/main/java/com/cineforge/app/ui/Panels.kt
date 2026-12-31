@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -302,7 +303,7 @@ fun ValueSlider(
     if (mine) androidx.compose.runtime.SideEffect { Adjusting.show(label, valueText, (value - range.start) / span) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (mine) Adjusting.on = false } }
     val reset = {
-        onChange(def.coerceIn(range.start, range.endInclusive))
+        onChange(def.safeIn(range.start, range.endInclusive))
         onFinished?.invoke()
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -326,7 +327,7 @@ fun ValueSlider(
         var lastTapAt by remember { mutableLongStateOf(0L) }
         var lastTapX by remember { mutableFloatStateOf(-1000f) }
         Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
+            value = value.safeIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
             onValueChangeFinished = onFinished,
@@ -1188,7 +1189,7 @@ private fun RampGraph(clipId: String, committed: List<Float>, onCommit: (List<Fl
             val steps = 64
             for (k in 0..steps) {
                 val x = k / steps.toFloat()
-                val v = curve[(x * curve.size).toInt().coerceIn(0, curve.size - 1)].toFloat()
+                val v = curve[(x * curve.size).toInt().safeIn(0, curve.size - 1)].toFloat()
                 val px = pad + w * x; val py = yOf(v, h)
                 if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
             }

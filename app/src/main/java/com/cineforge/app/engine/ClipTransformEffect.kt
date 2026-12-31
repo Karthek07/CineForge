@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.opengl.GLES20
 import androidx.annotation.OptIn
@@ -134,9 +135,9 @@ class TransformMapping(
             if (kotlin.math.abs(n) > 1e-12) h = DoubleArray(9) { h[it] / n }
             val crop = if (edit) floatArrayOf(-1e7f, -1e7f, 1e7f, 1e7f) else {
                 val l = tt.cropL.coerceIn(0f, 0.95f)
-                val r = tt.cropR.coerceIn(0f, 0.95f - l)
+                val r = tt.cropR.safeIn(0f, 0.95f - l)
                 val tp = tt.cropT.coerceIn(0f, 0.95f)
-                val bt = tt.cropB.coerceIn(0f, 0.95f - tp)
+                val bt = tt.cropB.safeIn(0f, 0.95f - tp)
                 floatArrayOf(l * picW, tp * picH, picW * (1f - r), picH * (1f - bt))
             }
             return TransformMapping(h, pic, crop, g, picW, picH)

@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,7 +81,7 @@ fun TransitionPanel(vm: EditorViewModel, clipId: String) {
                     val next = if (t == type) base else base.copy(
                         type = t.id,
                         durationMs = t.defaultMs,
-                        direction = base.direction.coerceIn(0, (t.variants.size - 1).coerceAtLeast(0)),
+                        direction = base.direction.safeIn(0, (t.variants.size - 1).coerceAtLeast(0)),
                     )
                     vm.setTransition(clipId, next, preview = true)
                 }
@@ -116,7 +117,7 @@ private fun SoundOfCut(vm: EditorViewModel, clipId: String) {
         fontSize = 11.sp, color = Dim, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp))
     if (mode > 0) {
         val max = com.cineforge.app.model.TimelineOps.cutSoundMax(p, clipId, mode).coerceIn(200L, 4000L).toFloat()
-        ValueSlider(if (mode == 1) "How early" else "How long", "%.1f s".format(x / 1000f), x.coerceIn(100f, max), 100f..max, onFinished = { vm.setCutSound(clipId, mode, x.toLong()) }) { x = it }
+        ValueSlider(if (mode == 1) "How early" else "How long", "%.1f s".format(x / 1000f), x.safeIn(100f, max), 100f..max, onFinished = { vm.setCutSound(clipId, mode, x.toLong()) }) { x = it }
     }
 }
 

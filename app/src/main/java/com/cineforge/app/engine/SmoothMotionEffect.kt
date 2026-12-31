@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.opengl.GLES20
 import androidx.annotation.OptIn
@@ -187,7 +188,7 @@ private class SmoothMotionProgram(private val useHdr: Boolean, private val facto
                 f10 = (f10?.takeIf { it.size == n } ?: FloatArray(n)).also { b.get(0, 0, it) }
                 a.release(); b.release()
                 // Enough in-betweens to reach ~60 fps for this gap (none where a ramp runs fast).
-                steps = kotlin.math.ceil(gap / 16_667.0).toInt().coerceIn(1, factor)
+                steps = kotlin.math.ceil(gap / 16_667.0).toInt().safeIn(1, factor)
                 for (j in 1 until steps) pending.add(j)
             } catch (e: Exception) {
                 // Motion estimation failed on this clip: keep playing without in-between frames.

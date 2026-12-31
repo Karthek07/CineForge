@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import android.graphics.Paint
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
@@ -186,13 +187,13 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
         val nowPx by rememberUpdatedState(px)
         val nowTotal by rememberUpdatedState(total)
         LaunchedEffect(constraints.maxWidth) { vm.tlFit = {
-            val t = max(500L, vm.project?.totalMs() ?: 0L); val here = vm.positionMs.coerceIn(0L, t); val h = constraints.maxWidth / dp / 2
+            val t = max(500L, vm.project?.totalMs() ?: 0L); val here = vm.positionMs.safeIn(0L, t); val h = constraints.maxWidth / dp / 2
             min((h - HEAD_W.value - 10f) / max(1L, here), (h - 14f) / max(1L, t - here)).times(1000f / 64f).coerceIn(0.02f, 24f)
         } }
 
         val scroll = rememberScrollableState { d ->
             val was = at
-            at = (at - d / nowPx).coerceIn(0.0, nowTotal.toDouble())
+            at = (at - d / nowPx).safeIn(0.0, nowTotal.toDouble())
             vm.seek(at.toLong())
             ((was - at) * nowPx).toFloat()
         }
@@ -210,7 +211,7 @@ fun Timeline(vm: EditorViewModel, onAddClip: () -> Unit, onAddAudio: () -> Unit,
                 // 60 times a second is smooth; more only takes drawing power away from the video.
                 if (scroll.isScrollInProgress || editing || t - drawn < 14_000_000L) continue
                 drawn = t
-                at = vm.player.currentPosition.toDouble().coerceIn(0.0, nowTotal.toDouble())
+                at = vm.player.currentPosition.toDouble().safeIn(0.0, nowTotal.toDouble())
             }
         }
         LaunchedEffect(Unit) {
@@ -389,7 +390,7 @@ private suspend fun PointerInputScope.touches(
             val gone = c.position.y < s.lineTop(sound.id) - 26 * s.dp || c.position.y > s.lineTop(sound.id) + h + 26 * s.dp
             var db = lineDb((lineY(first.db) + dd.y / h).coerceIn(0f, 0.94f)).coerceIn(VolPoint.MIN_DB, VolPoint.MAX_DB)
             if (abs(db) < 0.7f) { if (db != 0f) db = 0f }
-            val t = if (lo <= hi) (first.t + (dd.x / s.px).toLong()).coerceIn(lo, hi) else first.t
+            val t = if (lo <= hi) (first.t + (dd.x / s.px).toLong()).safeIn(lo, hi) else first.t
             val env = if (gone) sound.env.filterIndexed { i, _ -> i != grip } else sound.env.mapIndexed { i, q -> if (i == grip) VolPoint(t, db) else q }
             out = base.copy(audio = base.audio.map { if (it.id == sound.id) it.copy(env = env) else it })
             vm.draft = out
@@ -453,7 +454,7 @@ private suspend fun PointerInputScope.touches(
             frames(vm, out, hit, mode, left)
         }
         setEditing(false); setSnap(null); setBubble(null)
-        if (started) { vm.endTrim(); vm.applyEdit(out, at().toLong().coerceIn(0L, max(0L, out.totalMs() - 1))) }
+        if (started) { vm.endTrim(); vm.applyEdit(out, at().toLong().safeIn(0L, max(0L, out.totalMs() - 1))) }
         vm.draft = null
         return@awaitEachGesture
     }
@@ -491,7 +492,7 @@ private suspend fun PointerInputScope.touches(
         }
         val w = size.width; val zone = 56f * s.dp
         val push = if (pos.x > w - zone) (pos.x - w + zone) / zone else if (pos.x < HEAD_W.toPx() + zone * 0.6f) (pos.x - HEAD_W.toPx() - zone * 0.6f) / zone else 0f
-        if (push != 0f) setAt((at() + push.coerceIn(-1f, 1f) * 11f * s.dp / s.px).coerceIn(0.0, base.totalMs().toDouble()))
+        if (push != 0f) setAt((at() + push.coerceIn(-1f, 1f) * 11f * s.dp / s.px).safeIn(0.0, base.totalMs().toDouble()))
         var t = s.ms(pos.x, at()) - grab
         var snapped: Long? = null
         if (hit.kind != VIDEO || !base.magnetic) TimelineOps.snap(listOf(t, t + hit.len), pts, reach)?.let { t += it.first; snapped = it.second }
@@ -532,7 +533,7 @@ private suspend fun PointerInputScope.touches(
         OVER -> TimelineOps.moveOverlay(base, hit.id, r.at, r.track)
         else -> TimelineOps.moveAudio(base, hit.id, r.at, r.track)
     }
-    vm.applyEdit(next, at().toLong().coerceIn(0L, max(0L, next.totalMs() - 1)))
+    vm.applyEdit(next, at().toLong().safeIn(0L, max(0L, next.totalMs() - 1)))
 }
 
 private fun tapped(s: Touch, o: Offset, at: Double, onAdd: (Int) -> Unit) {
@@ -556,7 +557,7 @@ private fun tapped(s: Touch, o: Offset, at: Double, onAdd: (Int) -> Unit) {
         val a = s.p.audio.first { it.id == h.id }
         when (val g = s.line(a, o, at)) {
             null -> Unit
-            -1 -> { val t = (s.ms(o.x, at) - a.offsetMs + a.startMs).coerceIn(a.startMs, a.endMs)
+            -1 -> { val t = (s.ms(o.x, at) - a.offsetMs + a.startMs).safeIn(a.startMs, a.endMs)
                 vm.applyEdit(s.p.copy(audio = s.p.audio.map { if (it.id == a.id) it.copy(env = (it.env + VolPoint(t, a.dbAt(t))).sortedBy { q -> q.t }) else it })); return }
             else -> { check(g >= 0); return }
         }
@@ -746,7 +747,7 @@ private class Drawer(
                 val tx = zero + k * tile
                 if (tx + tile > l) {
                     val ms = (k + 0.5f) * tile / srcPx
-                    val img = if (c.isImage) fr[0] else fr[(ms / c.sourceDurationMs * fr.size).toInt().coerceIn(0, fr.lastIndex)]
+                    val img = if (c.isImage) fr[0] else fr[(ms / c.sourceDurationMs * fr.size).toInt().safeIn(0, fr.lastIndex)]
                     cover(img, tx, top, tile, ph)
                 }
                 k++
@@ -759,7 +760,7 @@ private class Drawer(
                 val step = 2.6f * dp; var q = max(l, x0); val gain = c.volume.coerceIn(0f, 1f)
                 while (q < min(r, x1)) {
                     val ms = c.startMs + (q - x0) / px * c.speed
-                    val v = peaks[(ms / 1000f * Waveform.PER_SECOND).toInt().coerceIn(0, peaks.lastIndex)] * gain
+                    val v = peaks[(ms / 1000f * Waveform.PER_SECOND).toInt().safeIn(0, peaks.lastIndex)] * gain
                     val b = (v * (waveH - 4 * dp)).coerceAtLeast(1f * dp)
                     drawLine(if (gain > 0f) Color(0xFFB4B4B4) else Color(0xFF444444), Offset(q, top + h - 1.5f * dp), Offset(q, top + h - 1.5f * dp - b), 1.5f * dp)
                     q += step
@@ -771,7 +772,7 @@ private class Drawer(
     private fun DrawScope.cover(img: ImageBitmap, x: Float, y: Float, w: Float, h: Float) {
         // Fills the tile, cropping what sticks out.
         val k = max(w / img.width, h / img.height)
-        val sw = (w / k).roundToInt().coerceIn(1, img.width); val sh = (h / k).roundToInt().coerceIn(1, img.height)
+        val sw = (w / k).roundToInt().safeIn(1, img.width); val sh = (h / k).roundToInt().safeIn(1, img.height)
         drawImage(img, IntOffset((img.width - sw) / 2, (img.height - sh) / 2), IntSize(sw, sh), IntOffset(x.toInt(), y.toInt()), IntSize(w.toInt() + 1, h.toInt() + 1), filterQuality = FilterQuality.Low)
     }
 
@@ -787,9 +788,9 @@ private class Drawer(
         val step = 2.8f * dp; var q = max(l, x0) + 2f
         while (q < min(r, x1)) {
             val ms = a.startMs + (q - x0) / px
-            val v = (if (peaks != null && peaks.isNotEmpty()) peaks[(ms / 1000f * Waveform.PER_SECOND).toInt().coerceIn(0, peaks.lastIndex)] else 0.12f) *
+            val v = (if (peaks != null && peaks.isNotEmpty()) peaks[(ms / 1000f * Waveform.PER_SECOND).toInt().safeIn(0, peaks.lastIndex)] else 0.12f) *
                 (if (a.env.isEmpty()) 1f else Math.pow(10.0, a.dbAt(ms.toLong()) / 20.0).toFloat().coerceAtMost(1.6f))
-            val b = (v * a.volume.coerceIn(0f, 1f) * h * 0.82f).coerceIn(1.5f * dp, h)
+            val b = (v * a.volume.coerceIn(0f, 1f) * h * 0.82f).safeIn(1.5f * dp, h)
             drawLine(ink, Offset(q, top + (h - b) / 2), Offset(q, top + (h + b) / 2), 1.5f * dp)
             q += step
         }
@@ -855,7 +856,7 @@ private class Drawer(
     fun bubble(ms: Long, s: String) = with(d) {
         paint.textSize = 11.5f * dp; paint.isFakeBoldText = true
         val bw = paint.measureText(s) + 16 * dp
-        val bx = (x(ms) - bw / 2).coerceIn(HEAD_W.toPx() + 2 * dp, w - bw - 4 * dp)
+        val bx = (x(ms) - bw / 2).safeIn(HEAD_W.toPx() + 2 * dp, w - bw - 4 * dp)
         drawRoundRect(White, Offset(bx, 1 * dp), Size(bw, 20 * dp), CornerRadius(10 * dp))
         paint.color = android.graphics.Color.BLACK
         drawIntoCanvas { it.nativeCanvas.drawText(s, bx + 8 * dp, 15 * dp, paint) }

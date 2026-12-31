@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.graphics.Bitmap
 import android.opengl.GLES20
@@ -79,8 +80,8 @@ private class InpaintProgram(
             val hwN = (bx1 - bx0) / 2f * k; val hhN = (by1 - by0) / 2f * k
             // Region of interest: the painted area with generous context around it (MI-GAN needs it).
             val ctxPx = max(max(hwN * w, hhN * h) * 1.4f, min(w, h) * 0.12f)
-            val rx0 = ((cxs * w) - hwN * w - ctxPx).roundToInt().coerceIn(0, w - 2); val rx1 = ((cxs * w) + hwN * w + ctxPx).roundToInt().coerceIn(rx0 + 2, w)
-            val ry0 = ((cys * h) - hhN * h - ctxPx).roundToInt().coerceIn(0, h - 2); val ry1 = ((cys * h) + hhN * h + ctxPx).roundToInt().coerceIn(ry0 + 2, h)
+            val rx0 = ((cxs * w) - hwN * w - ctxPx).roundToInt().safeIn(0, w - 2); val rx1 = ((cxs * w) + hwN * w + ctxPx).roundToInt().safeIn(rx0 + 2, w)
+            val ry0 = ((cys * h) - hhN * h - ctxPx).roundToInt().safeIn(0, h - 2); val ry1 = ((cys * h) + hhN * h + ctxPx).roundToInt().safeIn(ry0 + 2, h)
             val nw = rx1 - rx0; val nh = ry1 - ry0
             if (roiTex == 0 || nw != rw || nh != rh) {
                 if (roiTex != 0) { GlUtil.deleteFbo(roiFbo); GlUtil.deleteTexture(roiTex) }

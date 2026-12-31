@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import com.cineforge.app.model.Script
 import com.cineforge.app.model.Word
@@ -27,7 +28,7 @@ object Speech {
         cached(ctx, uri, from, to, lang)?.let { w -> return w.filter { it.b > from && it.a < to } }
         val segs = Captions.transcribe(ctx, uri, from, to, lang, progress)
         val env = loudness(ctx, uri)
-        val i0 = (from / Script.STEP).toInt().coerceIn(0, env.size); val i1 = (to / Script.STEP).toInt().coerceIn(i0, env.size)
+        val i0 = (from / Script.STEP).toInt().safeIn(0, env.size); val i1 = (to / Script.STEP).toInt().safeIn(i0, env.size)
         val floor = Script.floorOf(env.copyOfRange(i0, i1))
         val out = segs.sortedBy { it.startMs }.flatMap { Script.place(it.text, it.startMs, min(it.endMs, to), env, floor) }
         val f = file(ctx, uri, lang)

@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -272,7 +273,7 @@ fun MasksPanel(vm: EditorViewModel) {
         // One slider + parameter chips
         val defs = MASK_PARAMS.filter { it.only == null || sel.kind in it.only }
         var idx by remember { mutableIntStateOf(0) }
-        val def = defs[idx.coerceIn(0, defs.lastIndex)]
+        val def = defs[idx.safeIn(0, defs.lastIndex)]
         val label = if (def.label == "Feather" && sel.kind == MaskType.LUMA) "Softness" else def.label
         val field = MASK_PARAM_FIELDS[def.label]
         ValueSlider(
@@ -692,7 +693,7 @@ private fun CurveEditor(vm: EditorViewModel, ch: Int, curves: CurveSet, modifier
                         val isEnd = idx == 0 || idx == pts.lastIndex
                         val lo = if (idx == 0) 0f else pts[idx - 1].first + 0.01f
                         val hi = if (idx == pts.lastIndex) 1f else pts[idx + 1].first - 0.01f
-                        pts[idx] = v.x.coerceIn(lo, hi) to v.y.coerceIn(0f, 1f)
+                        pts[idx] = v.x.safeIn(lo, hi) to v.y.coerceIn(0f, 1f)
                         // Drag a middle point off the top or bottom to remove it.
                         removing = !isEnd && (v.y < -0.15f || v.y > 1.15f)
                         commit(if (removing) pts.filterIndexed { i, _ -> i != idx } else pts)

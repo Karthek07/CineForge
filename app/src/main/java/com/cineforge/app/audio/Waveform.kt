@@ -1,5 +1,6 @@
 package com.cineforge.app.audio
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -60,7 +61,7 @@ object Waveform {
             val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
             val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
-            val bucketCount = ((durationUs / 1_000_000.0) * PER_SECOND).toInt().coerceIn(1, 20 * 60 * PER_SECOND)
+            val bucketCount = ((durationUs / 1_000_000.0) * PER_SECOND).toInt().safeIn(1, 20 * 60 * PER_SECOND)
             val peaks = FloatArray(bucketCount)
             val samplesPerBucket = max(1, sampleRate / PER_SECOND)
 

@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.graphics.Bitmap
 import org.opencv.android.OpenCVLoader
@@ -197,7 +198,7 @@ object Select {
         peaks(hint, 0.6f, 4)
         val acc = FloatArray(w * h); val accS = FloatArray(sw * sh)
         for (p in pts) {
-            val gi = (p[1] * sh).toInt().coerceIn(0, sh - 1) * sw + (p[0] * sw).toInt().coerceIn(0, sw - 1)
+            val gi = (p[1] * sh).toInt().safeIn(0, sh - 1) * sw + (p[0] * sw).toInt().safeIn(0, sw - 1)
             if (accS[gi] > 0.5f) continue
             val m = Sam.mask(ctx, e, null, p, w, h)
             val s = AiMasks.resize(AiMasks.Coverage(w, h, m), sw, sh).v

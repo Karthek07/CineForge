@@ -2,6 +2,7 @@
 
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.graphics.Bitmap
 import android.opengl.GLES20
 import androidx.media3.common.util.GlProgram
@@ -48,7 +49,7 @@ internal class PlaceFx(private val hdr: Boolean) {
         repeat(2) {
             for (dir in 0..1) { val o = FloatArray(s.size); val src = s
                 for (y in 0 until h) for (x in 0 until w) for (c in 0 until ch) { var v = 0f
-                    for (d in -r..r) { val xx = if (dir == 0) (x + d).coerceIn(0, w - 1) else x; val yy = if (dir == 1) (y + d).coerceIn(0, h - 1) else y; v += src[(yy * w + xx) * ch + c] }
+                    for (d in -r..r) { val xx = if (dir == 0) (x + d).safeIn(0, w - 1) else x; val yy = if (dir == 1) (y + d).safeIn(0, h - 1) else y; v += src[(yy * w + xx) * ch + c] }
                     o[(y * w + x) * ch + c] = v / (2 * r + 1) }
                 s = o }
         }
@@ -59,7 +60,7 @@ internal class PlaceFx(private val hdr: Boolean) {
     private fun feet(m: FloatArray, n: Int): FloatArray {
         val k = 96; val low = FloatArray(k)
         for (x in 0 until k) { val sx = (x + 0.5f) * n / k; for (y in k - 1 downTo 0) if (m[((y + 0.5f) * n / k).toInt() * n + sx.toInt()] > 0.5f) { low[x] = (y + 1f) / k; break } }
-        val wide = FloatArray(k) { x -> var v = 0f; for (d in -4..4) v = max(v, low[(x + d).coerceIn(0, k - 1)]); v }
+        val wide = FloatArray(k) { x -> var v = 0f; for (d in -4..4) v = max(v, low[(x + d).safeIn(0, k - 1)]); v }
         if (wide.all { it == 0f }) return FloatArray(k) { 1f }
         val out = FloatArray(k)
         for (x in 0 until k) { if (wide[x] > 0f) { out[x] = wide[x]; continue }

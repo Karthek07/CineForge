@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import com.cineforge.app.BuildConfigInfo
 import android.Manifest
 import android.content.Intent
@@ -301,7 +302,7 @@ private fun Steps(names: List<String>, at: Int, set: (Int) -> Unit) {
         val ps = ms.map { it.measure(androidx.compose.ui.unit.Constraints()) }
         val k = 9.dp.toPx(); val w = c.maxWidth
         layout(w, ps.maxOf { it.height }) {
-            ps.forEachIndexed { i, p -> p.place((k + i * (w - 2 * k) / (n - 1) - p.width / 2f).toInt().coerceIn(0, (w - p.width).coerceAtLeast(0)), 0) }
+            ps.forEachIndexed { i, p -> p.place((k + i * (w - 2 * k) / (n - 1) - p.width / 2f).toInt().safeIn(0, (w - p.width).coerceAtLeast(0)), 0) }
         }
     }
 }

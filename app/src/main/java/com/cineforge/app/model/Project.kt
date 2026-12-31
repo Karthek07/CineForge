@@ -1,5 +1,6 @@
 package com.cineforge.app.model
 
+import com.cineforge.app.safeIn
 import com.cineforge.app.engine.ClipTransform
 import com.cineforge.app.engine.GradeParams
 import com.cineforge.app.engine.KeyTrack
@@ -68,7 +69,7 @@ data class VideoClip(
     val hasRamp: Boolean get() = !isImage && (rampPreset > 0 || rampCurve != null)
 
     fun sourceUsAt(localMs: Long): Long =
-        startMs * 1000L + (localMs.coerceIn(0L, lengthMs) * 1000.0 * (if (isImage) 1f else speed)).toLong()
+        startMs * 1000L + (localMs.safeIn(0L, lengthMs) * 1000.0 * (if (isImage) 1f else speed)).toLong()
 
     /** Timeline position inside this clip (ms) of source time [srcUs]. */
     fun localMsOf(srcUs: Long): Long =

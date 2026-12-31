@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.net.Uri
 import kotlinx.serialization.Serializable
@@ -295,10 +296,10 @@ object SubjectTracker {
         }
         fun initRect(f: Mat): Rect {
             val fw = f.cols(); val fh = f.rows()
-            val rw = (w * fw).roundToInt().coerceIn(8, fw)
-            val rh = (h * fh).roundToInt().coerceIn(8, fh)
-            val x = ((cx * fw) - rw / 2f).roundToInt().coerceIn(0, fw - rw)
-            val y = ((cy * fh) - rh / 2f).roundToInt().coerceIn(0, fh - rh)
+            val rw = (w * fw).roundToInt().safeIn(8, fw)
+            val rh = (h * fh).roundToInt().safeIn(8, fh)
+            val x = ((cx * fw) - rw / 2f).roundToInt().safeIn(0, fw - rw)
+            val y = ((cy * fh) - rh / 2f).roundToInt().safeIn(0, fh - rh)
             return Rect(x, y, rw, rh)
         }
 

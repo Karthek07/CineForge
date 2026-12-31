@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.graphics.Bitmap
 import java.io.File
@@ -19,7 +20,7 @@ object Backdrops {
     fun make(ctx: Context, kind: Int, aspect: Float): File {
         val f = File(File(ctx.filesDir, "backdrops").apply { mkdirs() }, "b_${kind}_${(aspect * 100).roundToInt()}.png")
         if (f.length() > 1000) return f
-        val (hi, lo, fl) = COL[kind.coerceIn(0, COL.lastIndex)]
+        val (hi, lo, fl) = COL[kind.safeIn(0, COL.lastIndex)]
         val w = if (aspect >= 1f) 2560 else (2560 * aspect).roundToInt(); val h = if (aspect >= 1f) (2560 / aspect).roundToInt() else 2560
         val rnd = java.util.Random(7); val row = IntArray(w); val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         for (y in 0 until h) {

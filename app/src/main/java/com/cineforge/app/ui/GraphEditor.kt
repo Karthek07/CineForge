@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -139,7 +140,7 @@ fun ColumnScope.GraphEditor(vm: EditorViewModel, c: VideoClip, lanes: List<KeyTr
             for (k in 1..3) { val y = h * k / 4; drawLine(Color(0x1FFFFFFF), Offset(0f, y), Offset(w, y), 1f) }
             for (k in 1..7) { val x = w * k / 8; drawLine(Color(0x14FFFFFF), Offset(x, 0f), Offset(x, h), 1f) }
             // Playhead
-            val ph = c.sourceUsAt((vm.positionMs - clipStart).coerceIn(0L, c.lengthMs))
+            val ph = c.sourceUsAt((vm.positionMs - clipStart).safeIn(0L, c.lengthMs))
             val phx = (ph - t0).toFloat() / (t1 - t0) * w
             drawLine(Color(0x88FFFFFF), Offset(phx, 0f), Offset(phx, h), 1.5f)
             // The value curve exactly as it plays

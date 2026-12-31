@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.graphics.ImageFormat
 import android.media.MediaCodec
@@ -339,7 +340,7 @@ object StabSmoother {
             }
             if (!violated) break
         }
-        for (i in 0 until n) p[i] = p[i].coerceIn(c[i] - bound, c[i] + bound)
+        for (i in 0 until n) p[i] = p[i].safeIn(c[i] - bound, c[i] + bound)
         return p
     }
 

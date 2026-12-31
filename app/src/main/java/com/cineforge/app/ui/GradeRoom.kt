@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -204,7 +205,7 @@ private fun ZonesTab(vm: EditorViewModel) {
                     val e = awaitPointerEvent(); val ch = e.changes.firstOrNull { it.id == down.id } ?: break
                     if (!ch.pressed) break
                     ch.consume(); far += (ch.position - was).getDistance()
-                    if (far > 4.dp.toPx()) { v = (v - (ch.position.y - was.y) / size.height * 2 * top).coerceIn(-top, top); vm.update(vm.params.copy(zoneExp = put(now, i, if (kotlin.math.abs(v) < 0.04f) 0f else v))) }
+                    if (far > 4.dp.toPx()) { v = (v - (ch.position.y - was.y) / size.height * 2 * top).safeIn(-top, top); vm.update(vm.params.copy(zoneExp = put(now, i, if (kotlin.math.abs(v) < 0.04f) 0f else v))) }
                     was = ch.position
                 }
             }

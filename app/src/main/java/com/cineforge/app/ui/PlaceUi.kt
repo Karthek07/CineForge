@@ -1,5 +1,6 @@
 package com.cineforge.app.ui
 
+import com.cineforge.app.safeIn
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -83,7 +84,7 @@ fun Photo3DPanel(vm: EditorViewModel) {
             NonePill(now == null) { if (now != null) vm.setCam3D(-1, 0f) }
             CAM3D_NAMES.forEachIndexed { i, n -> Pill(n, now?.move == i) { vm.setCam3D(i, amount) } }
         }
-        Small(vm.cam3dBusy ?: now?.let { CAM3D_NOTES[it.move.coerceIn(0, CAM3D_NOTES.lastIndex)] } ?: "AI finds how near everything is and paints what hides behind it. Then the camera really moves through the photo.", 10)
+        Small(vm.cam3dBusy ?: now?.let { CAM3D_NOTES[it.move.safeIn(0, CAM3D_NOTES.lastIndex)] } ?: "AI finds how near everything is and paints what hides behind it. Then the camera really moves through the photo.", 10)
         if (now != null) {
             ValueSlider("How far", "${(amount * 100).roundToInt()}", amount, 0.15f..1f, default = 0.6f) { amount = it }
             SwipeRow { if (kotlin.math.abs(amount - now.amount) > 0.01f) Pill("Use ${(amount * 100).roundToInt()}", true) { vm.setCam3D(now.move, amount) } }

@@ -1,5 +1,6 @@
 package com.cineforge.app.engine
 
+import com.cineforge.app.safeIn
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Gainmap
@@ -41,7 +42,7 @@ object UltraHdr {
             val spec = smooth(0.86f, 1f, mx)
             var s = 0.75f * hl + 0.35f * spec
             if (sky != null) {
-                val sv = sky.v[(y * sky.h / gh).coerceIn(0, sky.h - 1) * sky.w + (x * sky.w / gw).coerceIn(0, sky.w - 1)]
+                val sv = sky.v[(y * sky.h / gh).safeIn(0, sky.h - 1) * sky.w + (x * sky.w / gw).safeIn(0, sky.w - 1)]
                 s += sv * 0.45f * smooth(0.35f, 0.8f, l)
             }
             st[y * gw + x] = s.coerceIn(0f, 1f)
