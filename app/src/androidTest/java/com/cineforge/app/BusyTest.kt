@@ -53,6 +53,7 @@ class BusyTest {
             else { TestKit.log("OK (the old way failed here: ${e1 > 0})"); SmoothPreview.patient = true; SystemClock.sleep(6000); TestKit.log("OK it had started again by itself: ${plays()}"); froze("the old way") }
         }
         val e3 = errors(); assertTrue("busy", SmoothPreview.busy(7000)); SystemClock.sleep(100); TestKit.main { vm.closeProject() }; SystemClock.sleep(9500); assertEquals(0, errors() - e3); TestKit.log("OK closing while the chip is busy"); froze("closing")
+        CrashLog.error("player", IllegalStateException("made up by the test")); SystemClock.sleep(500)
         // The preview's own trouble is in the report, but the app does not claim that it closed.
         assertTrue(CrashLog.diagnostics(TestKit.ctx).contains("--- error.txt")); assertNull(CrashLog.pendingReport()); TestKit.log("OK no 'closed unexpectedly' for a preview that recovered")
         TestKit.main { CrashLog.send(act) }; SystemClock.sleep(2500)
