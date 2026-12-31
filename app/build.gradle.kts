@@ -8,7 +8,7 @@ val media3 = "1.11.1"
 
 // Login with approval: the Firebase values come from the GitHub secret FIREBASE_CONFIG (the text of google-services.json),
 // never from the repository. Without it the app has no login (device tests, local builds).
-val firebase: Map<String, String> = (System.getenv("FIREBASE_CONFIG") ?: "").trim().let { t ->
+val firebase: Map<String, String> = (System.getenv("AMARUDU_FIREBASE") ?: "").trim().let { t ->
     if (t.isEmpty()) return@let emptyMap()
     val j = groovy.json.JsonSlurper().parseText(t) as Map<*, *>
     val app = (j["client"] as List<*>).map { it as Map<*, *> }

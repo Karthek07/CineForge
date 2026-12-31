@@ -21,6 +21,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Login values (from the secret FIREBASE_CONFIG)
+        env:
+          AMARUDU_FIREBASE: ${{ secrets.FIREBASE_CONFIG }}
+        run: python3 tools/check_firebase.py
+
       - name: Fetch AI tracker model (OpenCV Zoo VitTrack, Apache-2.0)
         run: |
           mkdir -p app/src/main/assets/models
@@ -88,6 +93,7 @@ jobs:
       - name: Build release APK
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          AMARUDU_FIREBASE: ${{ secrets.FIREBASE_CONFIG }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
