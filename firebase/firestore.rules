@@ -1,0 +1,42 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function me() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function owner() {
+      return me() && request.auth.token.email.lower() == 'YOUR_GMAIL'.lower();
+    }
+
+    // Only the owner can look here: this is how the app knows it is you.
+    match /owner/{doc} {
+      allow get: if owner();
+    }
+
+    match /people/{uid} {
+      allow get: if owner() || (me() && request.auth.uid == uid);
+      allow list: if owner();
+
+      // A new person can only add themselves, and only as waiting.
+      allow create: if me() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'name', 'status', 'asked'])
+        && request.resource.data.keys().hasAll(['email', 'name', 'status', 'asked'])
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.asked == request.time;
+
+      // You approve or remove. Someone without access can ask again, once every 10 minutes.
+      allow update: if (owner()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['yes', 'no'])
+        || (me() && request.auth.uid == uid
+          && resource.data.status == 'no'
+          && request.resource.data.status == 'waiting'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'asked'])
+          && request.resource.data.asked == request.time
+          && request.time > resource.data.asked + duration.value(10, 'm'));
+    }
+  }
+}

@@ -6,6 +6,22 @@ plugins {
 
 val media3 = "1.11.1"
 
+// Login with approval: the Firebase values come from the GitHub secret FIREBASE_CONFIG (the text of google-services.json),
+// never from the repository. Without it the app has no login (device tests, local builds).
+val firebase: Map<String, String> = (System.getenv("FIREBASE_CONFIG") ?: "").trim().let { t ->
+    if (t.isEmpty()) return@let emptyMap()
+    val j = groovy.json.JsonSlurper().parseText(t) as Map<*, *>
+    val app = (j["client"] as List<*>).map { it as Map<*, *> }
+        .first { ((it["client_info"] as Map<*, *>)["android_client_info"] as Map<*, *>?)?.get("package_name") == "com.cineforge.app" }
+    val web = ((app["oauth_client"] as List<*>?).orEmpty() + ((((app["services"] as Map<*, *>?)?.get("appinvite_service") as Map<*, *>?)?.get("other_platform_oauth_client")) as List<*>?).orEmpty())
+        .map { it as Map<*, *> }.first { (it["client_type"] as Number).toInt() == 3 }
+    mapOf(
+        "project" to (j["project_info"] as Map<*, *>)["project_id"].toString(),
+        "key" to ((app["api_key"] as List<*>).first() as Map<*, *>)["current_key"].toString(),
+        "web" to web["client_id"].toString(),
+    )
+}
+
 android {
     namespace = "com.cineforge.app"
     compileSdk = 36
@@ -23,6 +39,7 @@ android {
             if (project.hasProperty("emu")) abiFilters += listOf("x86_64")
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        for (k in listOf("project", "key", "web")) buildConfigField("String", "ACCESS_${k.uppercase()}", "\"${firebase[k] ?: ""}\"")
     }
 
     signingConfigs {
@@ -60,7 +77,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 
     lint {
         abortOnError = false
@@ -75,6 +92,12 @@ android {
 }
 
 dependencies {
+    // The phone's own "Sign in with Google" sheet
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    testImplementation("junit:junit:4.13.2")
+
     // Google's video engine (playback, GPU effects, export)
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

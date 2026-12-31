@@ -9,3 +9,5 @@ local.properties
 # AI models are downloaded by CI
 app/src/main/assets/models/
 signing/
+firebase/test.rules
+firebase/*.log

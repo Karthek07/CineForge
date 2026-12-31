@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cineforge.app.BuildConfigInfo
 import com.cineforge.app.EditorViewModel
+import com.cineforge.app.access.Access
 import com.cineforge.app.model.Project
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -63,6 +64,7 @@ fun HomeScreen(vm: EditorViewModel) {
     var renaming by remember { mutableStateOf<Project?>(null) }
     var deleting by remember { mutableStateOf<Project?>(null) }
     var showGallery by remember { mutableStateOf(false) }
+    var showPeople by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
         if (uris.isNotEmpty()) vm.createProject(uris, aspect)
     }
@@ -102,6 +104,7 @@ fun HomeScreen(vm: EditorViewModel) {
                     Text(msg, fontSize = 12.sp, color = White, modifier = Modifier.padding(top = 10.dp).fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp)).background(PanelBg).clickable { vm.clearMessage() }.padding(12.dp))
                 }
+                RequestCard(Modifier.padding(top = 14.dp)) { showPeople = true }
                 Column(
                     Modifier.padding(top = 16.dp).fillMaxWidth().height(120.dp).clip(RoundedCornerShape(18.dp)).background(White)
                         .clickable(onClick = newProject),
@@ -183,7 +186,8 @@ fun HomeScreen(vm: EditorViewModel) {
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel", color = Muted) } },
         )
     }
-    if (showSettings) SettingsDialog(vm, onBackup = { showSettings = false; backupAsk = null to "All projects" },
+    if (showPeople) PeopleScreen { showPeople = false }
+    if (showSettings) SettingsDialog(vm, onPeople = { showSettings = false; showPeople = true }, onBackup = { showSettings = false; backupAsk = null to "All projects" },
         onRestore = { showSettings = false; restoreFrom.launch(arrayOf("application/zip", "application/octet-stream")) }) { showSettings = false }
     backupAsk?.let { (ids, label) ->
         fun go(media: Boolean) {
@@ -305,7 +309,7 @@ private fun relativeDate(t: Long): String {
 }
 
 @Composable
-private fun SettingsDialog(vm: EditorViewModel, onBackup: () -> Unit, onRestore: () -> Unit, onDismiss: () -> Unit) {
+private fun SettingsDialog(vm: EditorViewModel, onPeople: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onDismiss: () -> Unit) {
     var key by remember { mutableStateOf(vm.freesoundKey) }
     var hf by remember { mutableStateOf(vm.hfToken) }
     AlertDialog(
@@ -336,6 +340,13 @@ private fun SettingsDialog(vm: EditorViewModel, onBackup: () -> Unit, onRestore:
                     "Free: huggingface.co/settings/tokens → Create new token → Read.",
                     fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
                 )
+                if (Access.on) {
+                    Text("Signed in as ${Access.email}", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 16.dp))
+                    Row {
+                        if (Access.owner) TextButton(onClick = onPeople) { Text("People", color = White) }
+                        TextButton(onClick = { onDismiss(); Access.signOut() }) { Text("Sign out", color = White) }
+                    }
+                }
                 Text("Projects", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 16.dp))
                 Row {
                     TextButton(onClick = onBackup) { Text("Back up all", color = White) }

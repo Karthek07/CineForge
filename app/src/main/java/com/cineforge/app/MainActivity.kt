@@ -54,10 +54,13 @@ class MainActivity : ComponentActivity() {
             setContent { CineTheme { SafeReport(crash) { CrashLog.clearReports(); recreate() } } }
             return
         }
-        vmUsed = true
-        setContent {
-            CineTheme { App(vm) }
-        }
+        com.cineforge.app.access.Access.start(applicationContext)
+        setContent { CineTheme { Gate { vmUsed = true; vm } } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.cineforge.app.access.Access.resumed()
     }
 
     // Saved before the app leaves the screen (opening Recents already pauses it), so swiping it away loses nothing.
@@ -98,6 +101,16 @@ private fun SafeReport(report: String, onOpen: () -> Unit) {
     }
 }
 
+
+/** The app itself, or the login. Somebody who is removed while a project is open can finish and close it first. */
+@Composable
+private fun Gate(vm: () -> EditorViewModel) {
+    val inside = androidx.compose.runtime.remember { booleanArrayOf(false) }
+    val stage = com.cineforge.app.access.Access.stage
+    if (stage == com.cineforge.app.access.Access.Stage.OFF || stage == com.cineforge.app.access.Access.Stage.IN) inside[0] = true
+    else if (!inside[0] || vm().project == null) { inside[0] = false; com.cineforge.app.ui.AccessGate(); return }
+    App(vm())
+}
 
 @Composable
 private fun App(vm: EditorViewModel) {
