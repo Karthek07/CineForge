@@ -69,6 +69,15 @@ jobs:
           if [ -z "$SIGNING_KEYSTORE_B64" ]; then echo "::error::Add the SIGNING_KEYSTORE_B64 and SIGNING_PASSWORD repository secrets"; exit 1; fi
           mkdir -p signing && echo "$SIGNING_KEYSTORE_B64" | base64 -d > signing/cineforge.keystore
 
+      - name: Firebase test server (login test only; no real project)
+        if: contains(github.event.inputs.only, 'AccessTest')
+        run: |
+          sed "s/YOUR_GMAIL/owner@example.com/" firebase/firestore.rules > firebase/test.rules
+          npm i -g firebase-tools@16 >/dev/null 2>&1
+          J=$(ls -d /usr/lib/jvm/temurin-25* 2>/dev/null | head -1); [ -n "$J" ] || { sudo apt-get install -y -qq temurin-25-jdk >/dev/null; J=$(ls -d /usr/lib/jvm/temurin-25* | head -1); }
+          cd firebase; JAVA_HOME=$J PATH=$J/bin:$PATH nohup firebase emulators:start --project demo-amarudu --only auth,firestore > emu.log 2>&1 &
+          for i in $(seq 1 60); do curl -s localhost:8080 >/dev/null && curl -s localhost:9099 >/dev/null && break; sleep 2; done; curl -s localhost:8080; tail -5 firebase/emu.log
+
       - name: Build app + tests for the emulator
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
@@ -86,7 +95,7 @@ jobs:
           target: google_apis
           ram-size: 3072M
           # The panel check runs at the size of the owner's phone (411 x 891 dp, 560 dpi).
-          profile: ${{ (contains(github.event.inputs.only, 'PanelTest') || contains(github.event.inputs.only, 'c_screens') || contains(github.event.inputs.only, 'MainTest') || contains(github.event.inputs.only, 'PlayTest#c')) && 'pixel_7_pro' || '' }}
+          profile: ${{ (contains(github.event.inputs.only, 'PanelTest') || contains(github.event.inputs.only, 'AccessTest') || contains(github.event.inputs.only, 'c_screens') || contains(github.event.inputs.only, 'MainTest') || contains(github.event.inputs.only, 'PlayTest#c')) && 'pixel_7_pro' || '' }}
           disk-size: 3G
           cores: 4
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
