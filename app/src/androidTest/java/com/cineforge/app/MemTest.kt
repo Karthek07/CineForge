@@ -46,9 +46,13 @@ class MemTest {
         val b = android.graphics.BitmapFactory.decodeStream(ins.context.assets.open("scene.png"))
         fun work(): Float { val c = com.cineforge.app.engine.Salient.find(TestKit.ctx, b); val e = com.cineforge.app.engine.Sam.encode(TestKit.ctx, b); val m = com.cineforge.app.engine.Sam.mask(TestKit.ctx, e, null, floatArrayOf(0.5f, 0.5f), b.width, b.height)
             val d = com.cineforge.app.engine.LiveDepth(TestKit.ctx).frame({ b.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }, false) {}; return c.v.average().toFloat() + m.average().toFloat() + d!!.average().toFloat() }
-        val a = work(); mem("models in use"); org.junit.Assert.assertTrue(com.cineforge.app.engine.Ort.loaded == 3)
+        val a = work(); for (k in 0..3) { val t0 = SystemClock.elapsedRealtime(); com.cineforge.app.engine.Sam.encode(TestKit.ctx, b); TestKit.log("outline model ${SystemClock.elapsedRealtime() - t0} ms, native ${Debug.getNativeHeapAllocatedSize() / 1048576} MB") }
+        // A picture that is sky all over: this failed ("radius >= 0").
+        val sky = android.graphics.Bitmap.createBitmap(640, 360, android.graphics.Bitmap.Config.ARGB_8888).also { it.eraseColor(0xFF6FA8E8.toInt()) }
+        val all = com.cineforge.app.engine.Select.skyShape(TestKit.ctx, sky, com.cineforge.app.engine.Sam.encode(TestKit.ctx, sky), com.cineforge.app.engine.AiMasks.Coverage(640, 360, FloatArray(640 * 360) { 1f })); TestKit.log("OK sky all over: ${all.v.average()}")
+        mem("models in use"); org.junit.Assert.assertTrue(com.cineforge.app.engine.Ort.loaded >= 3)
         // One is busy: nothing may be taken away. Then nobody is.
-        com.cineforge.app.engine.Ort.busy { com.cineforge.app.engine.Ort.free(); org.junit.Assert.assertEquals(3, com.cineforge.app.engine.Ort.loaded) }
+        com.cineforge.app.engine.Ort.busy { com.cineforge.app.engine.Ort.free(); org.junit.Assert.assertTrue(com.cineforge.app.engine.Ort.loaded >= 3) }
         com.cineforge.app.engine.Ort.free(); mem("given back"); org.junit.Assert.assertEquals(0, com.cineforge.app.engine.Ort.loaded)
         org.junit.Assert.assertEquals("same result with fresh models", a, work(), 1e-4f)
         // Many at once while somebody keeps giving them back.

@@ -189,7 +189,8 @@ object Select {
                 val mm = Core.minMaxLoc(d)
                 if (mm.maxVal < sw * 0.012) break
                 pts += floatArrayOf((mm.maxLoc.x.toFloat() + 0.5f) / sw, (mm.maxLoc.y.toFloat() + 0.5f) / sh)
-                Imgproc.circle(b, Point(mm.maxLoc.x, mm.maxLoc.y), (mm.maxVal * 2).toInt() + 1, Scalar(0.0), -1)
+                // Everything is "sky": OpenCV then gives an endless distance, and twice that was a negative circle.
+                Imgproc.circle(b, Point(mm.maxLoc.x, mm.maxLoc.y), min(mm.maxVal * 2, (sw + sh).toDouble()).toInt() + 1, Scalar(0.0), -1)
             }
             b.release(); d.release()
         }

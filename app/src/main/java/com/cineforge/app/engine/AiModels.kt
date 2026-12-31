@@ -47,7 +47,11 @@ object Ort {
     }
     @get:Synchronized val loaded: Int get() = sessions.size
 
-    private fun opts() = OrtSession.SessionOptions().apply {
+    /** These need hundreds of MB while they work; with the usual arena they'd keep all of it (and more) between two pictures. */
+    private val BIG = setOf("sam_enc.onnx", "depth_anything_s.onnx", "lama_fp32.onnx", "whisper_enc.onnx", "realesr_x4v3.onnx")
+
+    private fun opts(name: String) = OrtSession.SessionOptions().apply {
+        if (name.substringAfterLast('/') in BIG) setCPUArenaAllocator(false)
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 6))
     }
@@ -61,10 +65,10 @@ object Ort {
             ctx.assets.open("models/$name").use { i -> tmp.outputStream().use { i.copyTo(it) } }
             tmp.renameTo(f)
         }
-        env.createSession(f.absolutePath, opts())
+        env.createSession(f.absolutePath, opts(name))
     }.also { used[name] = android.os.SystemClock.elapsedRealtime() }
 
-    @Synchronized fun file(f: File): OrtSession = sessions.getOrPut(f.absolutePath) { env.createSession(f.absolutePath, opts()) }.also { used[f.absolutePath] = android.os.SystemClock.elapsedRealtime() }
+    @Synchronized fun file(f: File): OrtSession = sessions.getOrPut(f.absolutePath) { env.createSession(f.absolutePath, opts(f.name)) }.also { used[f.absolutePath] = android.os.SystemClock.elapsedRealtime() }
 
     fun has(ctx: Context, name: String): Boolean = runCatching { ctx.assets.open("models/$name").close(); true }.getOrDefault(false)
 
