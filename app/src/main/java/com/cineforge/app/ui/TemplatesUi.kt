@@ -84,7 +84,7 @@ fun MovieSoundPanel(vm: EditorViewModel) {
                 Small("Watches your film and suggests its sounds: waves for a beach, traffic for a street, footsteps in time with the walk, a whoosh on a fast move.", 4)
                 Spacer(Modifier.height(12.dp))
                 SwipeRow { NonePill(vm.filmSounds == 0) { if (vm.filmSounds > 0) vm.removeFilmSounds() }; Pill(busy ?: "Watch my film", true) { vm.suggestSounds() } }
-                Small(if (vm.freesoundKey.isBlank()) "Made by the app itself. With your free Freesound key (Settings) you get real recordings instead." else "Real recordings from Freesound. Footsteps are made by the app, so they land on every step.", 10)
+                Small(if (vm.freesoundKey.isBlank()) "Made by the app itself. With a free Freesound key (add it in Sounds) you get real recordings instead." else "Real recordings from Freesound. Footsteps are made by the app, so they land on every step.", 10)
                 return@Column
             }
             if (cues.isEmpty()) { Small("Nothing clear to hear in these pictures. Add sounds yourself in Music & sound.", 10); return@Column }

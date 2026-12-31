@@ -1,1 +1,1 @@
-Updates now arrive inside the app: tap Update on the home screen. Wi-Fi or mobile data.
+A shorter, cleaner Settings menu.

@@ -119,7 +119,7 @@ class GradioClient(private val host: String, private val token: String?) {
         err.contains("ZeroGPU quota", ignoreCase = true) -> {
             val wait = Regex("Try again in ([0-9:]+)").find(err)?.groupValues?.get(1)
             "Today's free AI time on this server is used up" + (if (wait != null) " (resets in $wait)" else "") +
-                ". Adding your free Hugging Face token in Settings gives you more."
+                ". Adding a free Hugging Face token (under Song) gives you more."
         }
         else -> err.take(300)
     }

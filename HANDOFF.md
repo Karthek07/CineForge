@@ -833,3 +833,6 @@ Asked for with a VN screenshot: the video as large as there (about 47% of the sc
 - The rules in the owner's Firebase must be the new ones (`match /app/{doc}`); with the old ones nobody sees an update and sharing says so.
 - Rescue builds (`no_login`) are never offered. Test: `UpdateTest#card` (also runs `tools/update_test.sh`: the app really replaces itself, project kept; the server breaks the download off once).
 - GitHub releases cannot be deleted from a Claude session (blocked); 89 old versions without a login are still on the page, the owner knows and decided to leave it.
+
+## v9.13.1 (versionCode 126): shorter Settings
+- The Freesound key and Hugging Face token are no longer in everybody's Settings. Sounds and AI Song ask for them on the spot (`KeySetup`, `TokenCard`); only when one is saved does Settings show "Sound keys" (folded) to change or remove it. Test: `MenuTest`.

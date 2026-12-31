@@ -314,34 +314,15 @@ private fun relativeDate(t: Long): String {
 private fun SettingsDialog(vm: EditorViewModel, onPeople: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit, onDismiss: () -> Unit) {
     var key by remember { mutableStateOf(vm.freesoundKey) }
     var hf by remember { mutableStateOf(vm.hfToken) }
+    // Only for somebody who uses these: Sounds and the AI songs ask for the key themselves the first time.
+    val hasKeys = remember { vm.freesoundKey.isNotBlank() || vm.hfToken.isNotBlank() }
+    var showKeys by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = PanelBg,
         title = { Text("Settings", color = White) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Sound library key (Freesound)", fontSize = 13.sp, color = Muted)
-                OutlinedTextField(
-                    value = key, onValueChange = { key = it }, singleLine = true,
-                    placeholder = { Text("Paste your API key") },
-                    colors = bwFieldColors(),
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Text(
-                    "Free key: freesound.org/apiv2/apply · stored only on this phone.",
-                    fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
-                )
-                Text("Hugging Face token (AI songs)", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 16.dp))
-                OutlinedTextField(
-                    value = hf, onValueChange = { hf = it }, singleLine = true,
-                    placeholder = { Text("hf_…") },
-                    colors = bwFieldColors(),
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Text(
-                    "Free: huggingface.co/settings/tokens → Create new token → Read.",
-                    fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
-                )
                 if (Access.on) {
                     Text("Signed in as ${Access.email}", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 16.dp))
                     Row {
@@ -373,10 +354,38 @@ private fun SettingsDialog(vm: EditorViewModel, onPeople: () -> Unit, onBackup: 
                     }
                     ctx.startActivity(android.content.Intent.createChooser(send, "Share diagnostics"))
                 }, modifier = Modifier.padding(top = 10.dp)) { Text("Share diagnostics (for Claude)", color = White) }
+                if (hasKeys) TextButton(onClick = { showKeys = !showKeys }) { Text(if (showKeys) "Hide sound keys" else "Sound keys", color = White) }
+                if (showKeys) {
+                    Text("Sound library key (Freesound)", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
+                    OutlinedTextField(
+                        value = key, onValueChange = { key = it }, singleLine = true,
+                        placeholder = { Text("Paste your API key") },
+                        colors = bwFieldColors(),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    Text(
+                        "Free key: freesound.org/apiv2/apply · stored only on this phone.",
+                        fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
+                    )
+                    Text("Hugging Face token (AI songs)", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 16.dp))
+                    OutlinedTextField(
+                        value = hf, onValueChange = { hf = it }, singleLine = true,
+                        placeholder = { Text("hf_…") },
+                        colors = bwFieldColors(),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    Text(
+                        "Free: huggingface.co/settings/tokens → Create new token → Read.",
+                        fontSize = 11.sp, color = Muted, modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 Text("${BuildConfigInfo.APP_NAME} ${BuildConfigInfo.VERSION}", fontSize = 11.sp, color = Dim, modifier = Modifier.padding(top = 6.dp))
             }
         },
-        confirmButton = { TextButton(onClick = { vm.saveFreesoundKey(key); vm.saveHfToken(hf); onDismiss() }) { Text("Save", color = White) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close", color = Muted) } },
+        confirmButton = {
+            if (showKeys) TextButton(onClick = { vm.saveFreesoundKey(key); vm.saveHfToken(hf); onDismiss() }) { Text("Save", color = White) }
+            else TextButton(onClick = onDismiss) { Text("Close", color = White) }
+        },
+        dismissButton = { if (showKeys) TextButton(onClick = onDismiss) { Text("Close", color = Muted) } },
     )
 }

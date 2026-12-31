@@ -91,7 +91,7 @@ object SoundLibrary {
         }
         try {
             val code = conn.responseCode
-            if (code == 401 || code == 403) throw IllegalStateException("The Freesound key was not accepted. Check it in Settings.")
+            if (code == 401 || code == 403) throw IllegalStateException("The Freesound key was not accepted. Check it in Settings, Sound keys.")
             if (code != 200) throw IllegalStateException("Freesound answered $code. Try again in a moment.")
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val arr = JSONObject(body).getJSONArray("results")

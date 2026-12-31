@@ -111,7 +111,7 @@ jobs:
           target: google_apis
           ram-size: 3072M
           # The panel check runs at the size of the owner's phone (411 x 891 dp, 560 dpi).
-          profile: ${{ (contains(github.event.inputs.only, 'PanelTest') || contains(github.event.inputs.only, 'AccessTest') || contains(github.event.inputs.only, 'UpdateTest') || contains(github.event.inputs.only, 'c_screens') || contains(github.event.inputs.only, 'MainTest') || contains(github.event.inputs.only, 'PlayTest#c')) && 'pixel_7_pro' || '' }}
+          profile: ${{ (contains(github.event.inputs.only, 'PanelTest') || contains(github.event.inputs.only, 'AccessTest') || contains(github.event.inputs.only, 'UpdateTest') || contains(github.event.inputs.only, 'MenuTest') || contains(github.event.inputs.only, 'c_screens') || contains(github.event.inputs.only, 'MainTest') || contains(github.event.inputs.only, 'PlayTest#c')) && 'pixel_7_pro' || '' }}
           disk-size: ${{ contains(github.event.inputs.only, 'UpdateTest') && '7G' || '3G' }}
           cores: 4
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim

@@ -3648,7 +3648,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             cuePlaying = c.id
             val f = runCatching { cueFile(c) }.getOrNull()
-            if (f == null) { cuePlaying = null; note("This one needs your free Freesound key (Settings)."); return@launch }
+            if (f == null) { cuePlaying = null; note("This one needs a free Freesound key. Add it in Sounds."); return@launch }
             if (cuePlaying != c.id) return@launch
             val pl = previewer(); pause(); aiPreviewing = null; pl.setMediaItem(MediaItem.fromUri(Uri.fromFile(f.file))); pl.volume = (c.volume * f.gain * 1.4f).coerceIn(0f, 1f); pl.prepare(); pl.play()
             delay(8000); if (cuePlaying == c.id) { stopPreview(); cuePlaying = null }
