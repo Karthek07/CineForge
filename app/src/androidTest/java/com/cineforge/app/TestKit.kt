@@ -55,6 +55,7 @@ object TestKit {
      * for [stuckSec] (a real stall), or exceeds [sec] in total (too slow even for the emulator).
      */
     fun export(comp: Composition, name: String, sec: Int = 900, stuckSec: Int = 200): File {
+        androidx.media3.effect.DebugTraceUtil.enableTracing = true; androidx.media3.effect.DebugTraceUtil.reset()
         val f = File(out, "$name.mp4"); f.delete()
         val done = CountDownLatch(1)
         var err: ExportException? = null
@@ -80,7 +81,7 @@ object TestKit {
             // The muxer's progress comes in bursts; analysed frames count as progress too.
             if (p != lastP || masks != lastMasks) { lastP = p; lastMasks = masks; lastChange = now }
             log("     export $name: ${(now - start) / 1000}s, $p%, masks $masks")
-            if (now - lastChange in 60_000L..75_000L) { dumpThreads(); dumpLog() }
+            if (now - lastChange in 60_000L..75_000L) { runCatching { androidx.media3.effect.DebugTraceUtil.generateTraceSummary() }.getOrElse { "$it" }.chunked(900).take(60).forEach { log("TRACE $it") }; dumpThreads(); dumpLog() }
             if (now - lastChange > stuckSec * 1000L) { main { t?.cancel() }; error("export $name STUCK at $p% for ${stuckSec}s") }
             if (now - start > sec * 1000L) { main { t?.cancel() }; error("export $name too slow (${sec}s, at $p%)") }
         }
