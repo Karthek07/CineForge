@@ -35,7 +35,9 @@ if "CONFIGURATION_NOT_FOUND" in m or "OPERATION_NOT_ALLOWED" in m: fail("Google 
 elif "INVALID_IDP_RESPONSE" not in m: fail(f"Firebase's sign-in answered in an unexpected way: {code} {m[:120]}")
 
 code, r = call(f"https://firestore.googleapis.com/v1/projects/{project}/databases/(default)/documents/people/check")
-print("approval list:", code, r.get("error", {}).get("status", ""))
+msg = r.get("error", {}).get("message", "")
+print("approval list:", code, r.get("error", {}).get("status", ""), "-", msg.replace(project, "PROJECT")[:200])
+if code == 403 and "insufficient permissions" not in msg.lower(): fail("Firestore is not switched on for this project: " + msg.replace(project, "PROJECT")[:160])
 if code in (200, 404) and "database" not in r.get("error", {}).get("message", "").lower(): fail("The approval list is open to everybody: publish the rules in Firestore (Rules).")
 elif code == 404: fail("There is no Firestore database yet (Databases & Storage, Firestore, Create database).")
 elif code != 403: fail(f"Firestore answered in an unexpected way: {code} {r.get('error', {}).get('message', '')[:160]}")

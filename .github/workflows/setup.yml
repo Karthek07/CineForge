@@ -1,0 +1,18 @@
+name: Login setup check
+
+# Only asks the owner's Firebase whether it is set up right; builds nothing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          AMARUDU_FIREBASE: ${{ secrets.FIREBASE_CONFIG }}
+        run: python3 tools/check_firebase.py
