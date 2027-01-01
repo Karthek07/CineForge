@@ -1,1 +1,1 @@
-Many bugs fixed: undo, cancelled exports, sound outside the app. Uses far less memory and storage.
+New: Memories. You in front, your photos and videos around you, behind you or inside you. 12 styles.
