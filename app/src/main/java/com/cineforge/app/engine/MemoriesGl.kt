@@ -485,7 +485,7 @@ uniform float uHas; uniform float uAmount; uniform vec2 uPx; uniform float uAsp;
 uniform float uInside; uniform float uMix; uniform vec4 uCoverA; uniform vec4 uCoverB; uniform vec2 uLookA; uniform vec2 uLookB;
 vec3 look(vec3 c, vec2 k) { return mix(vec3(luma(c)), c, k.x) * k.y; }
 void main() {
-  vec2 q = vP; vec3 src = up(uTex, q); float m = uHas > 0.5 ? matte(q) : 1.0; float a = clamp((m - 0.05) / 0.9, 0.0, 1.0);
+  vec2 q = vP; vec3 src = up(uTex, q); float m = uHas > 0.5 ? matte(q) : 1.0; float a = clamp((m - 0.1) / 0.85, 0.0, 1.0);
   vec4 pu = up4(uPull, q); vec3 own = pu.rgb / max(pu.a, 0.004);
   float shade = uCast > 0.0 ? uCast * 0.5 * smoothstep(0.0, 1.0, up4(uPull, q - vec2(0.0, 0.008)).a) * (1.0 - a) : 0.0;
   if (a <= 0.002 && shade <= 0.002) { gl_FragColor = vec4(0.0); return; }
@@ -499,7 +499,8 @@ void main() {
   if (uHas > 0.5 && uInside <= 0.0 && m > 0.8) {
     vec2 o = uPx * max(1.0, 0.0007 / uPx.y) * 1.1; float l = luma(src); float l1 = (luma(up(uTex, q + vec2(o.x, o.y))) + luma(up(uTex, q + vec2(-o.x, o.y))) + luma(up(uTex, q + vec2(o.x, -o.y))) + luma(up(uTex, q - o))) * 0.25;
     vec4 f = up4(uNearF, q); float l2 = f.a > 0.1 ? luma(f.rgb / f.a) : l; float l3 = pu.a > 0.1 ? luma(own) : l;
-    float d = clamp((l - l1) * 0.55, -0.05, 0.05) + clamp((l - l2) * 0.3, -0.06, 0.05) + clamp((l - l3) * 0.16, -0.05, 0.04);
+    float hf = l - l1; hf = sign(hf) * max(abs(hf) - 0.005, 0.0);   // (noise and the blocks of a packed video stay as they are)
+    float d = clamp(hf * 0.5, -0.045, 0.045) + clamp((l - l2) * 0.3, -0.06, 0.05) + clamp((l - l3) * 0.16, -0.05, 0.04);
     c = max(c + d * uClear * smoothstep(0.8, 0.99, m) * smoothstep(0.0, 0.12, l), 0.0);
   }
   c = mix(vec3(luma(c)), c, uLook.x) * uLook.y;
