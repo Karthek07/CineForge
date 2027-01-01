@@ -117,7 +117,7 @@ class MemScene {
     /** Projected light falling on the person (the last [back] picture). */
     var spill = 0f
     /** How much the person takes on the light of the place behind them. */
-    var match = 0.8f
+    var match = 0.75f
     val front = ArrayList<MemSprite>(64)
     /** Camera: how far away (1 = a picture at z 0 has its own size), where, and its roll. */
     var camD = 1f; var camX = 0f; var camY = 0f; var camZ = 0f; var roll = 0f
@@ -278,7 +278,7 @@ class MemoryDirector(
             }
             if (j > 0 && dtc < 0.1f) shot(j - 1, 1f)
             shot(j, if (j > 0) c01(dtc / 0.08f) else 1f)
-            if (person) { s.person = 1f; s.wrap = 0.55f; s.pGain = 0.98f; s.cast = 0.18f }
+            if (person) { s.person = 1f; s.match = 1f; s.wrap = 0.34f; s.cast = 0.18f }
             // No cut-out: the shot itself comes back for a moment between the memories.
             else if (j % 2 == 1 && dtc > 0.34f) s.back.clear()
         } else { s.bgGain = 1f }

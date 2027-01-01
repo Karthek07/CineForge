@@ -150,7 +150,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         GLES20.glDisable(GLES20.GL_BLEND)
         // 2. The person.
         if (person || scene.inside > 0f) {
-            val e = fbo("d1", ew, eh); val light = blur(s0.tex, fbo("d0", ew, eh), e, 2.2f).tex; val place = if (person) mean("mb", light) else blank
+            val e = fbo("d1", ew, eh); val light = blur(s0.tex, fbo("d0", ew, eh), e, 2.2f).tex; val place = if (person) mean("mb", light, 1f) else blank
             into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             val p = prog("person", MemShaders.PERSON); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, if (matte != 0) matte else blank); p.tex("uPull", 2, if (person) pull else blank); p.tex("uLight", 3, light); map(p, map)
             p.f("uHas", if (matte != 0) 1f else 0f); p.f("uAmount", if (person) scene.person else 1f); p.f("uPx", 1f / w, 1f / h); p.f("uAsp", asp)
@@ -176,7 +176,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
     }
 
     /** One colour for a whole picture (weighted by its alpha), and how dark its darkest parts are. */
-    private fun mean(n: String, src: Int): Int { val p = prog("mean", MemShaders.MEAN); val o = fbo(n, 1, 1); into(o); p.use(); p.tex("uTex", 0, src); full(p); return o.tex }
+    private fun mean(n: String, src: Int, low: Float = 0f): Int { val p = prog("mean", MemShaders.MEAN); val o = fbo(n, 1, 1); into(o); p.use(); p.tex("uTex", 0, src); p.f("uLow", low); full(p); return o.tex }
     private fun head(p: Prog) { p.f("uHdr", if (hdr) 1f else 0f); p.f("uWhite", white) }
     /** The clip's picture doesn't reach all corners of the frame. */
     private fun offFrame(m: FloatArray): Boolean {
@@ -362,10 +362,10 @@ void main() {
 """
     const val MEAN = """
 precision highp float;
-uniform sampler2D uTex;
+uniform sampler2D uTex; uniform float uLow;   // 1 = the lower part counts more: that's where things stand, not the sky
 void main() {
   vec4 s = vec4(0.0); float lo = 1.0; float lo2 = 1.0;
-  for (int j = 0; j < 12; j++) for (int i = 0; i < 12; i++) { vec4 c = texture2D(uTex, (vec2(float(i), float(j)) + 0.5) / 12.0); s += c; float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); if (l < lo) { lo2 = lo; lo = l; } else lo2 = min(lo2, l); }
+  for (int j = 0; j < 12; j++) for (int i = 0; i < 12; i++) { vec4 c = texture2D(uTex, (vec2(float(i), float(j)) + 0.5) / 12.0); s += c * mix(1.0, j < 7 ? 1.0 : 0.3, uLow); float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); if (l < lo) { lo2 = lo; lo = l; } else lo2 = min(lo2, l); }
   gl_FragColor = vec4(s.rgb / max(s.a, 0.01), lo2);
 }
 """
@@ -492,15 +492,18 @@ void main() {
   vec3 c = src;
   if (uHas > 0.5 && m < 0.995) {
     vec4 f = up4(uNearF, q); vec4 b = up4(uNearB, q); vec3 F = f.a > 0.012 ? f.rgb / f.a : own; vec3 B = b.a > 0.012 ? b.rgb / b.a : src;
-    c = mix(F, max(F + m * (src - m * F - (1.0 - m) * B), 0.0), smoothstep(0.05, 0.7, m));
+    vec3 k = max(F + m * (src - m * F - (1.0 - m) * B), 0.0); k = mix(min(k, F * 1.2 + 0.03), k, smoothstep(0.6, 0.97, m));   // no pale veil of the old background
+    c = mix(F, k, smoothstep(0.05, 0.7, m));
   }
   c = mix(vec3(luma(c)), c, uLook.x) * uLook.y;
   // The light of the place they are in now: as bright as it is there, and a little of its colour.
   if (uMatch > 0.0) {
     vec4 pv = texture2D(uPlace, vec2(0.5)); vec3 pl = pv.rgb; vec3 wh = texture2D(uWho, vec2(0.5)).rgb; float lb = luma(pl); float lp = luma(wh);
-    float g = clamp(pow((lb + 0.1) / (lp + 0.1), 0.5), 0.8, 1.15); vec3 t = mix(vec3(1.0), (pl + 0.03) / (lb + 0.03), 0.45);
+    float g = clamp(pow((lb + 0.06) / (lp + 0.06), 0.7), 0.7, 1.15); float y = luma(c);
+    // Its colour: a little less of their own, and the light's colour on everything that is lit.
+    vec3 d = mix(vec3(y), c, 0.86) * mix(vec3(1.0), (pl + 0.04) / (lb + 0.04), 0.6) * g;
     // Where the place has no real black, the air is bright: the person stands in the same air.
-    vec3 d = c * g * t; d = mix(d, pl * 1.05, clamp((pv.a - 0.05) * 0.85, 0.0, 0.24)); float hi = luma(c); c = mix(c, d, uMatch * (1.0 - 0.3 * smoothstep(0.75, 1.0, hi)));
+    d = mix(d, pl, clamp((pv.a - 0.04) * 0.9, 0.0, 0.26)); c = mix(c, d, uMatch);
   }
   vec3 li = min(up4(uLight, q).rgb, vec3(0.62));
   if (uInside > 0.0) {
