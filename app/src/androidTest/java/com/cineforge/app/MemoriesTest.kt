@@ -185,7 +185,7 @@ class MemoriesTest {
         open(Uri.fromFile(ph)); TestKit.main { vm.applyEdit(vm.project!!.let { p -> p.copy(clips = p.clips.map { it.copy(endMs = 5000) }) }); vm.addMemories(uris("take1.mp4"), 1) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "one memory on a photo"); ready()
         TestKit.main { vm.updateMemories { it.copy(line1 = "హలో నమస్తే", line2 = "GOOD DAYS") } }; export("mem_photo")?.let { strip(it, "mem_photo", listOf(200, 900, 1800, 2700, 3600, 4700)) }
         open(TestKit.asset("person.mp4"), TestKit.asset("take2.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "coffee.jpg"), 10) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added")
-        TestKit.main { vm.testBakeShort = 360; vm.selectClip(vm.project!!.clips[0].id); vm.makeCompound() }; check(TestKit.waitFor(900) { vm.bakeBusy == null && vm.project!!.clips[0].nest != null }, "compound clip made")
+        TestKit.main { vm.testBakeShort = 360; vm.select(Selection.Clip(vm.project!!.clips[0].id)); vm.makeCompound() }; check(TestKit.waitFor(900) { vm.bakeBusy == null && vm.project!!.clips[0].nest != null }, "compound clip made")
         val u = vm.project!!.clips[0].uri; TestKit.show(TestKit.frame(Uri.parse(u), 3_000_000, 640, 360), "mem_compound"); check(TestKit.diff(TestKit.frame(Uri.parse(u), 3_000_000, 320, 180), TestKit.frame(TestKit.asset("person.mp4"), 750_000, 320, 180)) > 12, "the memories are in it")
         done()
     }
