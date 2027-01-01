@@ -109,7 +109,7 @@ object VideoFrames {
         val rotation = rotationOf(context, uri, format)
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         format.setInteger(MediaFormat.KEY_PRIORITY, 1)
-        val codec = openDecoder(format, null)
+        val codec = try { openDecoder(format, null) } catch (e: Exception) { ex.release(); throw e }
         ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         val info = MediaCodec.BufferInfo()
         var inputDone = false
