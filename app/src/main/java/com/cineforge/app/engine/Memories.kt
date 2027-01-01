@@ -351,7 +351,7 @@ class MemoryDirector(
             if (gone) { val g = q * (1.4f + rnd(i, 45)); val l = max(0.06f, sqrt(px * px + py * py)); px += px / l * g * a * 0.9f; py += py / l * g * 0.9f; sc *= 1f + 1.6f * q; rz += (rnd(i, 46) - 0.5f) * 1.6f * q; al *= 1f - smooth((q - 0.55f) / 0.45f) }
             list += MemSprite(mem(i), d, px, py, 0f, w0 * sc, h0 * sc).apply { big = true; this.rz = rz; alpha = al; border = 0.011f; round = 0.004f; gain = 1f - 0.11f * min(age, 5); sat = 1f - 0.1f * min(age, 5); shadow = 0.6f * al; shadowSoft = 0.05f; shadowY = 0.018f; blur = 0.012f * (1f - c01(d / 0.2f)); light = 0.6f * exp(-d * 11f) * punch; my = 0.03f * (1f - c01(d / 0.16f)) }
         }
-        if (j >= 0 && !gone) { val d = t - c[j]; val e = exp(-d * 10f) * punch; s.dx = 0.022f * e * sin(d * 74f + j); s.dy = 0.02f * e * cos(d * 61f + j * 2f); s.rot = 0.012f * e * sin(d * 50f); s.zoom = 1.03f + 0.05f * e; s.flash = 0.5f * exp(-d * 13f) * punch; s.radial = 0.5f * e; s.chroma = 0.8f * e }
+        if (j >= 0 && !gone) { val d = t - c[j]; val e = exp(-d * 10f) * punch; s.dx = 0.022f * e * sin(d * 74f + j); s.dy = 0.02f * e * cos(d * 61f + j * 2f); s.rot = 0.012f * e * sin(d * 50f); s.zoom = 1.03f + 0.05f * e; s.flash = 0.5f * exp(-d * 13f) * punch; s.radial = 0.5f * e; s.chroma = 0.5f * e }
         else s.zoom = 1.03f
         if (gone) { val e = exp(-(t - end) * 5f) * punch; s.flash = 0.85f * e; s.radial = 0.9f * e; s.zoom = 1.03f + 0.08f * e }
         title(s, t, if (front) 0.33f else 0.02f, t2 = end + 0.12f, t1 = end + 0.3f, big = 0.13f, rec = false)
