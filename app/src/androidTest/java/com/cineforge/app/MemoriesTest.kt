@@ -78,6 +78,8 @@ class MemoriesTest {
     private fun styles(from: Int, to: Int, aspect: String = Project.ASPECT_16_9, tag: String = "") {
         open(TestKit.asset("person.mp4"), aspect = aspect); slow(); TestKit.main { vm.addMemories(mix.map { TestKit.asset(it) }, from) }
         check(TestKit.waitFor(60) { vm.project!!.clips[0].memories?.items?.size == mix.size }, "memories added"); ready()
+        if (aspect == Project.ASPECT_9_16) { check(TestKit.waitFor(10) { vm.project!!.clips[0].transform.scale > 3f }, "the shot fills the upright frame"); TestKit.main { val c = vm.project!!.clips[0]; TestKit.log("     framing ${c.transform.scale} ${c.transform.x} keys ${c.keyframes.map { it.id + it.keys.size }}")
+            vm.setMemoryFill(false); check(vm.project!!.clips[0].transform.scale == 1f && vm.project!!.clips[0].keyframes.isEmpty(), "whole shot"); vm.undo(); check(vm.project!!.clips[0].transform.scale > 3f, "and back") } }
         for (i in from..to) {
             val s = MemoryStyle.of(i); TestKit.main { vm.updateMemories { it.copy(style = i, front = s.front, line1 = s.line1) } }; ready()
             TestKit.main { val c = vm.project!!.clips[0]; check(!c.memories!!.needsCut || MemoriesStore.matteFor(TestKit.ctx, c) != null, "${s.title}: cut-out there") }

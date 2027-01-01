@@ -61,7 +61,7 @@ object MemoriesStore {
     fun has(ctx: Context, i: MemoryItem) = itemFile(ctx, i).length() > 32
 
     /** Cut-outs are named after the file and the stretch of it they cover. */
-    private fun matteStart(c: VideoClip) = "m_${hash("$VERSION|${c.uri}")}_"
+    private fun matteStart(c: VideoClip) = "m_${hash("M2|${c.uri}")}_"
     private fun matteFile(ctx: Context, c: VideoClip) = File(dir(ctx), matteStart(c) + (if (c.isImage) "0_0" else "${c.startMs}_${c.endMs}") + ".matte")
     /** The cut-out that covers what clip [c] shows, or null when there is none yet. */
     fun matteFor(ctx: Context, c: VideoClip): File? {
@@ -154,13 +154,15 @@ object MemoriesStore {
     fun makeMatte(ctx: Context, c: VideoClip, stop: () -> Boolean, progress: (Float) -> Unit): Boolean {
         if (matteFor(ctx, c) != null) return true
         val out = matteFile(ctx, c)
-        val tmp = File(out.path + ".part"); val body = File(out.path + ".body"); val pts = ArrayList<Long>(); val sizes = ArrayList<Int>(); var w = 0; var h = 0
+        val tmp = File(out.path + ".part"); val body = File(out.path + ".body"); val pts = ArrayList<Long>(); val sizes = ArrayList<Int>(); val mid = ArrayList<Float>(); var w = 0; var h = 0
         val grid = FloatArray(GW * GH); val defl = Deflater(Deflater.BEST_SPEED, true); val matting = Matting(ctx)
         try {
             check(OpenCVLoader.initLocal()) { "OpenCV failed to load" }; check(Matting.available(ctx)) { "no cut-out model" }
             body.outputStream().buffered(1 shl 16).use { o ->
                 fun add(t: Long, b: Bitmap) {
                     val a = matting.alpha(b, Matting.ratioFor(b), passes = if (pts.isEmpty()) 4 else 1); w = b.width; h = b.height
+                    var sum = 0f; var sx = 0f; var sy = 0f; for (y in 0 until h step 4) for (x in 0 until w step 4) { val v = a[y * w + x]; sum += v; sx += v * x; sy += v * y }
+                    val there = sum * 16f > w * h * 0.004f; mid += if (there) (sx / sum + 0.5f) / w else -1f; mid += if (there) (sy / sum + 0.5f) / h else -1f
                     val raw = ByteArray(w * h) { k -> (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() }
                     for (y in 0 until GH) for (x in 0 until GW) grid[y * GW + x] += a[((y + 0.5f) / GH * h).toInt() * w + ((x + 0.5f) / GW * w).toInt()]
                     defl.reset(); defl.setInput(raw); defl.finish(); val z = ByteArray(raw.size + raw.size / 100 + 64); var n = 0; while (!defl.finished()) n += defl.deflate(z, n, z.size - n)
@@ -180,7 +182,7 @@ object MemoriesStore {
             }
             if (pts.isEmpty()) return false
             DataOutputStream(tmp.outputStream().buffered(1 shl 16)).use { o ->
-                o.writeInt(MATTE); o.writeInt(w); o.writeInt(h); o.writeInt(pts.size); for (g in grid) o.writeFloat(g / pts.size); pts.forEach { o.writeLong(it) }; sizes.forEach { o.writeInt(it) }
+                o.writeInt(MATTE); o.writeInt(w); o.writeInt(h); o.writeInt(pts.size); for (g in grid) o.writeFloat(g / pts.size); pts.forEach { o.writeLong(it) }; sizes.forEach { o.writeInt(it) }; mid.forEach { o.writeFloat(it) }
                 body.inputStream().use { it.copyTo(o) }
             }
             return tmp.renameTo(out)
@@ -217,10 +219,16 @@ object MemoriesStore {
         val grid: FloatArray
         /** Share of the picture the person takes. */
         val cover: Float
-        private val pts: LongArray; private val at: LongArray; private val size: IntArray; private val ch = RandomAccessFile(f, "r").channel
+        private val pts: LongArray; private val at: LongArray; private val size: IntArray; private val mid: FloatArray; private val ch = RandomAccessFile(f, "r").channel
         init {
-            DataInputStream(f.inputStream().buffered()).use { i -> check(i.readInt() == MATTE); w = i.readInt(); h = i.readInt(); count = i.readInt(); check(count in 1..200_000 && w in 1..4000 && h in 1..4000); grid = FloatArray(GW * GH) { i.readFloat() }; pts = LongArray(count) { i.readLong() }; size = IntArray(count) { i.readInt() } }
-            at = LongArray(count); var p = 16L + 4L * GW * GH + 12L * count; for (k in 0 until count) { at[k] = p; p += size[k] }; check(f.length() >= p) { "cut short" }; cover = grid.average().toFloat()
+            DataInputStream(f.inputStream().buffered()).use { i -> check(i.readInt() == MATTE); w = i.readInt(); h = i.readInt(); count = i.readInt(); check(count in 1..200_000 && w in 1..4000 && h in 1..4000); grid = FloatArray(GW * GH) { i.readFloat() }; pts = LongArray(count) { i.readLong() }; size = IntArray(count) { i.readInt() }; mid = FloatArray(count * 2) { i.readFloat() } }
+            at = LongArray(count); var p = 16L + 4L * GW * GH + 20L * count; for (k in 0 until count) { at[k] = p; p += size[k] }; check(f.length() >= p) { "cut short" }; cover = grid.average().toFloat()
+        }
+        /** Where the middle of the person is around [us] (0..1), calmly: averaged over [about] µs to both sides. Null when nobody is there. */
+        fun middle(us: Long, about: Long): Pair<Float, Float>? {
+            var w = 0f; var x = 0f; var y = 0f
+            for (i in 0 until count) { val d = kotlin.math.abs(pts[i] - us).toFloat() / about; if (d >= 1f || mid[i * 2] < 0f) continue; val k = (1f - d * d).let { it * it }; w += k; x += k * mid[i * 2]; y += k * mid[i * 2 + 1] }
+            return if (w > 0f) x / w to y / w else null
         }
         fun index(us: Long): Int { val k = java.util.Arrays.binarySearch(pts, us); if (k >= 0) return k; val j = -k - 1; return if (j <= 0) 0 else if (j >= count) count - 1 else if (us - pts[j - 1] <= pts[j] - us) j - 1 else j }
         fun read(i: Int, into: ByteBuffer) {
@@ -304,11 +312,11 @@ class MemoryLetters(private val ctx: Context, m: Memories) {
         var hh = if (i == 5) 512f else 200f
         val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { typeface = face; color = -1 }
         val r = Rect(); p.textSize = 100f; if (joined) { p.getTextBounds(s, 0, s.length, r) } else p.getTextBounds("H", 0, 1, r)
-        val cap = r.height().coerceAtLeast(10) / 100f; val k = if (hand || small) 0.8f else 1f
+        val cap = r.height().coerceAtLeast(10) / 100f; val k = if (joined) 1.3f else if (hand || small) 0.8f else 1f
         fun measure(): Float { p.textSize = hh * k / cap; return parts.sumOf { p.measureText(it).toDouble() }.toFloat() + space * hh * (parts.size - 1) }
         var w = measure(); if (w > 3600f) { hh *= 3600f / w; w = measure() }
         val pad = PAD * hh; val b = Bitmap.createBitmap((w + 2 * pad).roundToInt().coerceAtLeast(2), (hh + 2 * pad).roundToInt().coerceAtLeast(2), Bitmap.Config.ARGB_8888); val c = Canvas(b)
-        val base = pad + if (joined) hh - (r.bottom * (p.textSize / 100f)) else if (hand || small) hh * 0.9f else hh
+        val base = pad + if (joined) hh * (1f + (k - 1f) / 2f) - (r.bottom * (p.textSize / 100f)) else if (hand || small) hh * 0.9f else hh
         val cells = FloatArray(parts.size * 2); var x = 0f
         parts.forEachIndexed { q, t -> val a = p.measureText(t); c.drawText(t, pad + x, base, p); if (t.isNotBlank()) { cells[q * 2] = (x - space * hh / 2) / w; cells[q * 2 + 1] = (x + a + space * hh / 2) / w }; x += a + space * hh }
         if (hand && parts.isNotEmpty()) { cells[0] -= 0.12f * hh / w; cells[cells.size - 1] += 0.22f * hh / w }

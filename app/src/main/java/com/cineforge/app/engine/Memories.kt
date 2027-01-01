@@ -37,6 +37,8 @@ data class Memories(
     val seed: Int = 1,
     /** New memories come on the beat of the music. */
     val beat: Boolean = false,
+    /** The shot stays whole when its shape isn't the film's; otherwise it's zoomed to fill the frame, with the person in it. */
+    val whole: Boolean = false,
 ) {
     val look get() = MemoryStyle.of(style)
     /** Something in this look needs the person cut out of the shot. */
@@ -249,11 +251,11 @@ class MemoryDirector(
         val fade = 1f - smooth((t - out) / 0.4f)
         // Wide films: on the free side of the person, so neither covers the other.
         val off = side && person && a >= 1.2f; val x = if (off) (if (freeX >= 0.5f) 1f else -1f) * a * 0.245f else 0f
-        val maxW = if (off) a * 0.4f else a * 0.86f; val hb = (big * (if (off) 1.15f else 1f) * max(k, 0.72f)).let { h -> text(1)?.let { q -> min(h, maxW / q.aspect) } ?: h }; val hs = hb * 0.52f
+        val maxW = if (off) a * 0.4f else a * 0.86f; val h0 = big * (if (off) 1.15f else 1f) * max(k, 0.72f); val hb = text(1)?.let { q -> min(h0, maxW / q.aspect) } ?: h0; val hs = min(h0 * 0.52f, hb * 0.78f)
         // Over a picture that fills the frame (it can be white): a soft dark patch under the words.
         if (plate > 0f && t > t2) { val pw = max((text(1)?.aspect ?: 0f) * hb, min(maxW, (text(0)?.aspect ?: 0f) * hs)); s.front += MemSprite(MemSprite.NONE, 0f, x, y - hb * 0.42f, 0f, pw + hb * 5.2f, hb * 7f).apply { round = hb * 3.2f; soft = hb * 3.2f; tr = 0.02f; tg = 0.018f; tb = 0.016f; this.alpha = plate * fade * smooth((t - t2) / 0.5f) } }
         val w = write(s.front, 1, x, y, hb, t - t2, maxW, grey = grey, alpha = fade)
-        if (m.line1.isNotBlank()) write(s.front, 0, x, y - hb * 0.68f - hs * 0.5f, hs, t - t1, maxW, grey = grey, spread = 0.9f, lift = 0f, alpha = fade)
+        if (m.line1.isNotBlank()) write(s.front, 0, x, y - hb * 0.5f - max(hb * 0.18f, hs * 0.32f) - hs * 0.5f, hs, t - t1, maxW, grey = grey, spread = 0.9f, lift = 0f, alpha = fade)
         if (rec && m.line2.isNotBlank() && w > 0f) {
             val hr = hb * 0.34f; val yr = y + hb * 0.86f
             val a0 = c01((t - t2 - 0.35f) / 0.4f) * fade

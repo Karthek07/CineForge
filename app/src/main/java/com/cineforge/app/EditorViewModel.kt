@@ -4508,7 +4508,42 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (made > 0) CrashLog.log("memories", "$made files made in ${(System.currentTimeMillis() - t0) / 1000} s")
     }
 
+    /** The shot's shape isn't the film's: around a cut-out person there would be a straight edge and emptiness. */
+    fun memoryOffShape(c: VideoClip): Boolean { val p = project ?: return false; if (c.width <= 0 || c.height <= 0) return false; val r = c.width.toFloat() / c.height / frameAspect(p); return r > 1.06f || r < 0.94f }
+    private val moved = setOf("tx.x", "tx.y", "tx.scale")
+
+    /** [c] zoomed until it fills the frame; it slides so the person stays in it. */
+    private fun filled(p: Project, c: VideoClip): VideoClip {
+        val fa = frameAspect(p); val sa = c.width.toFloat() / c.height; val k = maxOf(sa / fa, fa / sa); val wide = sa > fa; val lim = (k - 1f) / 2f
+        val base = c.copy(transform = c.transform.copy(x = 0f, y = 0f, scale = k), keyframes = c.keyframes.filter { it.id !in moved })
+        val store = com.cineforge.app.engine.MemoriesStore; val b = store.matteFor(ctx, c)?.let { store.matte(it) } ?: return base
+        fun at(m: Pair<Float, Float>) = (-((if (wide) m.first else m.second - 0.1f) - 0.5f) * k).safeIn(-lim, lim)
+        fun still(v: Float) = base.copy(transform = if (wide) base.transform.copy(x = v) else base.transform.copy(y = v))
+        if (c.isImage) return b.middle(0L, 1_000L)?.let { still(at(it)) } ?: base
+        var last: Float? = null
+        val keys = (c.startMs..c.endMs step 250L).mapNotNull { t -> (b.middle(t * 1000L, 900_000L)?.let { at(it) } ?: last)?.let { last = it; Keyframe(t * 1000L, it, Ease.LINEAR) } }
+        if (keys.isEmpty()) return base
+        if (keys.maxOf { it.v } - keys.minOf { it.v } < 0.05f) return still(keys.map { it.v }.average().toFloat())
+        return base.copy(keyframes = base.keyframes + KeyTrack(if (wide) "tx.x" else "tx.y", keys))
+    }
+
+    /** Fills the frame by itself once the person is known (unless the shot was framed by hand or should stay whole). */
+    private fun fillMemories() {
+        val p = project ?: return; if (p.isPhoto) return
+        val store = com.cineforge.app.engine.MemoriesStore
+        fun open(c: VideoClip) = c.memories?.let { it.items.isNotEmpty() && !it.whole } == true && wantsCut(c) && c.transform.isIdentity && c.keyframes.none { it.id in moved } && memoryOffShape(c) && (store.matteFor(ctx, c)?.let { store.matte(it) }?.cover ?: 0f) > 0.004f
+        if (p.clips.none { open(it) }) return
+        val n = p.copy(clips = p.clips.map { if (open(it)) filled(p, it) else it }); commit(n, rebuild = false, undoable = false); syncHolder(playable(n)); redraw()
+    }
+
+    fun setMemoryFill(on: Boolean) {
+        val p = project ?: return; val run = TimelineOps.memoryRun(p, memoryClip?.id ?: return).map { it.id }.toSet()
+        val n = p.copy(clips = p.clips.map { c -> if (c.id !in run) c else (if (on) filled(p, c) else c.copy(transform = c.transform.copy(x = 0f, y = 0f, scale = 1f), keyframes = c.keyframes.filter { it.id !in moved })).let { it.copy(memories = it.memories?.copy(whole = !on)) } })
+        commit(n, rebuild = false); syncHolder(playable(n)); redraw()
+    }
+
     private fun ensureMemories(p: Project) {
+        if (p.clips.any { it.memories != null }) viewModelScope.launch { fillMemories() }
         if (memoryJob?.isActive == true || memoriesMissing(p).isEmpty()) return
         memoryJob = viewModelScope.launch {
             try { makeMemories({ project?.takeIf { !it.isPhoto }?.let { playable(it) } }) { memoryBusy = it; if (exportWaits) busy = "$it The export starts after this." } }
@@ -4574,7 +4609,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The sliders, background and words go back to how the style comes; pictures stay. */
-    fun resetMemories() = updateMemories(undo = true) { m -> styled(null, m.style).copy(items = m.items, seed = m.seed) }
+    fun resetMemories() = updateMemories(undo = true) { m -> styled(null, m.style).copy(items = m.items, seed = m.seed, whole = m.whole) }
 
     fun removeMemories() { val p = project ?: return; val c = memoryClip ?: return; if (c.memories == null) return; val run = TimelineOps.memoryRun(p, c.id).map { it.id }.toSet(); commit(p.copy(clips = p.clips.map { if (it.id in run) it.copy(memories = null) else it })) }
 
