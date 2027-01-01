@@ -4,6 +4,7 @@ import android.opengl.GLES20
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -108,6 +109,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         w = width; h = height; asp = w.toFloat() / h; sc = scene; pics = pictures; input = inputTex; hdr = useHdr; white = hdrWhite
         GLES20.glDisable(GLES20.GL_BLEND); GLES20.glDisable(GLES20.GL_DEPTH_TEST); GLES20.glDisable(GLES20.GL_CULL_FACE); GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         if (blank == 0) { val id = IntArray(1); GLES20.glGenTextures(1, id, 0); blank = id[0]; GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, blank); nice(); GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.allocateDirect(4)) }
+        if (offFrame(map)) surround(map)
         announce(scene, pics, w, h); pics.ready()
         val matte = pics.matte()
         val qw = max(2, w / 4); val qh = max(2, h / 4); val ew = max(2, w / 8); val eh = max(2, h / 8)
@@ -166,6 +168,29 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
     }
 
     private fun head(p: Prog) { p.f("uHdr", if (hdr) 1f else 0f); p.f("uWhite", white) }
+    /** The clip's picture doesn't reach all corners of the frame. */
+    private fun offFrame(m: FloatArray): Boolean {
+        for (i in 0 until 4) { val x = (i % 2).toFloat(); val y = (i / 2).toFloat(); val z = m[6] * x + m[7] * y + m[8]; val u = (m[0] * x + m[1] * y + m[2]) / z; val v = (m[3] * x + m[4] * y + m[5]) / z; if (u < -0.004f || u > 1.004f || v < -0.004f || v > 1.004f) return true }
+        return false
+    }
+
+    /** Where the clip's picture ends it goes on mirrored, out of focus and darker, instead of black. */
+    private fun surround(m: FloatArray) {
+        val d = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]); if (abs(d) < 1e-9f) return
+        val n = floatArrayOf(m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4], m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5], m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3])
+        for (i in 0 until 9) n[i] /= d
+        val straight = abs(m[1]) < 1e-3f && abs(m[3]) < 1e-3f && abs(m[6]) < 1e-3f && abs(m[7]) < 1e-3f && m[0] > 0f && m[4] > 0f
+        // Only edges that lie inside the frame melt into what's around them.
+        val l = -m[2] / m[0]; val t = -m[5] / m[4]; val r = l + 1f / m[0]; val o = t + 1f / m[4]; fun inside(v: Float) = if (!straight || v in 0.004f..0.996f) 0f else 1e6f
+        val p = prog("fill", MemShaders.FILL); val fw = max(2, w / 6); val fh = max(2, h / 6)
+        fun go(mode: Float) { map(p, m); p.f("uN0", n[0], n[1], n[2]); p.f("uN1", n[3], n[4], n[5]); p.f("uN2", n[6], n[7], n[8]); p.f("uMode", mode) }
+        val a = fbo("f0", fw, fh); into(a); p.use(); p.tex("uTex", 0, input); p.tex("uBack", 1, blank); go(0f); full(p)
+        var b = blur(a.tex, fbo("f1", fw, fh), fbo("f2", fw, fh), 2f); b = blur(b.tex, fbo("f1", fw, fh), fbo("f3", fw, fh), 3.4f); b = blur(b.tex, fbo("f1", fw, fh), fbo("f2", fw, fh), 4.4f)
+        val out = fbo("f9", w, h); into(out); p.use(); p.tex("uTex", 0, input); p.tex("uBack", 1, b.tex); go(1f); p.f("uPx", abs(m[0]) / w + abs(m[1]) / h, abs(m[3]) / w + abs(m[4]) / h); p.f("uSide", inside(l), inside(t), inside(r), inside(o))
+        p.f("uSoft", if (straight) h * 0.07f else 1f); p.f("uSize", w.toFloat(), h.toFloat()); p.f("uDim", if (hdr) 0.28f else 0.56f); full(p)
+        input = out.tex
+    }
+
     private fun map(p: Prog, m: FloatArray) { p.f("uH0", m[0], m[1], m[2]); p.f("uH1", m[3], m[4], m[5]); p.f("uH2", m[6], m[7], m[8]) }
 
     /** How much of a picture (x, y) shows in a window of another shape. */
@@ -291,6 +316,23 @@ void main() {
   s += (texture2D(uTex, q + uStep * 3.29) + texture2D(uTex, q - uStep * 3.29)) * 0.0945;
   s += (texture2D(uTex, q + uStep * 5.18) + texture2D(uTex, q - uStep * 5.18)) * 0.0104;
   gl_FragColor = s;
+}
+"""
+    /** 0 = the clip's picture and, past its edges, its mirror image; 1 = the frame with that (blurred) where the clip doesn't reach. */
+    const val FILL = """
+precision highp float;
+varying vec2 vP;
+uniform sampler2D uTex; uniform sampler2D uBack; uniform vec3 uH0; uniform vec3 uH1; uniform vec3 uH2; uniform vec3 uN0; uniform vec3 uN1; uniform vec3 uN2;
+uniform vec2 uPx; uniform vec2 uSize; uniform vec4 uSide; uniform float uSoft; uniform float uMode; uniform float uDim;
+void main() {
+  vec3 f = vec3(vP, 1.0); f = vec3(dot(uH0, f), dot(uH1, f), dot(uH2, f)); vec2 c = f.xy / f.z;
+  if (uMode < 0.5) {
+    vec2 r = mod(abs(c), 2.0); r = clamp(1.0 - abs(1.0 - r), 0.004, 0.996); vec3 g = vec3(r, 1.0); g = vec3(dot(uN0, g), dot(uN1, g), dot(uN2, g)); vec2 p = clamp(g.xy / g.z, 0.001, 0.999);
+    gl_FragColor = vec4(texture2D(uTex, vec2(p.x, 1.0 - p.y)).rgb, 1.0); return;
+  }
+  vec2 k = max(uPx, vec2(1e-6)); vec2 lo = c / k + uSide.xy; vec2 hi = (1.0 - c) / k + uSide.zw; float e = min(min(lo.x, lo.y), min(hi.x, hi.y)); vec2 t = vec2(vP.x, 1.0 - vP.y);
+  float away = smoothstep(0.0, 0.42, -e / uSize.y);
+  gl_FragColor = vec4(mix(texture2D(uBack, t).rgb * mix(1.0, uDim, away), texture2D(uTex, t).rgb, smoothstep(1.0, 1.0 + uSoft, e)), 1.0);
 }
 """
     /** The clip's picture times the person (or everything but the person), weight in alpha. */
