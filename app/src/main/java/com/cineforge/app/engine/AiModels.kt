@@ -88,7 +88,7 @@ object Ort {
  * Robust Video Matting (MobileNetV3): a person cut-out with real alpha (hair, motion blur) and a memory
  * of previous frames, so edges stay steady. Keep one per video stream; [reset] on a cut or a seek.
  */
-class Matting(private val ctx: Context) {
+class Matting(private val ctx: Context, private val model: String = MODEL) {
     private var rec: Array<OnnxTensor>? = null
     private var recW = 0; private var recH = 0
 
@@ -96,7 +96,7 @@ class Matting(private val ctx: Context) {
 
     /** Alpha (0..1, [bmp] size, top row first). [ratio] = how much the model looks at (0.25 for 1080p, 0.5 for small). */
     @Synchronized fun alpha(bmp: Bitmap, ratio: Float, passes: Int = 1): FloatArray { return Ort.busy {
-        val s = Ort.asset(ctx, MODEL)
+        val s = Ort.asset(ctx, model)
         val w = bmp.width; val h = bmp.height
         if (w != recW || h != recH) { reset(); recW = w; recH = h }
         val src = Ort.tensor(Ort.chw(bmp), 1, 3, h.toLong(), w.toLong())
@@ -105,7 +105,7 @@ class Matting(private val ctx: Context) {
         try {
             repeat(passes) {
                 val r = rec ?: Array(4) { Ort.tensor(floatArrayOf(0f), 1, 1, 1, 1) }
-                val res = s.run(mapOf("src" to src, "r1i" to r[0], "r2i" to r[1], "r3i" to r[2], "r4i" to r[3], "downsample_ratio" to ds))
+                val res = s.run(mapOf("src" to src, "r1i" to r[0], "r2i" to r[1], "r3i" to r[2], "r4i" to r[3], "downsample_ratio" to ds), OUT)
                 res.use {
                     val pha = (it.get("pha").get() as OnnxTensor).floatBuffer
                     pha.get(out, 0, min(out.size, pha.remaining()))
@@ -126,7 +126,11 @@ class Matting(private val ctx: Context) {
         /** The model looks best at the picture when its inner copy is about 512 px on the long side. */
         fun ratioFor(bmp: Bitmap): Float = min(1f, 512f / max(bmp.width, bmp.height))
 
+        private val OUT = setOf("pha", "r1o", "r2o", "r3o", "r4o")
         const val MODEL = "rvm.onnx"
+        /** The stronger one (ResNet-50): whole bodies without holes, finer hair; about three times slower. */
+        const val FINE = "rvm50.onnx"
+        fun best(ctx: Context) = if (Ort.has(ctx, FINE)) FINE else MODEL
         fun available(ctx: Context) = Ort.has(ctx, MODEL)
     }
 }

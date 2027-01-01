@@ -116,6 +116,8 @@ class MemScene {
     var inA: MemSprite? = null; var inB: MemSprite? = null; var inMix = 0f; var inside = 0f
     /** Projected light falling on the person (the last [back] picture). */
     var spill = 0f
+    /** How much the person takes on the light of the place behind them. */
+    var match = 0.8f
     val front = ArrayList<MemSprite>(64)
     /** Camera: how far away (1 = a picture at z 0 has its own size), where, and its roll. */
     var camD = 1f; var camX = 0f; var camY = 0f; var camZ = 0f; var roll = 0f
@@ -181,7 +183,7 @@ class MemoryDirector(
 
     /** An evening sky with the sun low: the person stands dark in front of it. Without a cut-out the shot itself is toned. */
     private fun sunset(s: MemScene) {
-        s.bg = MemScene.SUNSET; s.person = if (person) 1f else 0f; s.dark = 0.86f; s.rim = 0.9f; s.wrap = 0.35f
+        s.bg = MemScene.SUNSET; s.person = if (person) 1f else 0f; s.match = 0f; s.dark = 0.86f; s.rim = 0.9f; s.wrap = 0.35f
         s.sunX = freeX.coerceIn(0.1f, 0.9f); s.sunY = if (a >= 1f) 0.27f else 0.2f
     }
 
@@ -455,7 +457,7 @@ class MemoryDirector(
         // The next picture is pulled through the gate.
         val roll = 0.17f
         if (j > 0 && d < roll) { val p = smooth(d / roll); frame(j - 1, -h0 * p, 1f - p * 0.6f, 0.05f); frame(j, h0 * (1f - p), 0.4f + 0.6f * p, 0.05f) } else frame(j, 0f, if (j == 0) c01(t / 0.25f) else 1f, 0f)
-        if (person) { s.person = 1f; s.dark = 0.72f; s.rim = 0.6f; s.spill = 0.45f; s.wrap = 0.4f }
+        if (person) { s.person = 1f; s.match = 0f; s.dark = 0.72f; s.rim = 0.6f; s.spill = 0.45f; s.wrap = 0.4f }
         if (t < 0.3f) s.black = 1f - t / 0.3f
         s.zoom = 1.01f + 0.04f * t / max(3f, dur); s.dust = 0.25f
     }

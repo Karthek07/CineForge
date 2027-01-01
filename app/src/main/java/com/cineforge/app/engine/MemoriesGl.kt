@@ -127,6 +127,17 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
             into(q0); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, matte); map(p, map); p.f("uPerson", 1f); p.f("uStep", 0.5f / qw, 0.5f / qh); full(p)
             pull = blur(q0.tex, q1, fbo("p0", qw, qh), 1.5f).tex
         }
+        // The person's true colours at the edge. A hair's pixel is part hair, part old background: what the person and the old background
+        // look like around it (far, then near) tells how much of each, and the old background is taken out.
+        var nearF = blank; var nearB = blank; var who = blank
+        if (person) {
+            fun part(mode: Float, to: Fbo, far: Int, farB: Int) { val p = prog("parts", MemShaders.PARTS); into(to); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, matte); p.tex("uFar", 2, far); p.tex("uFarB", 3, farB); map(p, map); p.f("uMode", mode); p.f("uStep", 0.25f / to.w, 0.25f / to.h); full(p) }
+            val a0 = fbo("c0", ew, eh); val a1 = fbo("c1", ew, eh); part(0f, a0, blank, blank); val farF = blur(a0.tex, a1, fbo("cF", ew, eh), 3f).tex
+            part(1f, a0, blank, blank); val farB = blur(a0.tex, a1, fbo("cB", ew, eh), 3f).tex
+            val hw = max(2, w / 2); val hh = max(2, h / 2); val n0 = fbo("n0", hw, hh); val n1 = fbo("n1", hw, hh); val k = 1.15f * h / 1080f
+            part(2f, n0, farF, farB); nearF = blur(n0.tex, n1, fbo("nF", hw, hh), k).tex; part(3f, n0, farF, farB); nearB = blur(n0.tex, n1, fbo("nB", hw, hh), k).tex
+            who = mean("mp", farF)
+        }
         val s0 = fbo("s0", w, h); into(s0)
         // 1. What's behind.
         prog("back", MemShaders.BACK).let { p ->
@@ -139,7 +150,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         GLES20.glDisable(GLES20.GL_BLEND)
         // 2. The person.
         if (person || scene.inside > 0f) {
-            val e = fbo("d1", ew, eh); val light = blur(s0.tex, fbo("d0", ew, eh), e, 2.2f).tex
+            val e = fbo("d1", ew, eh); val light = blur(s0.tex, fbo("d0", ew, eh), e, 2.2f).tex; val place = if (person) mean("mb", light) else blank
             into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             val p = prog("person", MemShaders.PERSON); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, if (matte != 0) matte else blank); p.tex("uPull", 2, if (person) pull else blank); p.tex("uLight", 3, light); map(p, map)
             p.f("uHas", if (matte != 0) 1f else 0f); p.f("uAmount", if (person) scene.person else 1f); p.f("uPx", 1f / w, 1f / h); p.f("uAsp", asp)
@@ -148,7 +159,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
             val a = scene.inA; val b = scene.inB
             p.f("uInside", if (b != null) scene.inside else 0f); p.f("uMix", scene.inMix)
             if (b != null) { one(p, "A", a ?: b, 4); one(p, "B", b, 5) } else { p.tex("uMemA", 4, blank); p.tex("uMemB", 5, blank) }
-            p.tex("uSoft", 6, if (soft != 0) soft else blank)
+            p.tex("uNearF", 6, nearF); p.tex("uNearB", 7, nearB); p.tex("uWho", 8, who); p.tex("uPlace", 9, place); p.f("uMatch", if (person) scene.match else 0f)
             full(p); GLES20.glDisable(GLES20.GL_BLEND)
         }
         // 3. What's in front.
@@ -164,6 +175,8 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
+    /** One colour for a whole picture (weighted by its alpha), and how dark its darkest parts are. */
+    private fun mean(n: String, src: Int): Int { val p = prog("mean", MemShaders.MEAN); val o = fbo(n, 1, 1); into(o); p.use(); p.tex("uTex", 0, src); full(p); return o.tex }
     private fun head(p: Prog) { p.f("uHdr", if (hdr) 1f else 0f); p.f("uWhite", white) }
     /** The clip's picture doesn't reach all corners of the frame. */
     private fun offFrame(m: FloatArray): Boolean {
@@ -336,6 +349,26 @@ void main() {
   gl_FragColor = vec4(min(c, vec3(1.0)) * k, k);
 }
 """
+    /** The person's share (0, 2) or the old background's (1, 3) of every pixel, far view first; 2 and 3 are already cleaned with the far view. */
+    const val PARTS = HEAD + MAP + """
+uniform sampler2D uTex; uniform sampler2D uFar; uniform sampler2D uFarB; uniform float uMode; uniform vec2 uStep;
+void main() {
+  vec3 c = vec3(0.0); float a = 0.0; for (int i = 0; i < 4; i++) { vec2 o = uStep * vec2(mod(float(i), 2.0) < 0.5 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0); c += min(up(uTex, vP + o), vec3(1.0)); a += matte(vP + o); } c *= 0.25; a *= 0.25;
+  if (uMode < 0.5) { gl_FragColor = vec4(c * a, a); return; }
+  if (uMode < 1.5) { gl_FragColor = vec4(c * (1.0 - a), 1.0 - a); return; }
+  vec4 f = up4(uFar, vP); vec4 b = up4(uFarB, vP); vec3 F = f.a > 0.01 ? f.rgb / f.a : c; vec3 B = b.a > 0.01 ? b.rgb / b.a : c;
+  if (uMode < 2.5) { F = clamp(F + a * (c - a * F - (1.0 - a) * B), 0.0, 1.0); gl_FragColor = vec4(F * a, a); } else gl_FragColor = vec4(B * (1.0 - a), 1.0 - a);
+}
+"""
+    const val MEAN = """
+precision highp float;
+uniform sampler2D uTex;
+void main() {
+  vec4 s = vec4(0.0); float lo = 1.0; float lo2 = 1.0;
+  for (int j = 0; j < 12; j++) for (int i = 0; i < 12; i++) { vec4 c = texture2D(uTex, (vec2(float(i), float(j)) + 0.5) / 12.0); s += c; float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); if (l < lo) { lo2 = lo; lo = l; } else lo2 = min(lo2, l); }
+  gl_FragColor = vec4(s.rgb / max(s.a, 0.01), lo2);
+}
+"""
     const val BACK = HEAD + MAP + """
 uniform sampler2D uTex; uniform sampler2D uSoft; uniform sampler2D uSofter;
 uniform float uMode; uniform float uBlur; uniform vec3 uLook; uniform vec3 uTint; uniform vec3 uSun; uniform float uHas; uniform float uTime; uniform vec2 uStars;
@@ -447,24 +480,28 @@ void main() {
 }
 """
     const val PERSON = HEAD + MAP + """
-uniform sampler2D uTex; uniform sampler2D uPull; uniform sampler2D uLight; uniform sampler2D uMemA; uniform sampler2D uMemB; uniform sampler2D uSoft;
+uniform sampler2D uTex; uniform sampler2D uPull; uniform sampler2D uLight; uniform sampler2D uMemA; uniform sampler2D uMemB; uniform sampler2D uNearF; uniform sampler2D uNearB; uniform sampler2D uWho; uniform sampler2D uPlace; uniform float uMatch;
 uniform float uHas; uniform float uAmount; uniform vec2 uPx; uniform float uAsp; uniform float uDark; uniform float uRim; uniform float uWrap; uniform float uCast; uniform vec3 uLook; uniform vec3 uSun;
 uniform float uInside; uniform float uMix; uniform vec4 uCoverA; uniform vec4 uCoverB; uniform vec2 uLookA; uniform vec2 uLookB;
-// The cut-out's edge snapped to the picture: neighbours of the same colour vote.
-float fine(vec2 q, vec3 c0) {
-  float m0 = matte(q); if (m0 < 0.02 || m0 > 0.98) return m0;
-  float s = 0.0; float w = 0.0;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = vec2(float(i), float(j)) * uPx * 1.6; vec3 d = up(uTex, q + o) - c0; float k = exp(-dot(d, d) * 14.0); s += matte(q + o) * k; w += k; }
-  return mix(s / w, m0, 0.35);
-}
 vec3 look(vec3 c, vec2 k) { return mix(vec3(luma(c)), c, k.x) * k.y; }
 void main() {
-  vec2 q = vP; vec3 src = up(uTex, q); float m = uHas > 0.5 ? fine(q, src) : 1.0; float a = smoothstep(0.2, 0.9, m);
+  vec2 q = vP; vec3 src = up(uTex, q); float m = uHas > 0.5 ? matte(q) : 1.0; float a = clamp((m - 0.05) / 0.9, 0.0, 1.0);
   vec4 pu = up4(uPull, q); vec3 own = pu.rgb / max(pu.a, 0.004);
-  float shade = uCast > 0.0 ? uCast * smoothstep(0.0, 0.8, up4(uPull, q - vec2(0.012 / uAsp, 0.02)).a) * (1.0 - a) : 0.0;
+  float shade = uCast > 0.0 ? uCast * 0.5 * smoothstep(0.0, 1.0, up4(uPull, q - vec2(0.0, 0.008)).a) * (1.0 - a) : 0.0;
   if (a <= 0.002 && shade <= 0.002) { gl_FragColor = vec4(0.0); return; }
-  vec3 c = mix(src, own, (1.0 - smoothstep(0.55, 0.97, m)) * step(0.02, pu.a) * uHas);
+  vec3 c = src;
+  if (uHas > 0.5 && m < 0.995) {
+    vec4 f = up4(uNearF, q); vec4 b = up4(uNearB, q); vec3 F = f.a > 0.012 ? f.rgb / f.a : own; vec3 B = b.a > 0.012 ? b.rgb / b.a : src;
+    c = mix(F, max(F + m * (src - m * F - (1.0 - m) * B), 0.0), smoothstep(0.05, 0.7, m));
+  }
   c = mix(vec3(luma(c)), c, uLook.x) * uLook.y;
+  // The light of the place they are in now: as bright as it is there, and a little of its colour.
+  if (uMatch > 0.0) {
+    vec4 pv = texture2D(uPlace, vec2(0.5)); vec3 pl = pv.rgb; vec3 wh = texture2D(uWho, vec2(0.5)).rgb; float lb = luma(pl); float lp = luma(wh);
+    float g = clamp(pow((lb + 0.1) / (lp + 0.1), 0.5), 0.62, 1.15); vec3 t = mix(vec3(1.0), (pl + 0.03) / (lb + 0.03), 0.45);
+    // Where the place has no real black, the air is bright: the person stands in the same air.
+    vec3 d = c * g * t; d = mix(d, pl * 1.05, clamp((pv.a - 0.05) * 0.85, 0.0, 0.24)); float hi = luma(c); c = mix(c, d, uMatch * (1.0 - 0.3 * smoothstep(0.75, 1.0, hi)));
+  }
   vec3 li = min(up4(uLight, q).rgb, vec3(0.62));
   if (uInside > 0.0) {
     vec3 ma = look(texture2D(uMemA, (q - 0.5) * uCoverA.xy + uCoverA.zw).rgb, uLookA); vec3 mb = look(texture2D(uMemB, (q - 0.5) * uCoverB.xy + uCoverB.zw).rgb, uLookB); vec3 me = mix(ma, mb, uMix);

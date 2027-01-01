@@ -60,7 +60,7 @@ object MemoriesStore {
     fun has(ctx: Context, i: MemoryItem) = itemFile(ctx, i).length() > 32
 
     /** Cut-outs are named after the file and the stretch of it they cover. */
-    private fun matteStart(c: VideoClip) = "m_${hash("M2|${c.uri}")}_"
+    private fun matteStart(c: VideoClip) = "m_${hash("M3|${c.uri}")}_"
     private fun matteFile(ctx: Context, c: VideoClip) = File(dir(ctx), matteStart(c) + (if (c.isImage) "0_0" else "${c.startMs}_${c.endMs}") + ".matte")
     /** The cut-out that covers what clip [c] shows, or null when there is none yet. */
     fun matteFor(ctx: Context, c: VideoClip): File? {
@@ -154,29 +154,56 @@ object MemoriesStore {
         if (matteFor(ctx, c) != null) return true
         val out = matteFile(ctx, c)
         val tmp = File(out.path + ".part"); val body = File(out.path + ".body"); val pts = ArrayList<Long>(); val sizes = ArrayList<Int>(); val mid = ArrayList<Float>(); var w = 0; var h = 0
-        val grid = FloatArray(GW * GH); val defl = Deflater(Deflater.BEST_SPEED, true); val matting = Matting(ctx)
+        val grid = FloatArray(GW * GH); val defl = Deflater(Deflater.BEST_SPEED, true); val matting = Matting(ctx, Matting.best(ctx)); val gate = PersonGate()
         try {
             check(OpenCVLoader.initLocal()) { "OpenCV failed to load" }; check(Matting.available(ctx)) { "no cut-out model" }
             body.outputStream().buffered(1 shl 16).use { o ->
-                fun add(t: Long, b: Bitmap) {
-                    val a = matting.alpha(b, Matting.ratioFor(b), passes = if (pts.isEmpty()) 4 else 1); w = b.width; h = b.height
-                    var sum = 0f; var sx = 0f; var sy = 0f; for (y in 0 until h step 4) for (x in 0 until w step 4) { val v = a[y * w + x]; sum += v; sx += v * x; sy += v * y }
+                fun keep(t: Long, raw: ByteArray) {
+                    fun a(i: Int) = (raw[i].toInt() and 255) / 255f
+                    var sum = 0f; var sx = 0f; var sy = 0f; for (y in 0 until h step 4) for (x in 0 until w step 4) { val v = a(y * w + x); sum += v; sx += v * x; sy += v * y }
                     val there = sum * 16f > w * h * 0.004f; mid += if (there) (sx / sum + 0.5f) / w else -1f; mid += if (there) (sy / sum + 0.5f) / h else -1f
-                    val raw = ByteArray(w * h) { k -> (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() }
-                    for (y in 0 until GH) for (x in 0 until GW) grid[y * GW + x] += a[((y + 0.5f) / GH * h).toInt() * w + ((x + 0.5f) / GW * w).toInt()]
+                    for (y in 0 until GH) for (x in 0 until GW) grid[y * GW + x] += a(((y + 0.5f) / GH * h).toInt() * w + ((x + 0.5f) / GW * w).toInt())
                     defl.reset(); defl.setInput(raw); defl.finish(); val z = ByteArray(raw.size + raw.size / 100 + 64); var n = 0; while (!defl.finished()) n += defl.deflate(z, n, z.size - n)
                     o.write(z, 0, n); pts += t; sizes += n
                 }
+                /** The person of one picture. [look]: long side of what the model thinks about; the edges always come from the full picture. */
+                fun cut(b: Bitmap, look: Float): Mat {
+                    val a = matting.alpha(b, min(1f, look / max(b.width, b.height)), passes = if (pts.isEmpty()) 4 else 1); w = b.width; h = b.height
+                    val raw = ByteArray(w * h) { k -> (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() }
+                    val m = Mat(h, w, CvType.CV_8U); m.put(0, 0, raw); val c0 = Mat(); Utils.bitmapToMat(b, c0); val g = Mat(); Imgproc.cvtColor(c0, g, Imgproc.COLOR_RGBA2GRAY); c0.release(); gate.apply(m, g); g.release(); return m
+                }
+                fun add(t: Long, m: Mat) { val raw = ByteArray(w * h); m.get(0, 0, raw); keep(t, raw) }
                 if (c.isImage) {
-                    val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(c.uri))) { d, i, _ -> val k = min(1f, 1280f / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(16), (i.size.height * k).roundToInt().coerceAtLeast(16)); d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
-                    add(0L, b); b.recycle(); progress(1f)
+                    val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(c.uri))) { d, i, _ -> val k = min(1f, 1920f / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(16), (i.size.height * k).roundToInt().coerceAtLeast(16)); d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+                    val m = cut(b, 768f); add(0L, m); m.release(); b.recycle(); progress(1f)
                 } else {
-                    val from = c.startMs * 1000L; val to = c.endMs * 1000L; var next = Long.MIN_VALUE
-                    frames(ctx, Uri.parse(c.uri), from, to, 33_333L, 960, stop, { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + 33_000; true } else false }) { t, m, _ ->
-                        val rgba = Mat(); Imgproc.cvtColor(m, rgba, Imgproc.COLOR_BGR2RGBA); m.release()
-                        val b = Bitmap.createBitmap(rgba.cols(), rgba.rows(), Bitmap.Config.ARGB_8888); Utils.matToBitmap(rgba, b); rgba.release()
-                        add(t, b); b.recycle(); progress(((t - from).toFloat() / max(1L, to - from)).coerceIn(0f, 1f))
+                    val from = c.startMs * 1000L; val to = c.endMs * 1000L; 
+                    // Every picture of the clip up to 60 a second (a cut-out from the picture before trails behind somebody who moves). Above 40 a second
+                    // the model looks at every other one and the one between follows the movement. Very long clips get a quicker look.
+                    val secs = (to - from) / 1e6f; val look = if (secs > 25f) 576f else 768f; var next = Long.MIN_VALUE; var lastT = Long.MIN_VALUE; val t0 = System.currentTimeMillis(); var cuts = 0
+                    var before: Mat? = null; var beforeG: Mat? = null; var wait: Pair<Long, Mat>? = null
+                    fun small(m: Mat): Mat { val g = Mat(); Imgproc.cvtColor(m, g, Imgproc.COLOR_BGR2GRAY); val k = 480.0 / max(m.cols(), m.rows()); val s = Mat(); Imgproc.resize(g, s, Size(0.0, 0.0), k, k, Imgproc.INTER_AREA); g.release(); return s }
+                    val flow by lazy { org.opencv.video.DISOpticalFlow.create(org.opencv.video.DISOpticalFlow.PRESET_FAST) }
+                    /** [m] (the cut-out of picture [b]) moved to where everything is in picture [a]. */
+                    fun moved(m: Mat, a: Mat, b: Mat): Mat {
+                        val f = Mat(); flow.calc(a, b, f); val k = m.cols().toFloat() / a.cols(); val big = Mat(); Imgproc.resize(f, big, m.size(), 0.0, 0.0, Imgproc.INTER_LINEAR); f.release()
+                        val xy = FloatArray(m.cols() * 2); for (y in 0 until m.rows()) { big.get(y, 0, xy); for (x in 0 until m.cols()) { xy[x * 2] = x + xy[x * 2] * k; xy[x * 2 + 1] = y + xy[x * 2 + 1] * k }; big.put(y, 0, xy) }
+                        val o = Mat(); Imgproc.remap(m, o, big, Mat(), Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE); big.release(); return o
                     }
+                    frames(ctx, Uri.parse(c.uri), from, to, 33_333L, 1920, stop, { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + 16_600; true } else false }) { t, m, _ ->
+                        val fast = lastT != Long.MIN_VALUE && t - lastT < 25_000L; lastT = t
+                        if (fast && wait == null) { wait = t to small(m); m.release() }
+                        else {
+                            val rgba = Mat(); Imgproc.cvtColor(m, rgba, Imgproc.COLOR_BGR2RGBA); val g = small(m); m.release()
+                            val b = Bitmap.createBitmap(rgba.cols(), rgba.rows(), Bitmap.Config.ARGB_8888); Utils.matToBitmap(rgba, b); rgba.release()
+                            val now = cut(b, look); b.recycle(); cuts++
+                            wait?.let { (wt, wg) -> val p = moved(before!!, wg, beforeG!!); val n = moved(now, wg, g); Core.addWeighted(p, 0.5, n, 0.5, 0.0, p); add(wt, p); p.release(); n.release(); wg.release() }; wait = null
+                            add(t, now); before?.release(); beforeG?.release(); before = now; beforeG = g
+                        }
+                        progress(((t - from).toFloat() / max(1L, to - from)).coerceIn(0f, 1f))
+                    }
+                    wait?.let { (wt, wg) -> val p = moved(before!!, wg, beforeG!!); add(wt, p); p.release(); wg.release() }; before?.release(); beforeG?.release()
+                    CrashLog.log("memories", "cut out ${w}x$h, ${pts.size} pictures, $cuts looked at, ${(System.currentTimeMillis() - t0) / max(1, cuts)} ms each")
                 }
             }
             if (pts.isEmpty()) return false
@@ -185,7 +212,7 @@ object MemoriesStore {
                 body.inputStream().use { it.copyTo(o) }
             }
             return tmp.renameTo(out)
-        } finally { defl.end(); matting.reset(); tmp.delete(); body.delete() }
+        } finally { defl.end(); matting.reset(); gate.release(); tmp.delete(); body.delete() }
     }
 
     const val GW = 64; const val GH = 36
@@ -326,7 +353,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     @Volatile private var hungry = false
     /** After a jump the first picture waits a moment, so nothing pops in. */
     var patience = 0L
-    private var matteTex = 0; private var matteAt = -1; private var matteBuf: ByteBuffer? = null; private var matteBook: MemoriesStore.MatteBook? = null
+    private var matteTex = 0; private var matteAt = -1; private var matteBuf: ByteBuffer? = null; private var spare: ByteBuffer? = null; private var soon: Triple<Int, MemoriesStore.MatteBook, FutureTask<Unit>>? = null; private var matteBook: MemoriesStore.MatteBook? = null
 
     private fun book(mem: Int) = rt?.files?.getOrNull(mem)?.let { MemoriesStore.book(it) }
     private fun keyFor(b: MemoriesStore.FlipBook, t: Float, need: Float) = (b.number.toLong() shl 32) or (b.index(t).toLong() shl 8) or b.level(need * (if (live) 0.8f else 1f)).toLong()
@@ -386,7 +413,9 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     fun matteFor(us: Long) {
         val b = person ?: return; val i = b.index(us); if (i == matteAt && matteTex != 0) return
         val buf = matteBuf?.takeIf { it.capacity() == b.w * b.h } ?: ByteBuffer.allocateDirect(b.w * b.h).also { matteBuf = it }
-        b.read(i, buf); if (matteTex == 0) matteTex = MemTex.create() else { GLES20.glActiveTexture(MemTex.UPLOAD); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, matteTex) }
+        val ahead = soon; if (ahead != null && ahead.first == i && ahead.second === b && ahead.third.isDone && runCatching { ahead.third.get() }.isSuccess) { buf.clear(); spare!!.rewind(); buf.put(spare!!); buf.flip() } else b.read(i, buf)
+        if (live && i + 1 < b.count) { if (ahead?.third?.isDone != false) { val s = spare?.takeIf { it.capacity() == b.w * b.h } ?: ByteBuffer.allocateDirect(b.w * b.h).also { spare = it }; soon = Triple(i + 1, b, FutureTask<Unit> { b.read(i + 1, s) }.also { POOL.execute(it) }) } }
+        if (matteTex == 0) matteTex = MemTex.create() else { GLES20.glActiveTexture(MemTex.UPLOAD); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, matteTex) }
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1); GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, b.w, b.h, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf); GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4); matteAt = i
     }
     override fun matte(): Int = if (person == null) 0 else matteTex
