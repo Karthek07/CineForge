@@ -4,6 +4,7 @@ O=$1; mkdir -p "$O"; F="ffmpeg -y -loglevel error -nostdin"
 V="-f lavfi -i testsrc2=s=640x360:r=25:d=2"; A="-f lavfi -i sine=f=440:d=2:r=48000"
 m() { n=$1; shift; $F "$@" "$O/$n" || { echo "sample $n couldn't be made"; rm -f "$O/$n"; }; }
 # --- video
+m ref.mp4 $V $A -c:v libx264 -pix_fmt yuv420p -crf 12 -c:a aac
 m xvid.avi $V $A -c:v mpeg4 -vtag XVID -q:v 4 -c:a libmp3lame
 m mjpeg.avi $V $A -c:v mjpeg -q:v 3 -pix_fmt yuvj422p -c:a pcm_s16le
 m h264.avi $V $A -c:v libx264 -bf 2 -pix_fmt yuv420p -c:a ac3
@@ -25,7 +26,7 @@ m lossless.mkv $V $A -c:v ffv1 -c:a flac
 m dts.mkv $V $A -c:v libx264 -pix_fmt yuv420p -c:a dca -strict -2
 m pro422.mp4 $V $A -c:v libx264 -profile:v high422 -pix_fmt yuv422p10le -c:a aac
 m turned.avi -f lavfi -i testsrc2=s=360x640:r=30000/1001:d=2 -c:v mpeg4 -q:v 4
-m dv.dv -f lavfi -i testsrc2=s=720x576:r=25:d=2 -c:v dvvideo -pix_fmt yuv420p -aspect 16:9 -an
+m dv.dv -f lavfi -i testsrc2=s=720x576:r=25:d=1 -c:v dvvideo -pix_fmt yuv420p -aspect 16:9 -an
 m tiny.avi -f lavfi -i testsrc2=s=96x64:r=15:d=2 -c:v cinepak
 m moving.gif -f lavfi -i testsrc2=s=320x180:r=10:d=2
 head -c 60000 "$O/xvid.avi" > "$O/cut.avi"; head -c 50000 /dev/urandom > "$O/broken.avi"
