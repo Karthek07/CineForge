@@ -214,8 +214,14 @@ fun MemoriesPanel(vm: EditorViewModel) {
         }
         Name("Behind you")
         SwipeRow { Memories.BACKS.forEachIndexed { i, n -> Pill(n, m.back == i) { vm.updateMemories(undo = true) { it.copy(back = i) } } } }
-        Spacer(Modifier.height(8.dp))
         @Composable fun s(label: String, v: Float, d: Float, set: (Memories, Float) -> Memories) = ValueSlider(label, "${(v * 100).roundToInt()}", v, 0f..1f, default = d) { x -> vm.updateMemories { set(it, x) } }
+        if (m.needsCut && m.look != MemoryStyle.INSIDE && m.look != MemoryStyle.POLAROID) {
+            Name("Focus")
+            SwipeRow { Memories.FOCUS.forEachIndexed { i, n -> Pill(n, m.focus == i) { vm.updateMemories(undo = true) { it.copy(focus = i) } } } }
+            if (m.focus != 0) { Spacer(Modifier.height(8.dp)); s("Softness", m.soft, 0.5f) { a, v -> a.copy(soft = v) } }
+            if (m.focus == 3) s("How fast it changes", m.pull, 0.5f) { a, v -> a.copy(pull = v) }
+        }
+        Spacer(Modifier.height(8.dp))
         s("How many", m.many, 0.6f) { a, v -> a.copy(many = v) }
         s("Size", m.size, 0.5f) { a, v -> a.copy(size = v) }
         s("Speed", m.speed, 0.5f) { a, v -> a.copy(speed = v) }
