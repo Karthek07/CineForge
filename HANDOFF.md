@@ -864,3 +864,4 @@ The owner sent a reel (silhouette before a sunset, small clips of memories aroun
 - **UI** (`ui/MemoriesUi.kt`): card on the home screen (style, your video, your memories, Make it), tool "Memories" in Story and in a clip's VFX.
 - Tests: `MemoriesTest` (files, all styles wide and upright as exports, editing, split, transition, beat, the app's own export, screens, 5 minutes of changing while playing, photo, compound clip). The emulator can't decode 10-bit HEVC into memory, so HDR memories were only checked by calculation.
 
+- Known: on the emulator the first export after the HDR test files can end with DECODER_INIT_FAILED (its HEVC decoder breaks and takes the others with it for a moment).
