@@ -267,7 +267,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         }
         val px = (sc.camD - s.z).coerceAtLeast(0.05f) / sc.camD / h
         if (s.shadow > 0.01f) { val g = s.shadowSoft * 2.2f + px * 2f; if (corners(s, g, s.shadowY)) { val p = prog("shadow", MemShaders.SHADOW); p.use(); p.f("uSize", s.w, s.h); p.f("uP", s.round, s.shadowSoft, s.shadow * min(1f, s.alpha * 1.2f), s.shadowY); draw(p) } }
-        val out = if (s.kind == MemSprite.FILM) 0f else px * 2f
+        val out = if (s.kind == MemSprite.FILM) 0f else px * 2f + (if (s.kind == MemSprite.GLASS) s.blur else 0f)
         if (!corners(s, out, 0f, film = s.kind == MemSprite.FILM, filmPad = px * 2f)) return
         val p = prog("sprite", MemShaders.SPRITE); p.use(); head(p)
         p.tex("uPic", 0, if (pic != 0) pic else blank)
@@ -276,7 +276,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         val (cx, cy) = cover(pa, if (s.pw > 0f) s.pw / s.ph else win); val kx = if (s.pw > 0f) s.w / s.pw else 1f; val ky = if (s.pw > 0f) s.h / s.ph else 1f
         p.f("uCover", cx * kx / s.zoom, cy * ky / s.zoom, 0.5f + s.panX + (if (s.pw > 0f) cx * s.px / s.pw / s.zoom else 0f), 0.5f + s.panY - (1f - cy) * 0.12f + (if (s.pw > 0f) cy * s.py / s.ph / s.zoom else 0f))
         p.f("uLook", s.sat, s.gain, s.fade, s.light); p.f("uTint", s.tr, s.tg, s.tb); p.f("uBlur", s.blur, s.mx, s.my); p.f("uFlip", if (heroPic) 1f else 0f); p.f("uNone", if (s.mem == MemSprite.NONE) 1f else 0f)
-        p.f("uDev", s.dev); p.f("uGlare", s.glare); p.f("uTilt", sin(s.ry), -sin(s.rx)); p.f("uCut", s.cut, s.rough)
+        p.f("uDev", s.dev); p.f("uGlare", s.glare); p.f("uTilt", sin(s.ry), -sin(s.rx)); p.f("uCut", s.cut, s.rough, s.clear)
         s.poly?.let { v -> for (i in 0 until 5) p.f("uV$i", v[i * 2] * s.w / 2f, v[i * 2 + 1] * s.h / 2f) }
         draw(p)
     }
@@ -513,12 +513,12 @@ vec3 pic(vec2 p, vec2 win) {
 float box(vec2 p, vec2 b, float r) { vec2 d = abs(p) - b + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
 float cov(float d) { return uEdge.w > 0.0 ? smoothstep(0.0, uEdge.w, -d) : clamp(0.5 - d / uPx, 0.0, 1.0); }
 float side(vec2 p, vec2 a, vec2 b) { vec2 e = b - a; float l = length(e); return l < 1e-4 ? -10.0 : dot(p - a, vec2(e.y, -e.x)) / l; }
-uniform vec2 uTilt; uniform vec2 uCut;
+uniform vec2 uTilt; uniform vec3 uCut;
 // One side of a broken piece: how far outside it [p] is, which way it looks, how far along it. No break is a ruler's line.
-void edge(vec2 p, vec2 a, vec2 b, float sd, inout float d, inout vec2 n, inout float run) {
+void edge(vec2 p, vec2 a, vec2 b, float sd, inout float d, inout vec2 n, inout float run, inout float cor) {
   vec2 e = b - a; float l = length(e); if (l < 1e-4) return; vec2 m = vec2(e.y, -e.x) / l; float s = dot(p - a, e) / l; float q = dot(p - a, m); float id = sd * 7.3 + uV0.x * 31.0 + uV2.y * 17.0; float ends = smoothstep(0.0, 0.03, min(s, l - s));
   q += uCut.y * ends * (0.010 * min(l, 0.5) * noise(vec2(s * 7.0, id)) + 0.0030 * noise(vec2(s * 42.0, id + 3.0)) + 0.0011 * noise(vec2(s * 190.0, id + 9.0)));
-  if (q > d) { d = q; n = m; run = s + sd; }
+  if (q > d) { d = q; n = m; run = s + sd; cor = max(min(s, l - s), 0.0); }
 }
 void main() {
   vec2 p = vP; vec2 hs = uSize * 0.5; vec3 c; float a;
@@ -539,27 +539,39 @@ void main() {
     float hole = clamp(0.5 - ho / max(uPx, uBlur.x * 1.2), 0.0, 1.0); c = mix(c, vec3(0.9, 0.72, 0.5) * uLook.y * 0.55, hole * 0.9); c += vec3(0.16, 0.08, 0.03) * smoothstep(uSize.y * 0.035, 0.0, abs(abs(p.y) - hs.y)) * uLook.y * 0.5;
     if (uBlur.x > 0.004) a = smoothstep(uBlur.x, -uBlur.x, d);
   } else {
-    // Broken glass: uneven edges, the cut side of the pane where it turns towards us, light lines, and reflections on its face.
-    float d = max(max(max(side(p, uV0, uV1), side(p, uV1, uV2)), max(side(p, uV2, uV3), side(p, uV3, uV4))), side(p, uV4, uV0));
-    if (d > uPx) { gl_FragColor = vec4(0.0); return; }
-    vec2 n = vec2(0.0, 1.0); float run = 0.0; float dep = 0.0;
-    if (d > -0.05) { d = -9.0; edge(p, uV0, uV1, 1.0, d, n, run); edge(p, uV1, uV2, 2.0, d, n, run); edge(p, uV2, uV3, 3.0, d, n, run); edge(p, uV3, uV4, 4.0, d, n, run); edge(p, uV4, uV0, 5.0, d, n, run); }
-    a = clamp(0.5 - d / max(uPx, uBlur.x), 0.0, 1.0); if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
-    float small = min(1.0, min(uSize.x, uSize.y) / 0.16); float open = smoothstep(0.0, 0.35, uDev); float wide = 0.0125 * (0.3 + 0.7 * small) * mix(0.10 + 0.5 * pow(noise(vec2(run * 5.0, n.x * 9.0)), 3.0), 0.14 + 1.6 * max(0.0, dot(n, uTilt)) + 0.28 * noise(vec2(run * 9.0, n.x * 7.0)), open);
-    float lit = dot(n, normalize(vec2(-0.55, -0.83))); float in_ = -d - wide; float face = clamp(0.5 + in_ / uPx, 0.0, 1.0);
-    c = uNone > 0.5 ? vec3(0.62, 0.74, 0.76) * uLook.y : pic(p, uSize); float body = uNone > 0.5 ? 0.14 : 0.985;
-    // Its face: a window of light that slides over it, sharp on one side.
-    float u = dot(p, vec2(0.82, 0.57)) / max(uSize.x, uSize.y) + 0.5; float sh = fract(u * 0.55 + uGlare + dot(uTilt, vec2(0.9, 0.7)));
-    float w1 = smoothstep(0.0, 0.006, sh - 0.30) * smoothstep(0.17, 0.0, sh - 0.33); float w2 = smoothstep(0.0, 0.005, sh - 0.245) * smoothstep(0.0, 0.005, 0.275 - sh);
-    vec3 sky = vec3(0.80, 0.90, 1.0); float shine = (w1 * 0.20 + w2 * 0.12) * (0.25 + 0.75 * open) + 0.05 * smoothstep(0.55, 1.0, u) * open; c += sky * shine * uLook.y; body = max(body, min(1.0, body + shine * 2.0));
+    // Broken glass: uneven edges, the cut side of the pane where it turns towards us, thin warm light in the edges, reflections on its face.
+    float d = max(max(max(side(p, uV0, uV1), side(p, uV1, uV2)), max(side(p, uV2, uV3), side(p, uV3, uV4))), side(p, uV4, uV0)); float px = max(uPx, uBlur.x);
+    if (d > px) { gl_FragColor = vec4(0.0); return; }
+    vec2 n = vec2(0.0, 1.0); float run = 0.0; float cor = 1.0;
+    if (d > -0.06 || uNone > 0.5) { d = -9.0; edge(p, uV0, uV1, 1.0, d, n, run, cor); edge(p, uV1, uV2, 2.0, d, n, run, cor); edge(p, uV2, uV3, 3.0, d, n, run, cor); edge(p, uV3, uV4, 4.0, d, n, run, cor); edge(p, uV4, uV0, 5.0, d, n, run, cor); }
+    a = clamp(0.5 - d / px, 0.0, 1.0); if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
+    float size = min(uSize.x, uSize.y); float small = min(1.0, size / 0.16); float open = smoothstep(0.0, 0.35, uDev); float soft = uPx / px;
+    float wide = 0.0105 * (0.35 + 0.65 * small) * mix(0.10 + 0.5 * pow(noise(vec2(run * 5.0, n.x * 9.0)), 3.0), 0.42 + 1.3 * max(0.0, dot(n, uTilt)) + 0.35 * noise(vec2(run * 4.0, n.x * 7.0)), open);
+    float lit = dot(n, normalize(vec2(-0.45, -0.89))); float in_ = -d - wide; float face = clamp(0.5 + in_ / px, 0.0, 1.0);
+    vec3 warm = mix(vec3(0.90, 0.95, 1.0), vec3(1.0, 0.83, 0.62), smoothstep(0.35, 0.75, noise(vec2(run * 5.0 + uV0.x * 9.0, 2.0)))); vec2 q = p / uSize; float u = dot(q, vec2(0.62, 0.78)) + 0.5;
+    // Its face: nearly nothing but a veil of light, clearer on one side, and a window of light that slides over it.
+    float sh = fract(u * 0.5 + uGlare + dot(uTilt, vec2(0.9, 0.7))); float w1 = smoothstep(0.0, 0.008, sh - 0.30) * smoothstep(0.20, 0.0, sh - 0.33); float w2 = smoothstep(0.0, 0.006, sh - 0.245) * smoothstep(0.0, 0.006, 0.272 - sh);
+    float shine = (w1 * 0.17 + w2 * 0.10) * (0.25 + 0.75 * open); float body;
+    if (uNone > 0.5) {
+      float veil = 0.05 + 0.17 * smoothstep(0.1, 1.0, 1.0 - u) + 0.05 * noise(p * 23.0 + uV0 * 5.0);
+      float gem = smoothstep(0.085, 0.03, size); veil = mix(veil, 0.14 + 0.62 * smoothstep(-0.25, 0.9, lit) + 0.10 * noise(p * 160.0), gem);   // splinters: every side of them catches another light
+      c = mix(vec3(0.84, 0.88, 0.92), vec3(1.0, 0.95, 0.88), 0.5 + 0.5 * lit) * uLook.y; body = (veil + shine) * uCut.z;
+    } else { c = pic(p, uSize); body = 0.985; c += vec3(1.0, 0.97, 0.93) * (shine * 0.6 + 0.02 * smoothstep(0.5, 0.0, u) * open) * uLook.y; }
     if (face < 1.0) {
-      // The cut side: what's inside bent hard, green as thick glass is, with the fine ribs a break leaves.
-      vec3 deep = uNone > 0.5 ? vec3(0.5, 0.7, 0.68) : pic(p - n * (0.05 + 2.2 * (wide + d)), uSize); float rib = 0.6 * noise(vec2(run * 34.0 + d * 260.0, 3.0)) + 0.4 * noise(vec2(run * 210.0 - d * 300.0, d * 60.0)); float up_ = max(lit, 0.0);
-      vec3 cut = deep * vec3(0.60, 0.76, 0.73) * (0.62 + 0.3 * rib) + vec3(0.82, 0.95, 0.94) * (0.05 + 0.55 * up_ * up_ + 0.13 * rib * (0.3 + up_)) * uLook.y; c = mix(cut, c, face); body = mix(0.95, body, face);
+      // The cut side: what's inside bent hard, with the fine ribs a break leaves.
+      float rib = 0.6 * noise(vec2(run * 34.0 + d * 260.0, 3.0)) + 0.4 * noise(vec2(run * 210.0 - d * 300.0, d * 60.0)); float up_ = max(lit, 0.0); vec3 deep = uNone > 0.5 ? vec3(0.42, 0.43, 0.44) * uLook.y : mix(pic(p - n * (0.045 + 2.0 * (wide + d)), uSize), vec3(0.55, 0.56, 0.56) * uLook.y, 0.38);
+      vec3 cut = deep * (0.66 + 0.4 * rib) + mix(vec3(0.95, 0.97, 1.0), warm, 0.6) * (0.07 + 0.55 * up_ * up_ + 0.28 * rib * rib) * uLook.y; float k = 1.0 - face; c = mix(c, cut, k); body = mix(body, uNone > 0.5 ? (0.34 + 0.34 * up_ + 0.2 * rib) * max(uCut.z, 0.0) : 0.95, k);
     }
-    // Light caught by both edges of the cut.
-    float l1 = exp(-pow(max(-d - uPx * 0.7, 0.0) / max(uPx * 1.1, 0.0011), 2.0)); float l2 = exp(-pow(in_ / max(uPx * 0.9, 0.0009), 2.0)); float k = l1 * (0.30 + 0.66 * smoothstep(-0.35, 0.9, lit)) + l2 * (0.10 + 0.5 * smoothstep(0.0, 1.0, lit)); float gl = noise(vec2(run * 13.0, 5.0)); k *= mix(0.12 + 0.95 * gl * gl, 0.5 + 0.55 * gl, open);
-    c += sky * k * uLook.y * 0.95 * uCut.x; body = max(body, min(1.0, k)); a *= body;
+    // Close to the lens and out of focus: a soft shape with soft light along its rim.
+    if (soft < 0.3 && uNone > 0.5) {
+      a = smoothstep(px * 0.9, -px * 0.9, d); float rim = exp(-pow((d + px * 0.55) / (px * 0.95), 2.0)) * (0.35 + 0.65 * smoothstep(-0.6, 0.9, lit)) * (0.55 + 0.6 * noise(vec2(run * 4.0, 7.0)));
+      float al = clamp((0.07 + 0.15 * smoothstep(0.1, 1.0, 1.0 - u) + 0.62 * rim * uCut.x) * uCut.z, 0.0, 0.92) * a * uAlpha; gl_FragColor = vec4(mix(vec3(0.93, 0.94, 0.95), warm, 0.45) * al, al); return;
+    }
+    // Light in both edges of the cut: thin, uneven, burning bright in a few places and in the corners.
+    float lw = max(uPx * 1.05, 0.00125); float l1 = exp(-pow(max(-d - uPx * 0.6, 0.0) / max(lw, px * 0.8), 2.0)); float l2 = exp(-pow(in_ / max(lw * 0.85, px * 0.8), 2.0)) * uCut.z; float gl = noise(vec2(run * 13.0 + uV1.y * 7.0, 5.0));
+    float hot = pow(noise(vec2(run * 7.0 + uGlare * 9.0, uV1.x * 13.0)), 4.0) * 2.6 + 1.1 * exp(-cor / 0.009); float k = l1 * (0.55 + 0.6 * smoothstep(-0.5, 0.9, lit)) + l2 * (0.16 + 0.5 * smoothstep(-0.2, 1.0, lit)); k *= mix(0.12 + 0.95 * gl * gl, 0.42 + 0.6 * gl, open);
+    k += hot * exp(-pow(max(-d, 0.0) / (max(lw, px * 0.8) * 2.1), 2.0)) * (0.35 + 0.65 * open); k *= uCut.x * mix(0.62, 1.0, soft); if (uCut.z < 0.2 && uNone > 0.5) k *= smoothstep(0.34, 0.62, noise(vec2(run * 9.0 + uV0.y * 21.0, 8.0)) * 0.75 + noise(vec2(run * 3.1, uV1.y * 11.0)) * 0.55);
+    c = c * max(body, 0.0) + warm * k * max(uLook.y, 0.9); body = clamp(body + k * 0.9, 0.0, 1.0); a *= uAlpha; gl_FragColor = vec4(c * a, body * a); return;
   }
   a *= uAlpha; gl_FragColor = vec4(c * a, a);
 }
