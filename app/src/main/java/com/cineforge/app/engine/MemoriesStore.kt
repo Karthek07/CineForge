@@ -224,6 +224,13 @@ object MemoriesStore {
             DataInputStream(f.inputStream().buffered()).use { i -> check(i.readInt() == MATTE); w = i.readInt(); h = i.readInt(); count = i.readInt(); check(count in 1..200_000 && w in 1..4000 && h in 1..4000); grid = FloatArray(GW * GH) { i.readFloat() }; pts = LongArray(count) { i.readLong() }; size = IntArray(count) { i.readInt() }; mid = FloatArray(count * 2) { i.readFloat() } }
             at = LongArray(count); var p = 16L + 4L * GW * GH + 20L * count; for (k in 0 until count) { at[k] = p; p += size[k] }; check(f.length() >= p) { "cut short" }; cover = grid.average().toFloat()
         }
+        /** How wide the person is (share of the picture's width), from a few frames over the clip. */
+        val wide: Float by lazy {
+            val b = ByteBuffer.allocate(w * h); val l = ArrayList<Float>()
+            for (k in 0 until 7) { read((count - 1) * k / 6, b); val a = b.array(); var n = 0; for (x in 0 until w step 4) { var c = 0; for (y in 0 until h step 4) if (a[y * w + x].toInt() and 255 > 127) c++; if (c * 4 > h * 0.08f) n++ }; l += n * 4f / w }
+            l.sort(); l[l.size / 2]
+        }
+
         /** Where the middle of the person is around [us] (0..1), calmly: averaged over [about] µs to both sides. Null when nobody is there. */
         fun middle(us: Long, about: Long): Pair<Float, Float>? {
             var w = 0f; var x = 0f; var y = 0f

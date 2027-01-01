@@ -4514,9 +4514,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** [c] zoomed until it fills the frame; it slides so the person stays in it. */
     private fun filled(p: Project, c: VideoClip): VideoClip {
-        val fa = frameAspect(p); val sa = c.width.toFloat() / c.height; val k = maxOf(sa / fa, fa / sa); val wide = sa > fa; val lim = (k - 1f) / 2f
-        val base = c.copy(transform = c.transform.copy(x = 0f, y = 0f, scale = k), keyframes = c.keyframes.filter { it.id !in moved })
-        val store = com.cineforge.app.engine.MemoriesStore; val b = store.matteFor(ctx, c)?.let { store.matte(it) } ?: return base
+        val fa = frameAspect(p); val sa = c.width.toFloat() / c.height; val wide = sa > fa; val all = maxOf(sa / fa, fa / sa)
+        val store = com.cineforge.app.engine.MemoriesStore; val b = store.matteFor(ctx, c)?.let { store.matte(it) }?.takeIf { it.cover > 0.004f }
+        // A close-up would hide every memory: then the person gets nine tenths of the width and stands at the bottom, so nothing is cut in mid-air.
+        val close = wide && b != null && b.wide * all > 1f; val k = if (close) (0.9f / b!!.wide.coerceAtLeast(0.05f)).safeIn(1f, all) else all; val lim = (k - 1f) / 2f
+        val base = c.copy(transform = c.transform.copy(x = 0f, y = if (close) (1f - k * fa / sa) / 2f else 0f, scale = k), keyframes = c.keyframes.filter { it.id !in moved })
+        if (b == null) return base
         fun at(m: Pair<Float, Float>) = (-((if (wide) m.first else m.second - 0.1f) - 0.5f) * k).safeIn(-lim, lim)
         fun still(v: Float) = base.copy(transform = if (wide) base.transform.copy(x = v) else base.transform.copy(y = v))
         if (c.isImage) return b.middle(0L, 1_000L)?.let { still(at(it)) } ?: base

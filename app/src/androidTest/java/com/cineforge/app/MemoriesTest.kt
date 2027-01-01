@@ -78,8 +78,8 @@ class MemoriesTest {
     private fun styles(from: Int, to: Int, aspect: String = Project.ASPECT_16_9, tag: String = "") {
         open(TestKit.asset("person.mp4"), aspect = aspect); slow(); TestKit.main { vm.addMemories(mix.map { TestKit.asset(it) }, from) }
         check(TestKit.waitFor(60) { vm.project!!.clips[0].memories?.items?.size == mix.size }, "memories added"); ready()
-        if (aspect == Project.ASPECT_9_16) { check(TestKit.waitFor(10) { vm.project!!.clips[0].transform.scale > 3f }, "the shot fills the upright frame"); TestKit.main { val c = vm.project!!.clips[0]; TestKit.log("     framing ${c.transform.scale} ${c.transform.x} keys ${c.keyframes.map { it.id + it.keys.size }}")
-            vm.setMemoryFill(false); check(vm.project!!.clips[0].transform.scale == 1f && vm.project!!.clips[0].keyframes.isEmpty(), "whole shot"); vm.undo(); check(vm.project!!.clips[0].transform.scale > 3f, "and back") } }
+        if (aspect == Project.ASPECT_9_16) { check(TestKit.waitFor(10) { vm.project!!.clips[0].transform.scale > 1.3f }, "the shot fills the upright frame"); TestKit.main { val c = vm.project!!.clips[0]; TestKit.log("     framing ${c.transform.scale} ${c.transform.x} ${c.transform.y} keys ${c.keyframes.map { it.id + it.keys.size }}")
+            vm.setMemoryFill(false); check(vm.project!!.clips[0].transform.scale == 1f && vm.project!!.clips[0].keyframes.isEmpty(), "whole shot"); vm.undo(); check(vm.project!!.clips[0].transform.scale > 1.3f, "and back") } }
         for (i in from..to) {
             val s = MemoryStyle.of(i); TestKit.main { vm.updateMemories { it.copy(style = i, front = s.front, line1 = s.line1) } }; ready()
             TestKit.main { val c = vm.project!!.clips[0]; check(!c.memories!!.needsCut || MemoriesStore.matteFor(TestKit.ctx, c) != null, "${s.title}: cut-out there") }
@@ -101,7 +101,7 @@ class MemoriesTest {
         TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "tall.mp4"), 1) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories?.items?.size == 3 }, "three added")
         check(m()!!.style == 1 && m()!!.front, "style with its own settings"); ready()
         TestKit.main { vm.addMemories(uris("coffee.jpg", "scene.png"), 0) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories?.items?.size == 4 }, "one more, the same one not twice"); check(m()!!.style == 1, "the style stays")
-        TestKit.main { vm.moveMemory(0, 1) }; check(m()!!.items[1].uri.contains("take1"), "moved"); val st = m()!!.items[1].startMs; TestKit.main { vm.otherMoment(1) }; check(m()!!.items[1].startMs != st, "another moment $st → ${m()!!.items[1].startMs}"); ready()
+        TestKit.main { vm.moveMemory(0, 1) }; check(m()!!.items[1].uri.contains("take1"), "moved"); val st = m()!!.items[2].startMs; TestKit.main { vm.otherMoment(2) }; check(m()!!.items[2].startMs != st, "another moment $st → ${m()!!.items[2].startMs}"); ready()
         TestKit.main { vm.dropMemory(0) }; check(m()!!.items.size == 3, "one removed"); TestKit.main { vm.undo() }; check(m()!!.items.size == 4, "undo"); TestKit.main { vm.redo() }; check(m()!!.items.size == 3, "redo")
         TestKit.main { vm.updateMemories { it.copy(line1 = "HELLO", many = 1f) }; vm.setMemoryStyle(7) }; check(m()!!.line1 == "HELLO" && m()!!.style == 7, "own words stay with a new style")
         TestKit.main { vm.resetMemories() }; check(m()!!.line1 == "THANK YOU" && m()!!.many == 0.6f && m()!!.items.size == 3 && m()!!.style == 7, "reset")

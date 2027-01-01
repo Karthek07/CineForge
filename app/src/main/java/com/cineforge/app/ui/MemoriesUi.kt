@@ -202,7 +202,7 @@ fun MemoriesPanel(vm: EditorViewModel) {
             if (m != null) {
                 Pill("Shuffle", false) { vm.updateMemories(undo = true) { it.copy(seed = it.seed % 997 + 1) } }
                 if (!m.look.needsPerson) Pill("Me in front", m.front) { vm.updateMemories(undo = true) { it.copy(front = !it.front) } }
-                if (vm.memoryOffShape(c)) { val full = c.transform.scale > 1.05f; Pill("Fill the frame", full) { vm.setMemoryFill(!full) } }
+                if (vm.memoryOffShape(c)) { val full = c.transform.scale > 1.05f || c.transform.y != 0f; Pill("Fill the frame", full) { vm.setMemoryFill(!full) } }
                 Pill("Words", m.title) { vm.updateMemories(undo = true) { it.copy(title = !it.title) } }
                 Pill("On the beat", m.beat) { if (!m.beat && vm.beatMarks.isEmpty()) vm.say("Add music first. Then new memories come on its beat.") else vm.updateMemories(undo = true) { it.copy(beat = !it.beat) } }
             }
