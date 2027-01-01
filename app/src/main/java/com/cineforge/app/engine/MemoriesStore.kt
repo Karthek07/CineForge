@@ -294,7 +294,7 @@ class MemoriesRuntime(
 
 /** The written lines as pictures. */
 class MemoryLetters(private val ctx: Context, m: Memories) {
-    private val lines = listOf(m.line1, m.line2, "++", "rec", m.line1.ifBlank { m.line2 }, m.line2)
+    private val lines = listOf(m.line1, m.line2, "++", "rec", m.line1.ifBlank { m.line2 }, if (m.look == MemoryStyle.YEAR) m.line2.ifBlank { m.line1.ifBlank { Memories.year() } } else m.line2)
     private val info = arrayOfNulls<MemText>(6); private val tex = IntArray(6); private val bmp = arrayOfNulls<Bitmap>(6)
     init { for (i in lines.indices) runCatching { make(i, lines[i].trim().take(40)) }.onFailure { CrashLog.error("memories-text", it) } }
     fun text(i: Int): MemText? = info.getOrNull(i)

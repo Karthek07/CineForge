@@ -45,6 +45,8 @@ data class Memories(
     val needsCut get() = front || look.needsPerson || look == MemoryStyle.WALL || back == 2 || back == 3
 
     companion object {
+        /** "2026" in the first months of 2027: memories are about the year that was. */
+        fun year(): String { val c = java.util.Calendar.getInstance(); return (c.get(java.util.Calendar.YEAR) - if (c.get(java.util.Calendar.MONTH) < 3) 1 else 0).toString() }
         val BACKS = listOf("Style's own", "My video", "Sunset", "Night", "Black & white", "Dark", "White")
         const val MAX = 40
     }
@@ -554,25 +556,28 @@ class MemoryDirector(
 
     /** One blow, and memories hang in the air in pieces of glass. */
     private fun glass(s: MemScene, t: Float) {
-        val t0 = min(0.55f, dur * 0.12f); val d = t - t0; val on = smooth(d / 0.5f)
+        val t0 = min(0.55f, dur * 0.12f); val run = t - t0; val on = smooth(run / 0.5f)
+        // The pieces drift outwards: in a long clip it breaks again every 7 or 8 seconds, with other memories in the pieces.
+        val rounds = max(1, ((dur - t0) / 7.5f).roundToInt()); val len = max(0.1f, (dur - t0) / rounds); val turn = if (run > 0f) min(rounds - 1, floor(run / len).toInt()) else 0
+        val d = run - turn * len; val leave = if (turn < rounds - 1) 1f - smooth((d - len + 0.4f) / 0.4f) else 1f
         s.bgGain = mix(1f, 0.42f, on); s.bgBlur = 0.65f * on; s.bgSat = mix(1f, 0.45f, on); s.bgB = mix(1f, 1.12f, on); s.vignette = 0.3f + 0.12f * on; s.glow = 0.35f * on; s.dust = 0.7f * on * punch
-        if (front && d > 0f) { s.person = 1f; s.cast = 0.3f * on; s.rim = 0.3f * on; s.wrap = 0.2f }
-        if (d > 0f) {
+        if (front && run > 0f) { s.person = 1f; s.cast = 0.3f * on; s.rim = 0.3f * on; s.wrap = 0.2f }
+        if (run > 0f) {
             val cnt = (12 + 14 * many).roundToInt(); val all = ArrayList<MemSprite>(); s.camD = 1.6f
             val burst = 1f - exp(-d * 4.2f)
             for (i in 0 until cnt) {
-                val ang = i * 2.399963f + rnd(i, 91) * 0.6f; val r = (0.3f + 0.72f * sqrt((i + 0.6f) / cnt)) * (burst + 0.035f * v * d)
+                val ang = i * 2.399963f + turn * 1.1f + rnd(i, 91) * 0.6f; val r = (0.3f + 0.72f * sqrt((i + 0.6f) / cnt)) * (burst + 0.035f * v * d)
                 val z = rr(i, 92, -0.75f, 0.55f) * burst; val sz = rr(i, 93, 0.3f, 0.56f) * sizeK * k * (if (z > 0.2f) 0.9f else 1f)
                 val x = cos(ang) * r * (if (a >= 1f) 1.08f * a / 1.78f else 0.52f); val y = sin(ang) * r * (if (a >= 1f) 0.62f else 0.9f) + 0.012f * sin(t * 0.9f + i)
                 val spin = 1f - exp(-d * 2f)
-                all += MemSprite(shuffled(i), t + rnd(i, 94) * 2f, x, y, z, sz * 1.35f, sz).apply {
+                all += MemSprite(shuffled(i + turn * cnt), t + rnd(i, 94) * 2f, x, y, z, sz * 1.35f, sz).apply {
                     kind = MemSprite.GLASS; rx = rr(i, 95, -0.5f, 0.5f) + (rnd(i, 96) - 0.5f) * (2.6f * (1f - spin) + 0.22f * v * d); ry = rr(i, 97, -0.55f, 0.55f) + 0.35f * sin(t * 0.5f + i); rz = rr(i, 98, -0.6f, 0.6f) + (rnd(i, 99) - 0.5f) * (2f * (1f - spin) + 0.16f * v * d)
-                    poly = shard(i); alpha = c01(d / 0.06f); glare = fract(rnd(i, 100) + t * 0.13f); gain = mix(0.78f, 1.08f, c01(z + 0.6f)); blur = if (z > 0.3f) 0.005f * (z - 0.3f) / 0.25f else 0.003f * c01(-z - 0.3f); shadow = 0f; light = 0.5f * exp(-d * 5f) * punch
+                    poly = shard(i); alpha = c01(d / 0.06f) * leave; glare = fract(rnd(i, 100) + t * 0.13f); gain = mix(0.78f, 1.08f, c01(z + 0.6f)); blur = if (z > 0.3f) 0.005f * (z - 0.3f) / 0.25f else 0.003f * c01(-z - 0.3f); shadow = 0f; light = 0.5f * exp(-d * 5f) * punch
                 }
             }
             all.sortBy { it.z }
             for (q in all) if (front && q.z > 0.16f && abs(q.x) + abs(q.y) * 1.1f > 0.5f * min(1f, a)) s.front += q else if (front) s.back += q else s.front += q
-            val e = exp(-d * 6f) * punch; s.flash = 0.9f * exp(-d * 8f) * punch; s.radial = 0.9f * e; s.chroma = 1f * e; s.dx = 0.02f * e * sin(d * 70f); s.dy = 0.018f * e * cos(d * 58f); s.zoom = 1.03f + 0.07f * e
+            val e = exp(-d * 6f) * punch; s.flash = (if (turn == 0) 0.9f else 0.5f) * exp(-d * 8f) * punch; s.radial = 0.9f * e; s.chroma = 1f * e; s.dx = 0.02f * e * sin(d * 70f); s.dy = 0.018f * e * cos(d * 58f); s.zoom = 1.03f + 0.07f * e
         } else s.zoom = 1.03f
         title(s, t, if (front) 0.37f else 0f, t2 = t0 + min(0.7f, dur * 0.15f), t1 = t0 + min(1.2f, dur * 0.25f), big = if (front) 0.085f else 0.11f, rec = false, side = front)
     }

@@ -63,7 +63,7 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         w = width; h = height
         if (now !== rt) {
             val old = rt; val pl = player ?: MemoryPlayer(holder.realtime) { holder.onLiveMask?.invoke() }.also { player = it }
-            pl.rt = now; if (old == null || old.m.line1 != now.m.line1 || old.m.line2 != now.m.line2) pl.letters = MemoryLetters(ctx, now.m)
+            pl.rt = now; if (old == null || old.m.line1 != now.m.line1 || old.m.line2 != now.m.line2 || (old.m.look == MemoryStyle.YEAR) != (now.m.look == MemoryStyle.YEAR)) pl.letters = MemoryLetters(ctx, now.m)
             rt = now; director = null
         }
         val p = player ?: return false; val l = p.letters ?: return false

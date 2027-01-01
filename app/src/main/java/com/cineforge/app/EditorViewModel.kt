@@ -4555,8 +4555,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** The clip the Memories panel works on: the selected one, else the one at the playhead. */
     val memoryClip: VideoClip? get() = project?.let { p -> val sel = (selection as? Selection.Clip)?.id; p.clips.firstOrNull { it.id == sel && !it.gap } ?: p.clips.getOrNull(p.clipIndexAt(positionMs))?.takeIf { !it.gap } ?: p.clips.firstOrNull { it.memories != null } }
 
-    /** "2026" in the first months of 2027: memories are about the year that was. */
-    private fun memoryYear(): String { val c = java.util.Calendar.getInstance(); return (c.get(java.util.Calendar.YEAR) - if (c.get(java.util.Calendar.MONTH) < 3) 1 else 0).toString() }
+    private fun memoryYear(): String = com.cineforge.app.engine.Memories.year()
 
     private suspend fun memoryItems(uris0: List<Uri>): List<com.cineforge.app.engine.MemoryItem> {
         val uris = opened(uris0)
