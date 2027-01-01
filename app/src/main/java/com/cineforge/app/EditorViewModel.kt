@@ -4615,7 +4615,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         commit(p.copy(clips = p.clips.map { if (it.id in run) it.copy(memories = n) else it }), rebuild = n.items.isEmpty() != m.items.isEmpty(), undoable = push); project?.let { syncHolder(playable(it)) }; redraw()
     }
 
-    /** The sliders, background and words go back to how the style comes; pictures stay. */
+    /** The sliders, and background go back to how the style comes; pictures stay. */
     fun resetMemories() = updateMemories(undo = true) { m -> styled(null, m.style).copy(items = m.items, seed = m.seed, whole = m.whole) }
 
     fun removeMemories() { val p = project ?: return; val c = memoryClip ?: return; if (c.memories == null) return; val run = TimelineOps.memoryRun(p, c.id).map { it.id }.toSet(); commit(p.copy(clips = p.clips.map { if (it.id in run) it.copy(memories = null) else it })) }

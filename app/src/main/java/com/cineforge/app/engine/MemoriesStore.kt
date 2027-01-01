@@ -47,9 +47,12 @@ object MemoriesStore {
     /** Seconds kept of a video; it plays there and back. */
     const val SECONDS = 4f
     /** Every picture is kept twice: large for when it fills the frame, small for the many little ones. */
-    private const val LONG = 1280
+    private const val LONG = 1920
+    private const val PHOTO = 3200
+    /** Long side of a video's large pictures: Full HD, less when the phone is nearly full (a video needs about 25 MB in Full HD). */
+    private fun long(ctx: Context) = if (ctx.filesDir.usableSpace < 4_000_000_000L) 1280 else LONG
     private const val SMALL = 480
-    private const val VERSION = 4
+    private const val VERSION = 5
 
     fun dir(ctx: Context) = File(ctx.filesDir, "memories").apply { mkdirs() }
     private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(9).joinToString("") { "%02x".format(it) }
@@ -93,7 +96,7 @@ object MemoriesStore {
 
     private fun photo(ctx: Context, item: MemoryItem): Shot {
         val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(item.uri))) { d, i, _ ->
-            val k = min(1f, 2048f / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(2), (i.size.height * k).roundToInt().coerceAtLeast(2))
+            val k = min(1f, PHOTO.toFloat() / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(2), (i.size.height * k).roundToInt().coerceAtLeast(2))
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE; d.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)); d.setOnPartialImageListener { true }
         }
         val m = Mat(); Utils.bitmapToMat(b, m); b.recycle(); val c = Mat(); Imgproc.cvtColor(m, c, Imgproc.COLOR_RGBA2BGR); m.release()
@@ -115,7 +118,7 @@ object MemoriesStore {
         val colour = Colour.of(ctx, uri)
         // The frame nearest to every 1/24 s; a slower clip just has fewer pictures.
         var next = from; val got = ArrayList<Shot>()
-        frames(ctx, uri, from, to, 2 * step, LONG, stop, { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m, raw -> shot(t, if (raw) colour.fix(m) else m, 81)?.let { got += it } }
+        frames(ctx, uri, from, to, 2 * step, long(ctx), stop, { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m, raw -> shot(t, if (raw) colour.fix(m) else m, 81)?.let { got += it } }
         return got.sortedBy { it.at }
     }
 
@@ -315,7 +318,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     private val tex = LinkedHashMap<Long, Tex>(128, 0.75f, true); private var bytes = 0L
     private val jobs = ConcurrentHashMap<Long, FutureTask<Unit>>(); private val done = ConcurrentHashMap<Long, Made>()
     private val last = HashMap<Int, Long>(); private val asked = LinkedHashSet<Long>()
-    private val budget = if (live) 110_000_000L else 260_000_000L
+    private val budget = if (live) 150_000_000L else 300_000_000L
     private val waiting = AtomicInteger(); @Volatile private var closed = false
     /** Counts the drawn frames; pictures of the last ones are never thrown away, and old requests aren't worth loading any more. */
     @Volatile private var frame = 0
@@ -359,10 +362,10 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
         for (k in done.keys.toList()) {
             val b = done.remove(k)?.b ?: continue
             if (!tex.containsKey(k)) { val id = MemTex.create(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); tex[k] = Tex(id, b.width * b.height * 4, frame); bytes += b.width * b.height * 4 }
-            synchronized(SPARE) { if (b.isMutable) SPARE += b else b.recycle(); while (SPARE.size > 24) SPARE.removeAt(0).recycle() }
+            synchronized(SPARE) { if (b.isMutable) SPARE += b else b.recycle(); while (SPARE.size > 24 || SPARE.size > 2 && SPARE.sumOf { it.byteCount.toLong() } > 60_000_000L) SPARE.removeAt(0).recycle() }
         }
         val e = tex.entries.iterator()
-        while (bytes > budget && tex.size > 30 && e.hasNext()) { val (k, t) = e.next(); if (t.used >= frame - 1 || last[(k shr 32).toInt()] == k) continue; GLES20.glDeleteTextures(1, intArrayOf(t.id), 0); bytes -= t.bytes; e.remove() }
+        while (bytes > budget && e.hasNext()) { val (k, t) = e.next(); if (t.used >= frame - 1 || t.used >= frame - 20 && last[(k shr 32).toInt()] == k) continue; GLES20.glDeleteTextures(1, intArrayOf(t.id), 0); bytes -= t.bytes; e.remove() }
     }
 
     override fun picture(mem: Int, t: Float, big: Boolean, need: Float): Int {
