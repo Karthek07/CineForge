@@ -118,7 +118,7 @@ class MemSprite(
 
     companion object {
         const val HERO = -2; const val NONE = -1
-        const val PLAIN = 0; const val POLAROID = 1; const val FILM = 2; const val GLASS = 3
+        const val PLAIN = 0; const val POLAROID = 1; const val FILM = 2; const val GLASS = 3; const val CRACK = 4
     }
 }
 
@@ -126,6 +126,8 @@ class MemSprite(
 class MemScene {
     /** Background: see [VIDEO] …; its look when it's the clip itself. */
     var bg = VIDEO; var bgBlur = 0f; var bgSat = 1f; var bgGain = 1f; var bgR = 1f; var bgG = 1f; var bgB = 1f; var bgFade = 0f
+    /** The place gets dark away from here (0..1, y down): the person stands in the light. */
+    var fallX = 0.5f; var fallY = 0.5f; var fall = 0f
     /** Sun / moon place (0..1, y down) and strength. */
     var sunX = 0.5f; var sunY = 0.3f; var sun = 1f
     val back = ArrayList<MemSprite>(64)
@@ -143,7 +145,7 @@ class MemScene {
     /** Camera: how far away (1 = a picture at z 0 has its own size), where, and its roll. */
     var camD = 1f; var camX = 0f; var camY = 0f; var camZ = 0f; var roll = 0f
     /** Additive light: beam with dust, flying dust, each 0..1. */
-    var beam = 0f; var dust = 0f; var stars = 0f; var starT = 0f
+    var beam = 0f; var dust = 0f; var speck = 0f; var stars = 0f; var starT = 0f
     /** The finished picture. */
     var zoom = 1f; var dx = 0f; var dy = 0f; var rot = 0f
     var flash = 0f; var black = 0f; var radial = 0f; var chroma = 0f; var vignette = 0.25f; var grain = 0.25f; var glow = 0f
@@ -569,67 +571,96 @@ class MemoryDirector(
         return p
     }
 
-    /** One blow: the picture cracks like a pane of glass and bursts; the memories hang in the air among clear pieces, and fine cracks stay. */
+    /** How the pieces hang in the air: corners in a picture 1672 × 941, the head at 790, 300. Picked by eye, so it looks arranged, not thrown. */
+    private object Hang {
+        val memories = arrayOf(
+            floatArrayOf(183f, 286f, 396f, 334f, 506f, 461f, 350f, 591f, 155f, 455f), floatArrayOf(1313f, 385f, 1490f, 412f, 1565f, 508f, 1297f, 643f, 1229f, 511f), floatArrayOf(222f, 616f, 546f, 659f, 482f, 828f, 106f, 740f), floatArrayOf(1022f, 56f, 1232f, 20f, 1271f, 172f, 1063f, 232f),
+            floatArrayOf(330f, -34f, 622f, -14f, 523f, 176f, 300f, 78f), floatArrayOf(1193f, 252f, 1343f, 208f, 1405f, 355f, 1250f, 375f), floatArrayOf(1395f, 376f, 1585f, 355f, 1680f, 505f, 1442f, 508f), floatArrayOf(1278f, 592f, 1412f, 775f, 1340f, 795f, 1146f, 670f),
+            floatArrayOf(-40f, 300f, 92f, 262f, 150f, 372f, 60f, 428f, -50f, 410f), floatArrayOf(1480f, 590f, 1640f, 560f, 1720f, 700f, 1540f, 735f), floatArrayOf(-60f, 30f, 150f, 70f, 120f, 220f, -50f, 240f), floatArrayOf(1420f, 60f, 1560f, 90f, 1530f, 240f, 1400f, 200f),
+        )
+        /** How far away: 0 = in focus, below = further back, above = closer. */
+        val depth = floatArrayOf(0.06f, -0.04f, 0.1f, -0.1f, -0.42f, -0.36f, 0.04f, -0.5f, -0.6f, -0.45f, -0.65f, -0.7f)
+        val clear = arrayOf(
+            floatArrayOf(300f, 70f, 548f, 212f, 545f, 296f, 340f, 228f, 237f, 157f), floatArrayOf(-24f, 500f, 108f, 443f, 248f, 489f, 165f, 541f, -24f, 565f), floatArrayOf(708f, 675f, 680f, 805f, 500f, 932f, 583f, 723f), floatArrayOf(967f, 272f, 1087f, 232f, 1050f, 290f, 935f, 347f), floatArrayOf(990f, 702f, 940f, 752f, 875f, 783f, 935f, 715f),
+            floatArrayOf(-14f, 655f, 38f, 648f, 83f, 663f, 20f, 700f, -14f, 690f),
+        )
+        val gems = arrayOf(
+            floatArrayOf(973f, 36f, 992f, 20f, 1018f, 27f, 1004f, 49f), floatArrayOf(1463f, 76f, 1530f, 42f, 1536f, 54f, 1520f, 82f), floatArrayOf(1465f, 120f, 1534f, 186f, 1527f, 198f), floatArrayOf(1627f, 200f, 1648f, 193f, 1645f, 229f), floatArrayOf(1078f, 401f, 1098f, 382f, 1143f, 420f, 1134f, 426f), floatArrayOf(1505f, 312f, 1514f, 299f, 1568f, 320f, 1560f, 326f),
+            floatArrayOf(1390f, 800f, 1520f, 749f, 1526f, 758f, 1430f, 823f), floatArrayOf(453f, 893f, 480f, 853f, 486f, 862f, 462f, 894f), floatArrayOf(250f, 821f, 266f, 806f, 271f, 815f, 256f, 829f), floatArrayOf(515f, 584f, 575f, 557f, 568f, 576f), floatArrayOf(1180f, 580f, 1192f, 571f, 1201f, 582f, 1188f, 590f), floatArrayOf(1548f, 596f, 1560f, 591f, 1566f, 603f), floatArrayOf(1650f, 410f, 1676f, 402f, 1676f, 422f, 1660f, 424f),
+            floatArrayOf(125f, 603f, 148f, 594f, 150f, 601f, 132f, 610f), floatArrayOf(560f, 20f, 580f, 12f, 590f, 26f), floatArrayOf(40f, 250f, 62f, 262f, 50f, 276f), floatArrayOf(1215f, 850f, 1240f, 838f, 1246f, 850f, 1226f, 866f), floatArrayOf(1600f, 130f, 1630f, 118f, 1626f, 138f),
+        )
+        /** Out of focus before the lens. */
+        val lens = arrayOf(floatArrayOf(60f, -70f, 262f, -40f, 214f, 108f, 180f, 96f), floatArrayOf(80f, 980f, 322f, 850f, 296f, 975f), floatArrayOf(1522f, 690f, 1700f, 606f, 1700f, 712f, 1566f, 800f), floatArrayOf(985f, 985f, 1036f, 905f, 1294f, 828f, 1180f, 985f), floatArrayOf(0f, 830f, 36f, 815f, 26f, 860f), floatArrayOf(1490f, 860f, 1552f, 905f, 1540f, 950f))
+        /** Cracks: strength, then the points they run through. */
+        val cracks = arrayOf(
+            floatArrayOf(0.8f, 752f, 62f, 572f, 188f, 632f, 252f), floatArrayOf(0.5f, 752f, 62f, 765f, -10f), floatArrayOf(0.6f, 752f, 62f, 804f, -10f), floatArrayOf(0.9f, 912f, -10f, 880f, 112f, 835f, 112f), floatArrayOf(0.6f, 818f, -10f, 832f, 78f, 838f, 112f, 790f, 190f), floatArrayOf(1f, 920f, 160f, 1025f, 65f, 1148f, -6f), floatArrayOf(0.8f, 880f, 112f, 920f, 160f),
+            floatArrayOf(1f, 1025f, 65f, 1143f, 133f, 1234f, -8f), floatArrayOf(1f, 1143f, 133f, 1090f, 232f, 1095f, 380f), floatArrayOf(0.7f, 920f, 160f, 912f, 215f, 898f, 320f, 940f, 345f), floatArrayOf(0.8f, 920f, 160f, 935f, 222f, 970f, 268f), floatArrayOf(0.5f, 1095f, 384f, 1073f, 432f, 1028f, 470f), floatArrayOf(0.7f, 1073f, 432f, 1157f, 470f, 1230f, 512f), floatArrayOf(0.5f, 1157f, 470f, 1128f, 542f),
+            floatArrayOf(0.8f, 1271f, 172f, 1193f, 252f), floatArrayOf(0.35f, 1271f, 172f, 1372f, 142f, 1465f, 121f), floatArrayOf(0.5f, 1535f, 190f, 1627f, 200f), floatArrayOf(0.9f, 600f, 540f, 680f, 502f, 745f, 496f, 852f, 470f, 936f, 449f), floatArrayOf(1f, 826f, 410f, 936f, 447f, 1060f, 502f, 1115f, 547f, 1132f, 600f, 985f, 632f, 908f, 566f, 852f, 476f),
+            floatArrayOf(0.6f, 600f, 540f, 593f, 505f, 588f, 400f, 526f, 414f), floatArrayOf(0.9f, 600f, 540f, 574f, 562f, 556f, 668f, 583f, 722f), floatArrayOf(0.8f, 600f, 540f, 668f, 590f, 726f, 612f), floatArrayOf(1f, 722f, 620f, 830f, 674f, 935f, 715f, 986f, 704f), floatArrayOf(0.9f, 726f, 610f, 708f, 676f), floatArrayOf(0.8f, 980f, 632f, 975f, 655f, 990f, 702f, 1075f, 766f, 1052f, 905f), floatArrayOf(0.6f, 940f, 752f, 992f, 842f, 1042f, 910f),
+            floatArrayOf(1f, 875f, 783f, 747f, 812f, 680f, 950f), floatArrayOf(0.5f, 747f, 812f, 782f, 738f), floatArrayOf(0.8f, 875f, 783f, 804f, 908f, 735f, 850f, 680f, 805f), floatArrayOf(0.6f, 555f, 896f, 620f, 945f), floatArrayOf(0.4f, 546f, 659f, 490f, 640f, 452f, 648f), floatArrayOf(0.4f, 0f, 622f, 70f, 585f, 140f, 560f), floatArrayOf(0.4f, 545f, 296f, 566f, 352f), floatArrayOf(0.3f, 0f, 290f, 120f, 240f, 200f, 222f), floatArrayOf(0.35f, 1330f, 632f, 1440f, 690f, 1560f, 720f), floatArrayOf(0.3f, 1420f, 290f, 1480f, 256f), floatArrayOf(0.35f, 700f, 690f, 640f, 760f, 583f, 723f), floatArrayOf(0.4f, 320f, 160f, 400f, 120f, 480f, 60f),
+        )
+        /** Warm and white lights far behind: x, y, size. */
+        val lights = arrayOf(floatArrayOf(20f, 838f, 20f), floatArrayOf(70f, 868f, 15f), floatArrayOf(244f, 34f, 15f), floatArrayOf(1180f, 660f, 11f), floatArrayOf(404f, 925f, 12f), floatArrayOf(1352f, 900f, 9f), floatArrayOf(12f, 44f, 10f), floatArrayOf(1610f, 320f, 9f))
+    }
+
+    /** One blow: the picture cracks like a pane of glass and bursts; the memories turn slowly in the air among clear pieces, and fine cracks stay. */
     private fun glass(s: MemScene, t: Float) {
         val t0 = min(0.5f, dur * 0.1f); val run = t - t0
-        // The pieces drift outwards: in a long clip it breaks again every 7 or 8 seconds, with other memories in the pieces.
+        // In a long clip it breaks again every 7 or 8 seconds, with other memories in the pieces.
         val rounds = max(1, ((dur - t0) / 7.5f).roundToInt()); val len = max(0.1f, (dur - t0) / rounds); val turn = if (run > 0f) min(rounds - 1, floor(run / len).toInt()) else 0
         val d = run - turn * len; val leave = if (turn < rounds - 1) 1f - smooth((d - len + 0.4f) / 0.4f) else 1f
         val crack = 0.24f; val d2 = d - crack; val on = if (turn == 0) smooth(d2 / 0.5f) else max(1f - smooth((d + 0.01f) / 0.05f), smooth(d2 / 0.5f))
-        s.bgGain = mix(1f, 0.46f, on); s.bgBlur = 0.42f * on; s.bgSat = mix(1f, 0.62f, on); s.bgR = mix(1f, 1.07f, on); s.bgB = mix(1f, 0.9f, on); s.vignette = 0.16f + 0.5f * on; s.glow = 0.34f * on; s.dust = (0.35f + 0.5f * punch) * on; s.grain = 0.14f
-        if (front && run > 0f) { s.person = 1f; s.cast = 0.2f * on; s.rim = 0.28f * on; s.wrap = 0.1f; s.pSat = mix(1f, 0.9f, on); s.pGain = mix(1f, 0.94f, on) }
+        s.fall = on; s.fallX = if (person) headX * 0.7f + 0.15f else 0.5f; s.fallY = 0.42f; s.bgGain = mix(1f, 0.74f, on); s.bgBlur = 0.34f * on; s.bgSat = mix(1f, 0.62f, on); s.bgR = mix(1f, 1.05f, on); s.bgB = mix(1f, 0.92f, on); s.vignette = 0.16f + 0.14f * on; s.glow = 0.36f * on; s.camX = 0.045f * sin(t * 0.5f * v) * min(1f, a) * on; s.camY = 0.012f * sin(t * 0.37f) * on; s.speck = on * leave * (0.35f + 0.75f * punch); s.grain = 0.14f
+        if (front && run > 0f) { s.person = 1f; s.cast = 0.2f * on; s.rim = 0.2f * on; s.wrap = 0.1f; s.pSat = mix(1f, 0.86f, on); s.pGain = mix(1f, 0.92f, on) }
         s.zoom = 1.03f
         if (run <= 0f) return
-        s.camD = 1.6f; val all = ArrayList<MemSprite>(); val pane = pane(turn); val burst = if (d2 > 0f) 1f - exp(-d2 * 3.6f) else 0f; val slow = max(0f, d2); val u = min(1f, a)
-        val hx = (headX - 0.5f) * a; val hy = headTop - 0.5f + 0.13f; val reach = d / 0.13f * (a + 0.6f)   // how far the cracks have run
+        s.camD = 1.6f; val all = ArrayList<MemSprite>(); val burst = if (d2 > 0f) 1f - exp(-d2 * 3.6f) else 0f; val slow = max(0f, d2); val u = min(1f, a)
+        val reach = d / 0.13f * (a + 0.6f)   // how far the cracks have run
         fun put(q: MemSprite, before: Boolean) { q.big = !before; all += q }
-        for ((i, c) in pane.withIndex()) {
-            val seen = c01((reach - c.from) / 0.12f) * leave; if (seen <= 0f) continue; val sz = (c.w + c.h) * 0.5f
-            val ang = atan2(c.y - hitY, c.x - hitX) + rr(i, 91 + turn, -0.3f, 0.3f); val far = rr(i, 90 + turn, 0.5f, 1.3f) * burst + 0.05f * v * slow; val z = rr(i, 92 + turn, -0.8f, 0.62f); val stay = rnd(i, 89 + turn) < 0.1f + 0.2f * many && sz < 0.5f
-            fun piece(mem: Int) = MemSprite(mem, t, c.x + cos(ang) * far * max(a, 1f) * 0.42f, c.y + sin(ang) * far * 0.42f + 0.012f * sin(t * 0.9f + i) * burst, z * burst, c.w * mix(1f, 0.72f, burst), c.h * mix(1f, 0.72f, burst)).apply {
-                kind = MemSprite.GLASS; poly = c.poly; glare = fract(rnd(i, 100) + t * 0.05f); dev = burst; val sp = 1f - exp(-slow * 1.9f)
-                rx = sp * rr(i, 95, -0.9f, 0.9f) + (rnd(i, 96) - 0.5f) * 0.2f * v * slow; ry = sp * rr(i, 97, -0.9f, 0.9f) + sp * 0.2f * sin(t * 0.5f + i); rz = sp * rr(i, 98, -0.8f, 0.8f) + (rnd(i, 99) - 0.5f) * 0.14f * v * slow; blur = if (z > 0.3f) 0.016f * (z - 0.3f) / 0.32f * burst else if (z < -0.5f) 0.002f * burst else 0f
+        // The film itself in pieces: cracked at first, then flying off.
+        val film = 1f - smooth(d2 / 0.35f)
+        if (film > 0f) for ((i, c) in pane(turn).withIndex()) {
+            val seen = c01((reach - c.from) / 0.12f) * leave * film; if (seen <= 0f) continue; val ang = atan2(c.y - hitY, c.x - hitX) + rr(i, 91 + turn, -0.3f, 0.3f); val far = rr(i, 90 + turn, 0.5f, 1.3f) * burst; val z = rr(i, 92 + turn, -0.8f, 0.62f); val g = mix(1f, 0.72f, burst); val sp = 1f - exp(-slow * 1.9f)
+            put(MemSprite(MemSprite.HERO, t, c.x + cos(ang) * far * max(a, 1f) * 0.42f, c.y + sin(ang) * far * 0.42f, z * burst, c.w * g, c.h * g).apply {
+                kind = MemSprite.GLASS; poly = c.poly; glare = rnd(i, 100); dev = burst; rough = 0.25f; cut = 0.85f; alpha = seen; pw = a * g; ph = g; px = c.x * g; py = c.y * g; panX = rr(i, 105, -0.003f, 0.003f); panY = rr(i, 106, -0.004f, 0.004f); gain = 1f + 0.08f * (rnd(i, 107) - 0.5f)
+                rx = sp * rr(i, 95, -0.9f, 0.9f); ry = sp * rr(i, 97, -0.9f, 0.9f); rz = sp * rr(i, 98, -0.8f, 0.8f)
+            }, true)
+        }
+        if (d2 <= -0.1f) { s.front += all; s.flash = 0.22f * exp(-d * 26f) * punch; s.dx = 0.006f * exp(-d * 16f) * punch * sin(d * 70f); return }
+        // The arrangement follows the head, and the film's shape.
+        val flip = if (turn % 2 == 1 || (front && headX > 0.56f)) -1f else 1f; val kx = if (a >= 1f) a / 1.777f else a / 0.95f; val ky = if (a >= 1f) 1f else 1.0f; val fx = (headX - 0.5f) * a; val fy = (headTop - 0.5f + 0.17f)
+        fun X(v: Float) = (v - 836f) / 941f * kx * flip
+        fun Y(v: Float) = (v - 470f) / 941f * ky
+        val ax = if (front) fx - X(790f) else 0f; val ay = if (front) (fy + 0.18f).coerceIn(-0.12f, 0.16f) else 0f
+        /** A piece with these corners, [z] deep; it flew here from the blow and turns slowly. [live] = how much it moves. */
+        fun piece(mem: Int, c: FloatArray, i: Int, z: Float, live: Float, delay: Float = 0f): MemSprite {
+            val n = c.size / 2; var x0 = 9f; var x1 = -9f; var y0 = 9f; var y1 = -9f; for (q in 0 until n) { val x = X(c[q * 2]); val y = Y(c[q * 2 + 1]); x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) }
+            val mx = (x0 + x1) / 2f; val my = (y0 + y1) / 2f; val w = x1 - x0; val h = y1 - y0; val l = FloatArray(10); for (q in 0 until 5) { var k = min(q, n - 1); if (flip < 0f) k = (n - k) % n; l[q * 2] = (X(c[k * 2]) - mx) / (w / 2f); l[q * 2 + 1] = (Y(c[k * 2 + 1]) - my) / (h / 2f) }
+            val e = 1f - exp(-max(0f, slow - delay) * 3.8f); val deep = (1.6f - z * 1f) / 1.6f; val go = 1f + 0.010f * v * slow
+            return MemSprite(mem, t, mix(hitX + (mx - hitX) * 0.2f, (mx + ax * 0.35f) * deep * go, e) + 0.008f * live * sin(t * 0.55f * v + i * 2.3f), mix(hitY + (my - hitY) * 0.2f, (my + ay * 0.35f) * deep * go, e) + 0.010f * live * sin(t * 0.7f * v + i * 1.7f), z * e, w * deep * mix(0.3f, 1f, e), h * deep * mix(0.3f, 1f, e)).apply {
+                kind = MemSprite.GLASS; poly = l; rough = 0.12f; glare = fract(rnd(i, 100) + t * 0.05f); dev = 1f; val sp = 1f - e
+                // It turns all the time, each its own way: tipping, swinging and slowly rolling.
+                rx = 2.2f * sp * (rnd(i, 196) - 0.5f) + live * (0.24f * sin(t * 0.8f * v + i * 1.3f)); ry = 2.2f * sp * (rnd(i, 197) - 0.5f) + live * (0.44f * sin(t * 0.72f * v + i * 2.1f)); rz = 1.6f * sp * (rnd(i, 199) - 0.5f) + live * (0.08f * sin(t * 0.5f * v + i) + (rnd(i, 198) - 0.5f) * 0.07f * v * slow); alpha = c01((slow - delay) / 0.14f) * leave
             }
-            val q = piece(MemSprite.NONE); val fore = front && hypot(q.x - hx, (q.y - hy) * 0.9f) > 0.17f * u + sz * 0.34f || !front
-            // First it is a piece of the film itself, seen through cracked glass; flying, it is clear.
-            val film = 1f - smooth(d2 / 0.3f)
-            if (film > 0f) put(piece(MemSprite.HERO).also { h -> h.alpha = seen * film; val g = h.w / c.w; h.pw = a * g; h.ph = g; h.px = c.x * g; h.py = c.y * g; h.panX = rr(i, 105, -0.003f, 0.003f); h.panY = rr(i, 106, -0.004f, 0.004f); h.gain = 1f + 0.08f * (rnd(i, 107) - 0.5f) }, d2 <= 0f || fore || !front)
-            if (film < 1f) { q.alpha = seen * (1f - film) * (if (stay) 1f else 1f - smooth((d2 - 0.25f) / 0.5f)); if (q.alpha > 0f) put(q, fore && z > -0.25f) }
         }
-        // The fine cracks that stay in the air, faint over the face.
-        if (d2 > 0f) for ((i, c) in net(turn).withIndex()) {
-            var near = hypot(c.x - hx, (c.y - hy) * 0.9f); for (q in 0 until 5) { val o = (q + 1) % 5; for (f in 0..3) { val w = f / 4f; val px = c.x + (c.poly[q * 2] * (1f - w) + c.poly[o * 2] * w) * c.w / 2f; val py = c.y + (c.poly[q * 2 + 1] * (1f - w) + c.poly[o * 2 + 1] * w) * c.h / 2f; near = min(near, hypot(px - hx, (py - hy) * 0.85f)) } }
-            if (rnd(i, 108 + turn) < (if (near < 0.45f) 0.25f else 0.5f)) continue
-            val face = 0.09f + headW * a * 0.42f; val g = 1f + 0.01f * slow; val born = smooth((d2 - 0.12f * hypot(c.x - hitX, c.y - hitY)) / 0.4f)
-            val kk = born * mix(0.14f, 1f, smooth((near - face) / 0.1f)) * rr(i, 110, 0.65f, 1.35f); val pane2 = rnd(i, 109) < 0.22f && near > face + 0.06f
-            put(MemSprite(MemSprite.NONE, t, hitX + (c.x - hitX) * g + 0.003f * sin(t * 0.6f + i), hitY + (c.y - hitY) * g, 0.02f, c.w * g, c.h * g).apply { kind = MemSprite.GLASS; poly = c.poly; rough = 0.45f; dev = if (pane2) 0.5f else 0.1f; cut = (if (pane2) 0.9f else 0.8f) * kk; clear = if (pane2) 0.7f * kk else 0.05f; alpha = leave; glare = fract(rnd(i, 100) + t * 0.04f) }, near > face || rnd(i, 124) < 0.5f)
+        if (d2 > 0f) {
+            val cnt = (4 + 7 * many).roundToInt().coerceAtMost(Hang.memories.size); val big = (0.72f + 0.56f * m.size)
+            for (i in 0 until cnt) { val z = Hang.depth[i]; put(piece(shuffled(i + turn * cnt), Hang.memories[i], i, z, 1f, 0.02f * i).apply { w *= big; h *= big; tm = t + rnd(i, 94) * 2f; zoom = 1.02f; gain = mix(0.48f, 0.84f, c01((z + 0.55f) / 0.55f)); sat = 0.88f; tr = 1.05f; tg = 0.98f; tb = 0.9f; cut = if (z < -0.2f) 0.55f else 1f; blur = if (z < -0.2f) 0.0045f * (-z - 0.1f) / 0.4f else 0f }, z > 0.05f || !front) }
+            for ((i, c) in Hang.clear.withIndex()) put(piece(MemSprite.NONE, c, i + 20, if (i == 2 || i == 4) 0.03f else 0.08f, if (i in 2..4) 0.35f else 0.9f).apply { clear = if (i == 3) 1.9f else 1.15f }, true)
+            for ((i, c) in Hang.gems.withIndex()) put(piece(MemSprite.NONE, c, i + 40, rr(i, 141, -0.1f, 0.14f), 2.2f).apply { clear = 1.1f; cut = 0.95f }, true)
+            for ((i, c) in Hang.lens.withIndex()) put(piece(MemSprite.NONE, c, i + 70, 0.5f, 0.8f).apply { blur = if (i == 4) 0.007f else rr(i, 142, 0.0075f, 0.0125f); cut = 1f; clear = 1f }, true)
+            for ((i, c) in Hang.lights.withIndex()) { val r = c[2] / 941f; put(MemSprite(MemSprite.NONE, t, X(c[0]) * 1.45f, Y(c[1]) * 1.45f + 0.006f * sin(t * 0.4f + i), -0.72f, r * 2.9f, r * 2.9f).apply { round = r * 1.45f; soft = r * 0.9f; tg = 0.86f; tb = 0.7f; alpha = on * leave * (0.35f + 0.2f * sin(t * 0.9f + i * 2f)) }, false) }
         }
-        // The memories.
-        val cnt = (4 + 7 * many).roundToInt(); val glassy = 4; val at = spots(turn, cnt + glassy)
-        if (d2 > 0f) for ((i, p) in at.withIndex()) {
-            val none = i >= cnt; val z = rr(i, 192 + turn, -0.5f, 0.3f); val e = 1f - exp(-slow * 4.2f); val sz = rr(i, 193, 0.27f, 0.37f) * sizeK * k * (if (z > 0.1f) 0.86f else 1f); val deep = 1f - z * 0.45f
-            val x = mix(hitX + (p[0] - hitX) * 0.25f, p[0] * deep * (1f + 0.02f * v * slow), e); val y = mix(hitY + (p[1] - hitY) * 0.25f, p[1] * deep * (1f + 0.02f * v * slow), e) + 0.012f * sin(t * 0.8f + i * 1.9f); val sp = 1f - exp(-slow * 2f)
-            val side = front && abs(x - hx) > 0.2f * u + sz * 0.4f && z > 0.02f
-            put(MemSprite(if (none) MemSprite.NONE else shuffled(i + turn * cnt), t + rnd(i, 94) * 2f, x, y, z * e, sz * rr(i, 194, 1.1f, 1.5f) * mix(0.35f, 1f, e), sz * mix(0.35f, 1f, e)).apply {
-                kind = MemSprite.GLASS; poly = chunk(i + turn * 31); glare = fract(rnd(i, 100) + t * 0.045f); dev = 1f; rough = 0.3f; cut = if (none) 1.35f else 1.15f; clear = 1.15f; rx = sp * rr(i, 195, -0.3f, 0.3f) + 1.4f * (1f - e) * (rnd(i, 196) - 0.5f); ry = sp * rr(i, 197, -0.45f, 0.45f) + 0.12f * sin(t * 0.5f + i); rz = rr(i, 198, -0.42f, 0.42f) + 1.2f * (1f - e) * (rnd(i, 199) - 0.5f) + 0.02f * v * slow
-                gain = if (none) 1f else mix(0.7f, 1f, c01((z + 0.5f) / 0.6f)); sat = 0.94f; tr = 1.04f; tb = 0.93f; alpha = c01(d2 / 0.16f) * leave; blur = if (z < -0.35f) 0.0035f * (-z - 0.35f) / 0.2f else 0f
-            }, side || !front)
-        }
-        // Big clear pieces right before the lens, out of focus, and lights far behind.
-        if (d2 > 0f) for (i in 0 until 6) {
-            val cx = floatArrayOf(-0.40f, 0.42f, 0.46f, -0.44f, 0.20f, -0.30f)[i]; val cy = floatArrayOf(0.43f, 0.27f, -0.40f, -0.44f, 0.47f, -0.05f)[i]; val e = 1f - exp(-slow * 3f); val sz = if (i == 5) 0.1f else rr(i, 171, 0.17f, 0.25f); val near = 0.6f
-            put(MemSprite(MemSprite.NONE, t, (cx * a * (1f - near / 1.6f) + 0.008f * slow * (if (cx > 0) 1f else -1f)) * mix(0.3f, 1f, e), cy * (1f - near / 1.6f) * mix(0.3f, 1f, e) + 0.008f * sin(t * 0.7f + i), near, sz * 1.5f, sz * 0.8f).apply { kind = MemSprite.GLASS; poly = if (i % 2 == 0) chunk(i + 60) else splinter(i + 61); rz = rr(i, 174, -0.9f, 0.9f) + 0.05f * slow; rx = rr(i, 175, -0.4f, 0.4f); ry = rr(i, 176, -0.5f, 0.5f) + 0.05f * slow; blur = rr(i, 177, 0.008f, 0.015f); alpha = c01(d2 / 0.2f) * leave; glare = rnd(i, 178); rough = 0f; clear = 1.35f; cut = 1f; dev = 1f }, true)
-        }
-        if (d2 > 0f) for (i in 0 until 14) { val sz = rr(i, 181, 0.012f, 0.045f); val x = rr(i, 182, -0.52f, 0.52f) * a * 1.5f; val y = rr(i, 183, -0.5f, 0.5f) * 1.5f; put(MemSprite(MemSprite.NONE, t, x + 0.01f * sin(t * 0.3f + i), y, -0.85f, sz * 1.5f, sz * 1.5f).apply { round = sz; soft = sz * 0.28f; tr = 1f; tg = rr(i, 184, 0.72f, 0.92f); tb = rr(i, 185, 0.45f, 0.8f); alpha = on * leave * rr(i, 186, 0.06f, 0.26f) * (0.75f + 0.25f * sin(t * 0.8f + i * 2f)) }, false) }
-        // Splinters and glass dust: small, quick, glittering.
-        if (d2 > -0.05f) for (i in 0 until (70 + 60 * many).roundToInt()) {
-            val g = d2 + 0.05f; val tiny = i % 3 != 0; val ang = rnd(i, 111 + turn) * 6.2831853f; val far = (0.06f + (0.35f + 0.95f * rnd(i, 112)) * (1f - exp(-g * 4.6f))) * (1f + 0.05f * v * g); val sz = if (tiny) 0.0035f + 0.006f * rnd(i, 113) else 0.016f + 0.04f * rnd(i, 113).pow(1.6f); val z = rr(i, 114, -0.7f, 0.6f)
-            val x = hitX * 0.6f + cos(ang) * far * (if (a >= 1f) 1.05f * a / 1.78f else 0.55f); val y = hitY * 0.5f + sin(ang) * far * 0.62f + 0.008f * g * g
-            val fore = front && z > -0.2f && hypot(x - hx, y - hy) > (if (tiny) 0.12f else 0.22f) * u
-            put(MemSprite(MemSprite.NONE, t, x, y, z * (1f - exp(-g * 4f)), sz * 1.5f, sz).apply {
-                kind = MemSprite.GLASS; poly = if (tiny || rnd(i, 122) < 0.6f) splinter(i) else chunk(i); rx = rr(i, 115, -0.8f, 0.8f) + (rnd(i, 116) - 0.5f) * 1.6f * g; ry = rr(i, 117, -0.8f, 0.8f) + (rnd(i, 118) - 0.5f) * 1.6f * g; rz = rnd(i, 119) * 6f + g * (rnd(i, 120) - 0.5f) * 1.2f
-                alpha = c01(g / 0.05f) * leave * (if (tiny) 0.35f + 0.65f * abs(sin(t * (0.7f + rnd(i, 123)) + i)) else 1f); glare = rnd(i, 121); blur = if (z > 0.35f) 0.009f * (z - 0.35f) / 0.25f else 0f
-            }, fore || !front)
+        // The fine cracks hanging before the person: they run out from the blow, and stay.
+        for ((i, c) in Hang.cracks.withIndex()) {
+            val n = (c.size - 1) / 2; var go = 0f; val g = 1f + 0.006f * v * slow; val sway = 0.0035f * sin(t * 0.6f + i * 0.2f)
+            fun P(q: Int) = floatArrayOf((X(c[1 + q * 2]) + ax * 0.8f) * g + sway, (Y(c[2 + q * 2]) + ay * 0.8f) * g + sway * 0.6f + (if (front) 0.03f else 0f))
+            for (q in 0 until n - 1) {
+                val A = P(q); val B = P(q + 1); val L = hypot(B[0] - A[0], B[1] - A[1]); val first = hypot(A[0] - hitX, A[1] - hitY); val done = c01(((d2 + 0.1f) / 0.4f * (a + 0.4f) - first * 0.6f - go) / L); go += L * 0.35f; if (done <= 0f) continue
+                // Not across the eyes.
+                val mx = (A[0] + B[0]) / 2f; val my = (A[1] + B[1]) / 2f; val face = if (front) mix(0.16f, 1f, smooth((min(hypot(mx - fx, (my - fy) * 0.85f), min(hypot(A[0] - fx, (A[1] - fy) * 0.85f), hypot(B[0] - fx, (B[1] - fy) * 0.85f))) - (0.07f + headW * a * 0.42f)) / 0.06f)) else 1f
+                put(MemSprite(MemSprite.NONE, t, mx, my, 0.02f, L + 0.002f, 0.02f).apply { kind = MemSprite.CRACK; rz = atan2(B[1] - A[1], B[0] - A[0]); round = 0.0024f + 0.0030f * c[0]; cut = (0.35f + 0.75f * c[0]) * face; rough = 1f - 0.8f * c[0]; dev = done; glare = fract(rnd(i * 9 + q, 143) + 0.02f * sin(t * 0.8f + i)); alpha = leave }, true)
+            }
         }
         all.sortBy { it.z }
         for (q in all) (if (q.big) s.back else s.front) += q.also { it.big = false }
