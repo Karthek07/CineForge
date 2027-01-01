@@ -4596,6 +4596,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** New memories come on the beat of the music, as soon as the beat is known. */
+    fun toggleMemoryBeat() {
+        val p = project ?: return; val m = memoryClip?.memories ?: return
+        if (m.beat) { updateMemories(undo = true) { it.copy(beat = false) }; return }
+        if (p.audio.none { it.kind == com.cineforge.app.model.AudioClip.KIND_MUSIC }) { message = "Add music first. Then new memories come on its beat."; return }
+        updateMemories(undo = true) { it.copy(beat = true) }
+        if (beatMarks.isEmpty()) { refreshBeats(p); viewModelScope.launch { beatJob?.join(); if (beatMarks.isEmpty()) message = "No clear beat was found in this music." } }
+    }
+
     fun setMemoryStyle(style: Int) { updateMemories(undo = true) { styled(it, style) }; restartMemory() }
 
     /** Shows the new look from its start. */
@@ -6279,6 +6288,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var beatKey: String? = null
+    private var beatJob: kotlinx.coroutines.Job? = null
     /** Snap trims to the beat when beats are known. */
     var beatSnap by mutableStateOf(true)
 
@@ -6289,8 +6299,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (key == beatKey) return
         beatKey = key
         if (music == null) { beatMarks = emptyList(); return }   // (the next syncHolder takes them out of the memories too)
-        viewModelScope.launch {
-            val b = withContext(Dispatchers.IO) { com.cineforge.app.engine.SoundDesign.beats(ctx, music.uri) } ?: return@launch
+        beatJob = viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) { com.cineforge.app.engine.SoundDesign.beats(ctx, music.uri) }
+            // Not readable just now (the phone's decoders can all be busy): it's tried again at the next edit, not given up for good.
+            val b = found ?: run { if (beatKey == key) beatKey = null; return@launch }
             if (beatKey != key) return@launch
             beatMarks = b.timesSec.map { (music.offsetMs + it * 1000 - music.startMs).toLong() }
                 .filter { it >= music.offsetMs && it <= music.offsetMs + music.lengthMs }

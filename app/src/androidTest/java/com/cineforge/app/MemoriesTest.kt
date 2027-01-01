@@ -127,7 +127,7 @@ class MemoriesTest {
             vm.applyEdit(p.copy(clips = p.clips.mapIndexed { i, c -> c.copy(speed = 0.5f, memories = Memories(style = if (i == 0) 1 else 5, items = it, front = true)) }, transitions = listOf(Transition(p.clips[1].id, "dissolve", durationMs = 900)),
                 audio = listOf(com.cineforge.app.model.AudioClip(uri = TestKit.asset("music.m4a").toString(), name = "Score", sourceDurationMs = 40000, endMs = 6000))) ) }
         ready(); export("mem_cross")?.let { strip(it, "mem_cross", listOf(2300, 2600, 2850, 3000, 3150, 3500)) }
-        check(TestKit.waitFor(60) { vm.beatMarks.isNotEmpty() }, "beats found"); TestKit.main { vm.seek(500) }; SystemClock.sleep(500); TestKit.main { vm.updateMemories { it.copy(beat = true) } }
+        TestKit.main { vm.seek(500) }; SystemClock.sleep(500); TestKit.main { vm.toggleMemoryBeat() }; check(TestKit.waitFor(60) { vm.beatMarks.isNotEmpty() }, "beats found"); SystemClock.sleep(500)
         TestKit.main { val r = vm.testHolder().anim[vm.project!!.clips[0].id]!!.memories!!; check(r.beats.isNotEmpty() && r.beats.all { it < r.totalS }, "beats in the clip: ${r.beats.size} in ${r.totalS} s") }
         // The app's own export while the memories aren't ready: it waits for them.
         open(TestKit.asset("person.mp4")); slow(); MemoriesStore.dir(TestKit.ctx).listFiles()?.forEach { it.delete() }
