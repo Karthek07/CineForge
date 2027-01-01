@@ -6970,6 +6970,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         runExport(p, fb, bitrate, h264, null, fallback, tries, fps, audio)
                         return
                     }
+                    // Something still holds the phone's video decoders (another app, or the preview a moment ago): once more after a breath.
+                    if (exportException.errorCode == ExportException.ERROR_CODE_DECODER_INIT_FAILED && tries < 2 && again != null) {
+                        CrashLog.log("export", "the decoder didn't start, trying again (${tries + 1})"); exporting = true
+                        viewModelScope.launch {
+                            delay(1_500); if (!exporting || transformer != null) return@launch
+                            val next = again(); if (next != null) runExport(p, next, bitrate, h264, fallback, again, tries + 1, fps, audio)
+                            else { exporting = false; ExportService.stop(ctx, false); message = "Export failed: ${exportException.errorCodeName}"; nextExport() }
+                        }
+                        return
+                    }
                     ExportService.stop(ctx, false)
                     CrashLog.log("export", exportException)
                     message = if (noSpace()) NO_SPACE else "Export failed: ${exportException.errorCodeName}\n${exportException.message ?: ""}"
