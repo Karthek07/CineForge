@@ -507,9 +507,9 @@ void main() {
   // The light of the place they are in now: as bright as it is there, and a little of its colour.
   if (uMatch > 0.0) {
     vec4 pv = texture2D(uPlace, vec2(0.5)); vec3 pl = pv.rgb; vec3 wh = texture2D(uWho, vec2(0.5)).rgb; float lb = luma(pl); float lp = luma(wh);
-    float g = clamp(pow((lb + 0.06) / (lp + 0.06), 0.7), 0.7, 1.15); float y = luma(c);
+    float g = clamp(pow((lb + 0.06) / (lp + 0.06), 0.7), uMatch > 0.9 ? 0.7 : 0.88, 1.15); float y = luma(c);
     // Its colour: a little less of their own, and the light's colour on everything that is lit.
-    vec3 d = mix(vec3(y), c, 0.86) * mix(vec3(1.0), (pl + 0.04) / (lb + 0.04), 0.6) * g;
+    vec3 d = mix(vec3(y), c, uMatch > 0.9 ? 0.86 : 0.96) * mix(vec3(1.0), (pl + 0.04) / (lb + 0.04), 0.6) * g;
     // Where the place has no real black, the air is bright: the person stands in the same air.
     d = mix(d, pl, clamp((pv.a - 0.05) * 0.6, 0.0, 0.13)); c = mix(c, d, uMatch);
   }
