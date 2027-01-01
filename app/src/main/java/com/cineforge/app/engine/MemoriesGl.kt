@@ -240,7 +240,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
 
     /** Height in pixels of the whole picture behind sprite [s]. */
     private fun need(s: MemSprite): Float {
-        val pa = pics.aspect(s.mem); val win = when (s.kind) { MemSprite.POLAROID -> 1f; MemSprite.FILM -> s.w * 0.93f / (s.h * 0.72f); else -> s.w / s.h }
+        val pa = pics.aspect(s.mem); if (s.pw > 0f) return s.ph / cover(pa, s.pw / s.ph).second * s.zoom * h / ((sc.camD - s.z) / sc.camD).coerceAtLeast(0.2f); val win = when (s.kind) { MemSprite.POLAROID -> 1f; MemSprite.FILM -> s.w * 0.93f / (s.h * 0.72f); else -> s.w / s.h }
         val hh = when (s.kind) { MemSprite.POLAROID -> s.w * 0.88f; MemSprite.FILM -> s.h * 0.72f; else -> s.h }
         return hh / cover(pa, win).second * s.zoom * h / ((sc.camD - s.z) / sc.camD).coerceAtLeast(0.2f)
     }
@@ -273,10 +273,10 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         p.tex("uPic", 0, if (pic != 0) pic else blank)
         p.f("uKind", s.kind.toFloat()); p.f("uSize", s.w, s.h); p.f("uPx", px); p.f("uEdge", s.round, s.border, s.borderCol, s.soft); p.f("uAlpha", s.alpha)
         val win = when (s.kind) { MemSprite.POLAROID -> 1f; MemSprite.FILM -> s.w * 0.93f / (s.h * 0.72f); else -> s.w / s.h }
-        val (cx, cy) = cover(pa, win)
-        p.f("uCover", cx / s.zoom, cy / s.zoom, 0.5f + s.panX, 0.5f + s.panY - (1f - cy) * 0.12f)
+        val (cx, cy) = cover(pa, if (s.pw > 0f) s.pw / s.ph else win); val kx = if (s.pw > 0f) s.w / s.pw else 1f; val ky = if (s.pw > 0f) s.h / s.ph else 1f
+        p.f("uCover", cx * kx / s.zoom, cy * ky / s.zoom, 0.5f + s.panX + (if (s.pw > 0f) cx * s.px / s.pw / s.zoom else 0f), 0.5f + s.panY - (1f - cy) * 0.12f + (if (s.pw > 0f) cy * s.py / s.ph / s.zoom else 0f))
         p.f("uLook", s.sat, s.gain, s.fade, s.light); p.f("uTint", s.tr, s.tg, s.tb); p.f("uBlur", s.blur, s.mx, s.my); p.f("uFlip", if (heroPic) 1f else 0f); p.f("uNone", if (s.mem == MemSprite.NONE) 1f else 0f)
-        p.f("uDev", s.dev); p.f("uGlare", s.glare)
+        p.f("uDev", s.dev); p.f("uGlare", s.glare); p.f("uTilt", sin(s.ry), -sin(s.rx)); p.f("uCut", s.cut, s.rough)
         s.poly?.let { v -> for (i in 0 until 5) p.f("uV$i", v[i * 2] * s.w / 2f, v[i * 2 + 1] * s.h / 2f) }
         draw(p)
     }
@@ -513,6 +513,13 @@ vec3 pic(vec2 p, vec2 win) {
 float box(vec2 p, vec2 b, float r) { vec2 d = abs(p) - b + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
 float cov(float d) { return uEdge.w > 0.0 ? smoothstep(0.0, uEdge.w, -d) : clamp(0.5 - d / uPx, 0.0, 1.0); }
 float side(vec2 p, vec2 a, vec2 b) { vec2 e = b - a; float l = length(e); return l < 1e-4 ? -10.0 : dot(p - a, vec2(e.y, -e.x)) / l; }
+uniform vec2 uTilt; uniform vec2 uCut;
+// One side of a broken piece: how far outside it [p] is, which way it looks, how far along it. No break is a ruler's line.
+void edge(vec2 p, vec2 a, vec2 b, float sd, inout float d, inout vec2 n, inout float run) {
+  vec2 e = b - a; float l = length(e); if (l < 1e-4) return; vec2 m = vec2(e.y, -e.x) / l; float s = dot(p - a, e) / l; float q = dot(p - a, m); float id = sd * 7.3 + uV0.x * 31.0 + uV2.y * 17.0; float ends = smoothstep(0.0, 0.03, min(s, l - s));
+  q += uCut.y * ends * (0.010 * min(l, 0.5) * noise(vec2(s * 7.0, id)) + 0.0030 * noise(vec2(s * 42.0, id + 3.0)) + 0.0011 * noise(vec2(s * 190.0, id + 9.0)));
+  if (q > d) { d = q; n = m; run = s + sd; }
+}
 void main() {
   vec2 p = vP; vec2 hs = uSize * 0.5; vec3 c; float a;
   if (uKind < 0.5) {
@@ -532,11 +539,27 @@ void main() {
     float hole = clamp(0.5 - ho / max(uPx, uBlur.x * 1.2), 0.0, 1.0); c = mix(c, vec3(0.9, 0.72, 0.5) * uLook.y * 0.55, hole * 0.9); c += vec3(0.16, 0.08, 0.03) * smoothstep(uSize.y * 0.035, 0.0, abs(abs(p.y) - hs.y)) * uLook.y * 0.5;
     if (uBlur.x > 0.004) a = smoothstep(uBlur.x, -uBlur.x, d);
   } else {
-    float d = max(max(max(side(p, uV0, uV1), side(p, uV1, uV2)), max(side(p, uV2, uV3), side(p, uV3, uV4))), side(p, uV4, uV0)); a = clamp(0.5 - d / max(uPx, uBlur.x), 0.0, 1.0);
-    if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
-    float rim = smoothstep(0.03, 0.0, -d); vec2 bend = normalize(p + 1e-5) * rim * 0.03; c = pic(p - bend, uSize); c.r = mix(c.r, pic(p - bend * 1.6, uSize).r, rim);
-    float band = (p.x + p.y * 0.6) / uSize.x + 0.5; float g = smoothstep(0.1, 0.0, abs(fract(band * 0.5 - uGlare) - 0.5) - 0.03); c += vec3(0.85, 0.93, 1.0) * g * 0.16 * uLook.y;
-    c += vec3(0.8, 0.9, 1.0) * (smoothstep(0.007, 0.0, -d) * 0.75 + rim * 0.1) * uLook.y; a *= 0.97;
+    // Broken glass: uneven edges, the cut side of the pane where it turns towards us, light lines, and reflections on its face.
+    float d = max(max(max(side(p, uV0, uV1), side(p, uV1, uV2)), max(side(p, uV2, uV3), side(p, uV3, uV4))), side(p, uV4, uV0));
+    if (d > uPx) { gl_FragColor = vec4(0.0); return; }
+    vec2 n = vec2(0.0, 1.0); float run = 0.0; float dep = 0.0;
+    if (d > -0.05) { d = -9.0; edge(p, uV0, uV1, 1.0, d, n, run); edge(p, uV1, uV2, 2.0, d, n, run); edge(p, uV2, uV3, 3.0, d, n, run); edge(p, uV3, uV4, 4.0, d, n, run); edge(p, uV4, uV0, 5.0, d, n, run); }
+    a = clamp(0.5 - d / max(uPx, uBlur.x), 0.0, 1.0); if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
+    float small = min(1.0, min(uSize.x, uSize.y) / 0.16); float open = smoothstep(0.0, 0.35, uDev); float wide = 0.0125 * (0.3 + 0.7 * small) * mix(0.10 + 0.5 * pow(noise(vec2(run * 5.0, n.x * 9.0)), 3.0), 0.14 + 1.6 * max(0.0, dot(n, uTilt)) + 0.28 * noise(vec2(run * 9.0, n.x * 7.0)), open);
+    float lit = dot(n, normalize(vec2(-0.55, -0.83))); float in_ = -d - wide; float face = clamp(0.5 + in_ / uPx, 0.0, 1.0);
+    c = uNone > 0.5 ? vec3(0.62, 0.74, 0.76) * uLook.y : pic(p, uSize); float body = uNone > 0.5 ? 0.14 : 0.985;
+    // Its face: a window of light that slides over it, sharp on one side.
+    float u = dot(p, vec2(0.82, 0.57)) / max(uSize.x, uSize.y) + 0.5; float sh = fract(u * 0.55 + uGlare + dot(uTilt, vec2(0.9, 0.7)));
+    float w1 = smoothstep(0.0, 0.006, sh - 0.30) * smoothstep(0.17, 0.0, sh - 0.33); float w2 = smoothstep(0.0, 0.005, sh - 0.245) * smoothstep(0.0, 0.005, 0.275 - sh);
+    vec3 sky = vec3(0.80, 0.90, 1.0); float shine = (w1 * 0.20 + w2 * 0.12) * (0.25 + 0.75 * open) + 0.05 * smoothstep(0.55, 1.0, u) * open; c += sky * shine * uLook.y; body = max(body, min(1.0, body + shine * 2.0));
+    if (face < 1.0) {
+      // The cut side: what's inside bent hard, green as thick glass is, with the fine ribs a break leaves.
+      vec3 deep = uNone > 0.5 ? vec3(0.5, 0.7, 0.68) : pic(p - n * (0.05 + 2.2 * (wide + d)), uSize); float rib = 0.6 * noise(vec2(run * 34.0 + d * 260.0, 3.0)) + 0.4 * noise(vec2(run * 210.0 - d * 300.0, d * 60.0)); float up_ = max(lit, 0.0);
+      vec3 cut = deep * vec3(0.60, 0.76, 0.73) * (0.62 + 0.3 * rib) + vec3(0.82, 0.95, 0.94) * (0.05 + 0.55 * up_ * up_ + 0.13 * rib * (0.3 + up_)) * uLook.y; c = mix(cut, c, face); body = mix(0.95, body, face);
+    }
+    // Light caught by both edges of the cut.
+    float l1 = exp(-pow(max(-d - uPx * 0.7, 0.0) / max(uPx * 1.1, 0.0011), 2.0)); float l2 = exp(-pow(in_ / max(uPx * 0.9, 0.0009), 2.0)); float k = l1 * (0.30 + 0.66 * smoothstep(-0.35, 0.9, lit)) + l2 * (0.10 + 0.5 * smoothstep(0.0, 1.0, lit)); float gl = noise(vec2(run * 13.0, 5.0)); k *= mix(0.12 + 0.95 * gl * gl, 0.5 + 0.55 * gl, open);
+    c += sky * k * uLook.y * 0.95 * uCut.x; body = max(body, min(1.0, k)); a *= body;
   }
   a *= uAlpha; gl_FragColor = vec4(c * a, a);
 }
