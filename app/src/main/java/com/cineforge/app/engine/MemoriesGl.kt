@@ -22,9 +22,6 @@ interface MemPictures {
     fun aspect(mem: Int): Float
     /** The person's cut-out for this frame (alpha in every channel), 0 = none. */
     fun matte(): Int
-    /** A written line: white letters, with [pad] line heights of room around them. */
-    fun letters(line: Int): Int
-    fun pad(line: Int): Float
 }
 
 /**
@@ -218,33 +215,30 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
     private val c = FloatArray(16)
     private fun sprite(s: MemSprite, matte: Int, map: FloatArray) {
         if (s.alpha <= 0.002f || s.w <= 0f || s.h <= 0f) return
-        var pic = 0; var mask = 0; var heroPic = false; var pa = 1f
-        if (s.kind != MemSprite.TEXT && s.mem != MemSprite.NONE) {
+        var pic = 0; var heroPic = false; var pa = 1f
+        if (s.mem != MemSprite.NONE) {
             if (s.mem == MemSprite.HERO) { pic = input; heroPic = true; pa = asp } else { pic = pics.picture(s.mem, s.tm, s.big, need(s)); pa = pics.aspect(s.mem) }
             if (pic == 0) return
         }
-        var pad = 0f
-        if (s.kind == MemSprite.TEXT || s.kind == MemSprite.GLYPH) { mask = pics.letters(s.line); if (mask == 0) return; pad = pics.pad(s.line) }
         val px = (sc.camD - s.z).coerceAtLeast(0.05f) / sc.camD / h
-        if (s.shadow > 0.01f && s.kind != MemSprite.GLYPH) { val g = s.shadowSoft * 2.2f + px * 2f; if (corners(s, g, s.shadowY)) { val p = prog("shadow", MemShaders.SHADOW); p.use(); p.f("uSize", s.w, s.h); p.f("uP", s.round, s.shadowSoft, s.shadow * min(1f, s.alpha * 1.2f), s.shadowY); draw(p) } }
-        val out = when (s.kind) { MemSprite.TEXT -> pad * s.h * 0.98f; MemSprite.FILM -> 0f; else -> px * 2f }
+        if (s.shadow > 0.01f) { val g = s.shadowSoft * 2.2f + px * 2f; if (corners(s, g, s.shadowY)) { val p = prog("shadow", MemShaders.SHADOW); p.use(); p.f("uSize", s.w, s.h); p.f("uP", s.round, s.shadowSoft, s.shadow * min(1f, s.alpha * 1.2f), s.shadowY); draw(p) } }
+        val out = if (s.kind == MemSprite.FILM) 0f else px * 2f
         if (!corners(s, out, 0f, film = s.kind == MemSprite.FILM, filmPad = px * 2f)) return
         val p = prog("sprite", MemShaders.SPRITE); p.use(); head(p)
-        p.tex("uPic", 0, if (pic != 0) pic else blank); p.tex("uMask", 1, if (mask != 0) mask else blank)
+        p.tex("uPic", 0, if (pic != 0) pic else blank)
         p.f("uKind", s.kind.toFloat()); p.f("uSize", s.w, s.h); p.f("uPx", px); p.f("uEdge", s.round, s.border, s.borderCol, s.soft); p.f("uAlpha", s.alpha)
         val win = when (s.kind) { MemSprite.POLAROID -> 1f; MemSprite.FILM -> s.w * 0.93f / (s.h * 0.72f); else -> s.w / s.h }
         val (cx, cy) = cover(pa, win)
         p.f("uCover", cx / s.zoom, cy / s.zoom, 0.5f + s.panX, 0.5f + s.panY - (1f - cy) * 0.12f)
         p.f("uLook", s.sat, s.gain, s.fade, s.light); p.f("uTint", s.tr, s.tg, s.tb); p.f("uBlur", s.blur, s.mx, s.my); p.f("uFlip", if (heroPic) 1f else 0f); p.f("uNone", if (s.mem == MemSprite.NONE) 1f else 0f)
         p.f("uDev", s.dev); p.f("uGlare", s.glare)
-        if (mask != 0) { val q = pics.aspectOfLine(s.line); p.f("uLine", s.u0, s.u1, q, pad) }
         s.poly?.let { v -> for (i in 0 until 5) p.f("uV$i", v[i * 2] * s.w / 2f, v[i * 2 + 1] * s.h / 2f) }
         draw(p)
     }
 
     /** Projects the sprite (grown by [grow]) into [verts]. False when it's behind the camera. */
     private fun corners(s: MemSprite, grow: Float, down: Float, film: Boolean = false, filmPad: Float = 0f): Boolean {
-        val cx = cos(s.rx); val sx = sin(s.rx); val cy = cos(s.ry); val sy = sin(s.ry); val cz = cos(s.rz); val sz = sin(s.rz); val ro = if (s.kind == MemSprite.TEXT) 0f else sc.roll; val cr = cos(ro); val sr = sin(ro)
+        val cx = cos(s.rx); val sx = sin(s.rx); val cy = cos(s.ry); val sy = sin(s.ry); val cz = cos(s.rz); val sz = sin(s.rz); val ro = sc.roll; val cr = cos(ro); val sr = sin(ro)
         verts.clear()
         for (i in 0 until 4) {
             val u = if (i % 2 == 0) -1f else 1f; val v = if (i < 2) -1f else 1f
@@ -274,10 +268,6 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         }
     }
 }
-
-private fun MemPictures.aspectOfLine(line: Int): Float = aspect(LINE - line)
-/** [MemPictures.aspect] of [LINE] − line is the shape of a written line. */
-const val LINE = -100
 
 internal object MemShaders {
     const val VS = """
@@ -407,8 +397,8 @@ void main() {
 }
 """
     const val SPRITE = HEAD + """
-uniform sampler2D uPic; uniform sampler2D uMask;
-uniform float uKind; uniform vec2 uSize; uniform float uPx; uniform vec4 uEdge; uniform float uAlpha; uniform vec4 uCover; uniform vec4 uLook; uniform vec3 uTint; uniform vec3 uBlur; uniform float uFlip; uniform float uNone; uniform float uDev; uniform float uGlare; uniform vec4 uLine;
+uniform sampler2D uPic;
+uniform float uKind; uniform vec2 uSize; uniform float uPx; uniform vec4 uEdge; uniform float uAlpha; uniform vec4 uCover; uniform vec4 uLook; uniform vec3 uTint; uniform vec3 uBlur; uniform float uFlip; uniform float uNone; uniform float uDev; uniform float uGlare;
 uniform vec2 uV0; uniform vec2 uV1; uniform vec2 uV2; uniform vec2 uV3; uniform vec2 uV4;
 vec3 tap(vec2 t) { t = clamp(t, vec2(0.002), vec2(0.998)); return uFlip > 0.5 ? toD(texture2D(uPic, vec2(t.x, 1.0 - t.y)).rgb) : texture2D(uPic, t).rgb; }
 // [p] in the window of size [win], middle 0,0.
@@ -428,21 +418,6 @@ vec3 pic(vec2 p, vec2 win) {
 float box(vec2 p, vec2 b, float r) { vec2 d = abs(p) - b + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
 float cov(float d) { return uEdge.w > 0.0 ? smoothstep(0.0, uEdge.w, -d) : clamp(0.5 - d / uPx, 0.0, 1.0); }
 float side(vec2 p, vec2 a, vec2 b) { vec2 e = b - a; float l = length(e); return l < 1e-4 ? -10.0 : dot(p - a, vec2(e.y, -e.x)) / l; }
-vec4 letter(vec2 p) { vec2 b = vec2((uLine.x + (p.x / uSize.x + 0.5) * (uLine.y - uLine.x)) * uLine.z, p.y / uSize.y + 0.5); return texture2D(uMask, (b + uLine.w) / (vec2(uLine.z, 1.0) + 2.0 * uLine.w)); }
-float mask(vec2 p, float r) {
-  // p from the middle of the letter's box; the whole line is uLine.z wide and 1 high, with uLine.w of room around.
-  vec2 b = vec2((uLine.x + (p.x / uSize.x + 0.5) * (uLine.y - uLine.x)) * uLine.z, p.y / uSize.y + 0.5);
-  vec2 all = vec2(uLine.z, 1.0) + 2.0 * uLine.w; vec2 t = (b + uLine.w) / all;
-  if (r <= 0.0) {
-    // Small letters from a big picture: look at the whole pixel, not one point of it.
-    vec2 f = vec2(uPx * 0.34 / uSize.y) / all; float q = texture2D(uMask, t).a * 2.0;
-    q += texture2D(uMask, t + f * vec2(1.0, 0.35)).a + texture2D(uMask, t + f * vec2(-0.35, 1.0)).a + texture2D(uMask, t - f * vec2(1.0, 0.35)).a + texture2D(uMask, t - f * vec2(-0.35, 1.0)).a;
-    return q / 6.0;
-  }
-  float s = 0.0; vec2 k = vec2(r / uSize.y) / all;
-  for (int i = 0; i < 16; i++) { float f = float(i) * 2.399963; s += texture2D(uMask, t + vec2(cos(f), sin(f)) * k * sqrt((float(i) + 0.5) / 16.0)).a; }
-  return s / 16.0;
-}
 void main() {
   vec2 p = vP; vec2 hs = uSize * 0.5; vec3 c; float a;
   if (uKind < 0.5) {
@@ -461,17 +436,12 @@ void main() {
     float n = 6.0; vec2 g = vec2((fract(p.x / uSize.x * n + 0.5) - 0.5) * uSize.x / n, abs(p.y) - uSize.y * 0.43); float ho = box(g, vec2(uSize.y * 0.034, uSize.y * 0.03), uSize.y * 0.01);
     float hole = clamp(0.5 - ho / max(uPx, uBlur.x * 1.2), 0.0, 1.0); c = mix(c, vec3(0.9, 0.72, 0.5) * uLook.y * 0.55, hole * 0.9); c += vec3(0.16, 0.08, 0.03) * smoothstep(uSize.y * 0.035, 0.0, abs(abs(p.y) - hs.y)) * uLook.y * 0.5;
     if (uBlur.x > 0.004) a = smoothstep(uBlur.x, -uBlur.x, d);
-  } else if (uKind < 3.5) {
+  } else {
     float d = max(max(max(side(p, uV0, uV1), side(p, uV1, uV2)), max(side(p, uV2, uV3), side(p, uV3, uV4))), side(p, uV4, uV0)); a = clamp(0.5 - d / max(uPx, uBlur.x), 0.0, 1.0);
     if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
     float rim = smoothstep(0.03, 0.0, -d); vec2 bend = normalize(p + 1e-5) * rim * 0.03; c = pic(p - bend, uSize); c.r = mix(c.r, pic(p - bend * 1.6, uSize).r, rim);
     float band = (p.x + p.y * 0.6) / uSize.x + 0.5; float g = smoothstep(0.1, 0.0, abs(fract(band * 0.5 - uGlare) - 0.5) - 0.03); c += vec3(0.85, 0.93, 1.0) * g * 0.16 * uLook.y;
     c += vec3(0.8, 0.9, 1.0) * (smoothstep(0.007, 0.0, -d) * 0.75 + rim * 0.1) * uLook.y; a *= 0.97;
-  } else if (uKind < 4.5) {
-    a = mask(p, uBlur.x); vec4 ink = letter(p); c = uTint * uLook.y * (uLook.y > 0.01 && ink.a > 0.05 ? ink.rgb / ink.a : vec3(1.0)); if (uBlur.x < 0.12 * uSize.y) a *= step(abs(p.x), hs.x);
-  } else {
-    a = mask(p, 0.0); if (a <= 0.003) { gl_FragColor = vec4(0.0); return; }
-    c = pic(p, uSize); float e = mask(p + vec2(0.0035, 0.0045) * uSize.y, 0.0); c += vec3(0.5) * clamp(a - e, 0.0, 1.0) * 0.5;
   }
   a *= uAlpha; gl_FragColor = vec4(c * a, a);
 }

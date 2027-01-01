@@ -22,9 +22,6 @@ data class MemoryItem(val uri: String, val image: Boolean = false, val startMs: 
 data class Memories(
     val style: Int = 0,
     val items: List<MemoryItem> = emptyList(),
-    val line1: String = "THANK YOU",
-    val line2: String = "2026",
-    val title: Boolean = true,
     /** What's behind everything: 0 = as the style wants it, else see [BACKS]. */
     val back: Int = 0,
     /** The person stands in front of the memories (they're cut out of the clip for it). */
@@ -45,35 +42,32 @@ data class Memories(
     val needsCut get() = front || look.needsPerson || look == MemoryStyle.WALL || back == 2 || back == 3
 
     companion object {
-        /** "2026" in the first months of 2027: memories are about the year that was. */
-        fun year(): String { val c = java.util.Calendar.getInstance(); return (c.get(java.util.Calendar.YEAR) - if (c.get(java.util.Calendar.MONTH) < 3) 1 else 0).toString() }
         val BACKS = listOf("Style's own", "My video", "Sunset", "Night", "Black & white", "Dark", "White")
         const val MAX = 40
     }
 }
 
 /** The styles, in the order of the panel. [big] = memories fill (most of) the picture, so they're kept in a larger size too. */
-enum class MemoryStyle(val title: String, val about: String, val big: Boolean, val front: Boolean, val needsPerson: Boolean, val line1: String = "THANK YOU", val line2: String = "2026") {
-    WALL("Memory wall", "Small clips appear around you one by one", false, false, false),
-    FLASHBACK("Flashback", "You stay, your memories play behind you", true, true, true),
-    HIT("Memory hit", "Photos and videos slam in, faster and faster", true, false, false),
-    FLOAT("Floating behind", "Memories drift behind you, with a big title", false, true, true, "MEMORIES"),
-    INSIDE("Inside me", "Memories play inside your silhouette", true, true, true),
-    RING("Ring", "Memories circle around you", false, true, true),
-    TUNNEL("Time tunnel", "You fly through your memories", false, true, false),
-    FILM("Film strip", "Rolls of film run past you", false, true, false),
-    POLAROID("Polaroids", "Instant photos drop on the table and develop", false, false, false),
-    YEAR("Big year", "Memories play inside the numbers, then you fly through", true, false, false),
-    PROJECTOR("Old projector", "An old film of your memories on the wall behind you", true, true, true),
-    GLASS("Broken glass", "Memories float around you in pieces of glass", false, true, false);
+enum class MemoryStyle(
+    /** Saved in films: never changes, and 9 stays empty (a style with big numbers that is gone). */
+    val id: Int, val title: String, val about: String, val big: Boolean, val front: Boolean, val needsPerson: Boolean,
+) {
+    WALL(0, "Memory wall", "Small clips appear around you one by one", false, false, false),
+    FLASHBACK(1, "Flashback", "You stay, your memories play behind you", true, true, true),
+    HIT(2, "Memory hit", "Photos and videos slam in, faster and faster", true, false, false),
+    FLOAT(3, "Floating behind", "Memories drift behind you", false, true, true),
+    INSIDE(4, "Inside me", "Memories play inside your silhouette", true, true, true),
+    RING(5, "Ring", "Memories circle around you", false, true, true),
+    TUNNEL(6, "Time tunnel", "You fly through your memories", false, true, false),
+    FILM(7, "Film strip", "Rolls of film run past you", false, true, false),
+    POLAROID(8, "Polaroids", "Instant photos drop on the table and develop", false, false, false),
+    PROJECTOR(10, "Old projector", "An old film of your memories on the wall behind you", true, true, true),
+    GLASS(11, "Broken glass", "Memories float around you in pieces of glass", false, true, false);
 
-    companion object { fun of(i: Int) = entries.getOrElse(i) { WALL } }
+    companion object { fun of(i: Int) = entries.firstOrNull { it.id == i } ?: WALL }
 }
 
-/** A written line as the painter measured it: width / height of its picture, where each letter is (x0, x1 in 0..1), and a letter with a hole in it (−1 = none). */
-class MemText(val aspect: Float, val cells: FloatArray, val hole: Int = -1) { val count get() = cells.size / 2 }
-
-/** One picture, letter or shape in space. Units: the frame is 1 high, the middle is 0,0, y goes down, z comes towards you. */
+/** One picture or shape in space. Units: the frame is 1 high, the middle is 0,0, y goes down, z comes towards you. */
 class MemSprite(
     /** Index of the memory, [HERO] = the clip itself, [NONE] = no picture. */
     @JvmField var mem: Int = NONE,
@@ -96,8 +90,6 @@ class MemSprite(
     /** Blur (frame heights), motion blur (frame heights, along x and y of the picture). */
     @JvmField var blur = 0f; @JvmField var mx = 0f; @JvmField var my = 0f
     @JvmField var zoom = 1f; @JvmField var panX = 0f; @JvmField var panY = 0f
-    /** Text: line and part of it. */
-    @JvmField var line = -1; @JvmField var u0 = 0f; @JvmField var u1 = 1f
     /** Instant photo: 0 = just out of the camera, 1 = developed. */
     @JvmField var dev = 1f
     /** Glass: 5 corners (x, y in sprite units, clockwise), and how the light falls. */
@@ -107,7 +99,7 @@ class MemSprite(
 
     companion object {
         const val HERO = -2; const val NONE = -1
-        const val PLAIN = 0; const val POLAROID = 1; const val FILM = 2; const val GLASS = 3; const val TEXT = 4; const val GLYPH = 5
+        const val PLAIN = 0; const val POLAROID = 1; const val FILM = 2; const val GLASS = 3
     }
 }
 
@@ -149,7 +141,8 @@ class MemoryDirector(
     private val person: Boolean, private val beats: FloatArray = FloatArray(0),
     /** Where the sky beside the person's head is free (0..1 of the width): the sun stands there. */
     private val freeX: Float = 0.3f,
-    private val text: (Int) -> MemText?,
+    /** The head: its middle (0..1 of the width), its top (0..1 of the height), its width (0..1 of the width). Small clips keep off the face. */
+    private val headX: Float = 0.5f, private val headTop: Float = 0.2f, private val headW: Float = 0.12f,
 ) {
     private val style = MemoryStyle.of(m.style)
     private val a = aspect
@@ -169,7 +162,7 @@ class MemoryDirector(
             MemoryStyle.WALL -> wall(s, t); MemoryStyle.FLASHBACK -> flashback(s, t); MemoryStyle.HIT -> hit(s, t)
             MemoryStyle.FLOAT -> float(s, t); MemoryStyle.INSIDE -> inside(s, t); MemoryStyle.RING -> ring(s, t)
             MemoryStyle.TUNNEL -> tunnel(s, t); MemoryStyle.FILM -> film(s, t); MemoryStyle.POLAROID -> polaroid(s, t)
-            MemoryStyle.YEAR -> year(s, t); MemoryStyle.PROJECTOR -> projector(s, t); MemoryStyle.GLASS -> glass(s, t)
+            MemoryStyle.PROJECTOR -> projector(s, t); MemoryStyle.GLASS -> glass(s, t)
         }
         if (m.back != 0) background(s, m.back)
         s.grain *= 0.4f + punch; s.scratch *= 0.3f + punch * 1.1f
@@ -227,53 +220,12 @@ class MemoryDirector(
     }
     private fun lastAt(c: FloatArray, t: Float): Int { var i = -1; for (q in c) { if (q <= t) i++ else break }; return i }
 
-    /** A line of letters. [spread] pulls them apart at the start, [lift] lets them rise. */
-    private fun write(out: MutableList<MemSprite>, line: Int, x: Float, y: Float, h: Float, t: Float, maxW: Float, z: Float = 0f, grey: Float = 1f, spread: Float = 0f, lift: Float = 0.35f, step: Float = 0.045f, len: Float = 0.5f, alpha: Float = 1f): Float {
-        val q = text(line) ?: return 0f
-        if (q.count == 0) return 0f
-        val hh = min(h, maxW / q.aspect); val w = hh * q.aspect
-        if (t <= 0f || alpha <= 0f) return w
-        // White letters get a soft shade behind them, dark ones a soft glow, so they're readable on anything.
-        out += MemSprite(MemSprite.NONE, 0f, x, y + hh * 0.05f, z, w, hh).apply { kind = MemSprite.TEXT; this.line = line; gain = if (grey > 0.5f) 0f else 1f; blur = hh * 0.3f; this.alpha = (if (grey > 0.5f) 0.64f else 0.85f) * alpha * smooth((t - 0.1f) / (len + step * q.count)) }
-        for (i in 0 until q.count) {
-            val u0 = q.cells[i * 2]; val u1 = q.cells[i * 2 + 1]
-            if (u1 - u0 < 1e-5f) continue
-            val p = outCubic((t - i * step) / len); if (p <= 0f) continue
-            val cx = (u0 + u1) / 2f - 0.5f
-            out += MemSprite(MemSprite.NONE, 0f, x + cx * w * (1f + spread * (1f - p)), y + lift * hh * (1f - p), z, (u1 - u0) * w, hh).apply {
-                kind = MemSprite.TEXT; this.line = line; this.u0 = u0; this.u1 = u1; this.alpha = p * alpha; gain = if (grey > 0.9f) 1.14f else grey; blur = (1f - p) * 0.006f
-            }
-        }
-        return w
-    }
-
-    /** The title of the reel: small line, big line, "++" and a blinking "rec ●". */
-    private fun title(s: MemScene, t: Float, y: Float, t2: Float, t1: Float, big: Float = 0.085f, rec: Boolean = true, grey: Float = 1f, out: Float = Float.MAX_VALUE, side: Boolean = false, plate: Float = 0f) {
-        if (!m.title) return
-        val fade = 1f - smooth((t - out) / 0.4f)
-        // Wide films: on the free side of the person, so neither covers the other.
-        val off = side && person && a >= 1.2f; val x = if (off) (if (freeX >= 0.5f) 1f else -1f) * a * 0.245f else 0f
-        val maxW = if (off) a * 0.4f else a * 0.86f; val h0 = big * (if (off) 1.15f else 1f) * max(k, 0.72f); val hb = text(1)?.let { q -> min(h0, maxW / q.aspect) } ?: h0; val hs = min(h0 * 0.52f, hb * 0.78f)
-        // Over a picture that fills the frame (it can be white): a soft dark patch under the words.
-        if (plate > 0f && t > t2) { val pw = max((text(1)?.aspect ?: 0f) * hb, min(maxW, (text(0)?.aspect ?: 0f) * hs)); s.front += MemSprite(MemSprite.NONE, 0f, x, y - hb * 0.42f, 0f, pw + hb * 5.2f, hb * 7f).apply { round = hb * 3.2f; soft = hb * 3.2f; tr = 0.02f; tg = 0.018f; tb = 0.016f; this.alpha = plate * fade * smooth((t - t2) / 0.5f) } }
-        val w = write(s.front, 1, x, y, hb, t - t2, maxW, grey = grey, alpha = fade)
-        if (m.line1.isNotBlank()) write(s.front, 0, x, y - hb * 0.5f - max(hb * 0.18f, hs * 0.32f) - hs * 0.5f, hs, t - t1, maxW, grey = grey, spread = 0.9f, lift = 0f, alpha = fade)
-        if (rec && m.line2.isNotBlank() && w > 0f) {
-            val hr = hb * 0.34f; val yr = y + hb * 0.86f
-            val a0 = c01((t - t2 - 0.35f) / 0.4f) * fade
-            text(2)?.let { q -> write(s.front, 2, x - w / 2f + hr * q.aspect / 2f, yr, hr, t - t2 - 0.3f, maxW, grey = grey, lift = 0f, alpha = fade) }
-            text(3)?.let { q -> write(s.front, 3, x + w / 2f - hr * q.aspect / 2f - hr * 0.95f, yr, hr, t - t2 - 0.3f, maxW, grey = grey, lift = 0f, step = 0f, alpha = fade) }
-            val on = if (fract((t - t2) * 0.9f) < 0.62f) 1f else 0.25f
-            s.front += MemSprite(MemSprite.NONE, 0f, x + w / 2f - hr * 0.3f, yr + hr * 0.04f, 0f, hr * 0.46f, hr * 0.46f).apply { round = hr * 0.23f; tr = 0.93f; tg = 0.1f; tb = 0.16f; alpha = a0 * on }
-        }
-    }
-
     /** A picture that appears small among others: shape and crop differ a little from one to the next. */
     private fun shapeOf(i: Int, j: Int): Float { val r = rnd(i, j); return if (r < 0.66f) 1.78f else if (r < 0.8f) 1.33f else if (r < 0.92f) 0.8f else 3.6f }
 
     // ---- the styles -------------------------------------------------------------------------------------------
 
-    /** The reel: small clips fade in all around, the camera slowly moves in, a title in the middle. */
+    /** The reel: small clips fade in all around, the camera slowly moves in. */
     private fun wall(s: MemScene, t: Float) {
         sunset(s); s.glow = 0.35f; s.leak = 0.25f * punch; s.leakT = t * 0.12f; s.vignette = 0.3f
         if (front) s.person = 1f
@@ -283,10 +235,11 @@ class MemoryDirector(
         val tileW = min(cw * 0.98f, 0.315f) * (0.72f + 0.56f * m.size)
         val appear = min(dur * 0.42f, 4.2f) / v
         val list = if (front) s.back else s.front
-        // A shuffled grid keeps them apart; the middle stays free for the title.
+        // A shuffled grid keeps them apart, and off the face.
+        val hw = (headW * a).coerceIn(0.1f, 0.42f); val hx = (headX - 0.5f) * a; val hy = headTop - 0.5f + hw * 0.66f
         val cellsOrder = (0 until cells).sortedBy { rnd(it, 11) }.filter { c ->
             val cx = ((c % cols) + 0.5f) * cw - a * 0.53f; val cy = ((c / cols) + 0.5f) * ch - 0.52f
-            !(m.title && abs(cy) < ch * 0.45f && abs(cx) < cw * 0.55f)
+            !(person && !front && abs(cx - hx) < tileW * 0.5f + hw * 0.5f && abs(cy - hy) < tileW * 0.28f + hw * 0.66f)
         }.take(want)
         cellsOrder.forEachIndexed { slot, c ->
             val life = rr(slot, 21, 4.5f, 8f) / v; val first = 0.3f + appear * (slot + rnd(slot, 22)) / want
@@ -304,7 +257,6 @@ class MemoryDirector(
             val p = smooth(dt / (0.55f / v)); val q = smooth((life - dt) / 0.45f)
             list += MemSprite(shuffled(slot + gen * want), dt + rnd(slot, 29) * 1.5f, px * grow, py * grow, 0f, w0 * grow, h0 * grow).apply { alpha = p * q; gain = 0.98f; zoom = 1.03f; blur = (1f - p) * 0.004f; shadow = 0.16f * p * q; shadowSoft = 0.02f; shadowY = 0.004f }
         }
-        title(s, t, 0f, t2 = min(dur * 0.26f, 1.9f), t1 = min(dur * 0.55f, 4.2f))
         // It starts with a flash.
         s.flash = exp(-t * 6.5f) * (0.25f + 0.75f * punch); s.zoom = 1f + 0.06f * exp(-t * 4f) + 0.012f * t / max(1f, dur) * v
         s.radial = 0.5f * exp(-t * 6f) * punch
@@ -331,7 +283,6 @@ class MemoryDirector(
         val hit = if (inside) exp(-dtc * 9f) else if (t >= to) exp(-(t - to) * 7f) else 0f
         s.flash = hit * (0.2f + 0.7f * punch); s.radial = hit * 0.55f * punch; s.chroma = hit * 0.5f * punch
         s.zoom = 1.015f + 0.035f * hit * punch + 0.02f * t / max(1f, dur); s.leak = (if (inside) 0.3f else 0f) * punch; s.leakT = t * 0.35f + j * 0.37f
-        title(s, t, 0.3f, t2 = max(0.2f, to - 1.6f), t1 = max(0.5f, to - 1.2f), big = 0.1f, rec = false, side = true, plate = 0.55f)
     }
 
     /** Pictures slam onto the shot, faster and faster, then burst away. */
@@ -357,34 +308,25 @@ class MemoryDirector(
         if (j >= 0 && !gone) { val d = t - c[j]; val e = exp(-d * 10f) * punch; s.dx = 0.022f * e * sin(d * 74f + j); s.dy = 0.02f * e * cos(d * 61f + j * 2f); s.rot = 0.012f * e * sin(d * 50f); s.zoom = 1.03f + 0.05f * e; s.flash = 0.5f * exp(-d * 13f) * punch; s.radial = 0.5f * e; s.chroma = 0.5f * e }
         else s.zoom = 1.03f
         if (gone) { val e = exp(-(t - end) * 5f) * punch; s.flash = 0.85f * e; s.radial = 0.9f * e; s.zoom = 1.03f + 0.08f * e }
-        title(s, t, if (front) 0.33f else 0.02f, t2 = end + 0.12f, t1 = end + 0.3f, big = 0.13f, rec = false)
     }
 
-    /** Memories drift by behind the person, near and far, with a big word between them. */
+    /** Memories drift by behind the person, near and far. */
     private fun float(s: MemScene, t: Float) {
         s.bgSat = 0.12f; s.bgGain = 0.58f; s.bgBlur = 0.5f; s.vignette = 0.35f; s.glow = 0.3f; s.dust = 0.35f * punch
         if (person) { s.person = 1f; s.cast = 0.4f; s.wrap = 0.3f }
-        val cnt = (7 + 9 * many).roundToInt(); val all = ArrayList<MemSprite>(cnt)
+        val cnt = (9 + 11 * many).roundToInt(); val all = ArrayList<MemSprite>(cnt)
         for (i in 0 until cnt) {
             val far = (i + 0.5f) / cnt                                  // 0 = far … 1 = near
-            val w0 = mix(0.24f, 0.5f, far) * sizeK * k; val shape = shapeOf(i, 52).let { if (it > 3f) 1.78f else it }; val h0 = w0 / shape.coerceAtLeast(1f)
+            val w0 = mix(0.25f, 0.56f, far) * sizeK * k; val shape = shapeOf(i, 52).let { if (it > 3f) 1.78f else it }; val h0 = w0 / shape.coerceAtLeast(1f)
             val span = a + w0 + 0.3f; val sp = mix(0.035f, 0.1f, far) * v * (if (i % 2 == 0) 1f else 0.8f)
-            val x = fract(rnd(i, 53) + i * 0.381966f + sp * t / span) * span - span / 2f
-            val y = (fract(i * 0.618034f + rnd(i, 54) * 0.2f) - 0.5f) * 0.94f + 0.018f * sin(t * 0.8f + i * 1.7f)
+            val x = fract(rnd(0, 53) + i * 0.754878f + sp * t / span) * span - span / 2f
+            val y = (fract(rnd(0, 54) + i * 0.569840f) - 0.5f) * 0.94f + 0.018f * sin(t * 0.8f + i * 1.7f)
             val p = smooth((t - 0.15f - 0.9f * rnd(i, 55)) / 0.7f); if (p <= 0f) continue
             all += MemSprite(shuffled(i), t + rnd(i, 56) * 2f, x, y + 0.05f * (1f - p), 0f, if (shape < 1f) w0 * 0.62f else w0, if (shape < 1f) w0 * 0.62f / shape else h0).apply {
                 alpha = p * mix(0.75f, 1f, far); rz = 0.05f * sin(t * 0.5f + i * 2.1f) + rr(i, 57, -0.06f, 0.06f); ry = 0.3f * sin(t * 0.45f + i * 1.3f); round = 0.008f; blur = mix(0.0055f, 0f, c01(far * 1.5f)); gain = mix(0.72f, 1.02f, far); shadow = 0.5f * p; shadowSoft = 0.05f; shadowY = 0.02f
             }
         }
-        val word = ArrayList<MemSprite>()
-        if (m.title) {
-            val y = if (a >= 1f) -0.08f else -0.34f
-            write(word, BIG, 0f, y, 0.4f * (if (a >= 1f) 1f else 0.9f), t - min(0.5f, dur * 0.1f), a * 0.88f, lift = 0.25f, step = 0.09f, len = 0.9f, alpha = 0.95f)
-            val q = text(BIG); val hh = if (q == null) 0.3f else min(0.4f * (if (a >= 1f) 1f else 0.9f), a * 0.88f / q.aspect)
-            if (m.line1.isNotBlank()) write(word, 0, 0f, y - hh * 0.5f - 0.03f, 0.042f * max(k, 0.7f), t - 1.1f, a * 0.86f, spread = 0.8f, lift = 0f)
-        }
-        // The word hangs between the far and the near pictures.
-        val mid = all.size * 2 / 3; s.back += all.take(mid); s.back += word; s.back += all.drop(mid)
+        s.back += all
         s.zoom = 1.01f + 0.05f * t / max(3f, dur); s.leak = 0.2f * punch; s.leakT = t * 0.1f
     }
 
@@ -398,7 +340,6 @@ class MemoryDirector(
         s.person = if (person) 1f else 0f
         if (!person) { s.bg = MemScene.VIDEO; s.inside = 0.6f }
         s.zoom = 1f + 0.05f * t / max(3f, dur); s.flash = 0.6f * exp(-t * 7f) * punch
-        title(s, t, if (a >= 1f) 0.33f else 0.4f, t2 = min(0.7f, dur * 0.15f), t1 = min(1.1f, dur * 0.25f), big = 0.1f, rec = false, side = true, grey = if (person && m.back != 5 && m.back != 2 && m.back != 3 && m.back != 4 && m.back != 1) 0.07f else 1f)
     }
 
     /** Memories circle around the person: in front at the waist, behind at the head. */
@@ -421,7 +362,6 @@ class MemoryDirector(
         all.sortBy { it.z }
         for (q in all) if (q.z < 0f || !person) s.back += q else s.front += q
         s.zoom = 1.02f + 0.03f * t / max(3f, dur); s.leak = 0.2f * punch; s.leakT = t * 0.14f; s.flash = 0.5f * exp(-t * 6f) * punch
-        if (m.title) { val q = text(BIG); val hh = min(0.24f, a * 0.8f / (q?.aspect ?: 4f)); val y = if (a >= 1f) -0.27f else -0.34f; val w2 = ArrayList<MemSprite>(); write(w2, BIG, 0f, y, hh, t - 0.5f, a * 0.8f, lift = 0.25f, step = 0.08f, len = 0.8f); if (m.line1.isNotBlank()) write(w2, 0, 0f, y - hh * 0.5f - 0.035f, 0.036f * max(k, 0.7f), t - 1f, a * 0.8f, spread = 0.8f, lift = 0f); s.back.addAll(0, w2) }
     }
 
     /** A flight through them; the person floats in the middle. */
@@ -446,7 +386,6 @@ class MemoryDirector(
         for (q in all) if (front && q.z > 0.12f) s.front += q else s.back += q
         s.radial = (0.12f + 0.5f * smooth((t - end) / 0.6f)) * (0.3f + punch); s.zoom = 1.03f; s.roll = 0.05f * sin(t * 0.5f)
         s.flash = max(0.7f * exp(-t * 6f) * punch, smooth((t - dur + 0.3f) / 0.28f) * 0.9f * punch)
-        title(s, t, if (front) 0.35f else 0f, t2 = min(1f, dur * 0.2f), t1 = min(1.5f, dur * 0.3f), big = if (front) 0.085f else 0.12f, rec = false, out = end, side = front)
     }
 
     /** 35 mm film runs past, one roll behind the person, others in front. */
@@ -473,7 +412,6 @@ class MemoryDirector(
         under(lo, 0.12f, 0.36f, h * 0.86f, 0.2f); roll(lo, 0.12f, 0.36f, h * 0.86f, 0.26f, 0f, 1.02f, 0.2f)
         if (many > 0.7f) roll(s.front, -0.42f, if (a >= 1f) -0.62f else -0.6f, h * 1.7f, 0.5f, 0.014f, 0.6f, 0.5f)
         s.leak = 0.55f * punch + 0.1f; s.leakT = t * 0.22f; s.zoom = 1.02f + 0.04f * t / max(3f, dur); s.flicker = 1f + 0.04f * punch * (sin(t * 37f) * 0.5f + sin(t * 61f) * 0.5f); s.dy = 0.0012f * punch * sin(t * 23f); s.flash = 0.6f * exp(-t * 6f) * punch
-        title(s, t, if (a >= 1f) 0.13f else 0.16f, t2 = min(1f, dur * 0.2f), t1 = min(1.5f, dur * 0.3f), big = 0.1f, rec = false, side = front)
     }
 
     /** Instant photos drop on the table and develop; the last one is alive. */
@@ -498,39 +436,8 @@ class MemoryDirector(
         val dl = t - last; val alive = !front && dl > 0f
         if (alive) {
             card(MemSprite.HERO, 0f, 0f, 0f, 0.045f * sin(t * 0.7f), dl, 1.42f, 991)
-            if (m.title) { val g = 1.42f * mix(2.3f, 1f, outCubic(dl / 0.42f)); write(s.front, 4, 0f, h0 * g * 0.405f, h0 * g * 0.15f, dl - 0.5f, w0 * g * 0.86f, grey = 0.12f, lift = 0f, step = 0.05f, len = 0.25f) }
-        } else if (front) title(s, t, 0.35f, t2 = last, t1 = last + 0.3f, rec = false)
-        s.zoom = 1.06f - 0.04f * t / max(3f, dur); s.rot = 0.02f * sin(t * 0.3f); s.flash = 0.16f * hit * punch; s.leak = 0.18f * punch; s.leakT = t * 0.1f
-    }
-
-    /** Memories inside huge numbers; at the end the camera flies through them into the shot. */
-    private fun year(s: MemScene, t: Float) {
-        val end = max(0.8f, dur - min(1.5f, dur * 0.3f)); val q = text(BIG)
-        val z = c01((t - end) / 1f); val e = z * z * z
-        s.bgBlur = 0.5f * (1f - smooth(z)); s.bgGain = mix(0.5f, 1f, smooth(z)); s.bgSat = mix(0.3f, 1f, smooth(z)); s.vignette = 0.35f; s.glow = 0.25f
-        if (front) { s.person = 1f; s.cast = 0.35f; s.wrap = 0.25f }
-        val list = if (front) s.back else s.front
-        if (q != null && q.count > 0 && z < 1f) {
-            val cnt = q.count; fun cw(i: Int) = q.cells[i * 2 + 1] - q.cells[i * 2]
-            // Upright: two rows, so the numbers fill the picture.
-            val rows = if (a < 1f && cnt >= 4) listOf(0 until (cnt + 1) / 2, (cnt + 1) / 2 until cnt) else listOf(0 until cnt)
-            val widest = rows.maxOf { r -> r.sumOf { cw(it).toDouble() }.toFloat() }.coerceAtLeast(1e-4f)
-            val hh = min(if (rows.size == 2) 0.4f else if (a >= 1f) 0.62f else 0.5f, a * 0.93f / (q.aspect * widest)); val w = hh * q.aspect; val lead = hh * 1.12f
-            val y0 = if (front) -0.1f else 0.03f; val xs = FloatArray(cnt); val ys = FloatArray(cnt)
-            rows.forEachIndexed { r, l -> val tw = l.sumOf { cw(it).toDouble() }.toFloat() * w; var x = -tw / 2f; for (i in l) { xs[i] = x + cw(i) * w / 2f; x += cw(i) * w; ys[i] = y0 + (r - (rows.size - 1) / 2f) * lead } }
-            // Through the hole of a 0 or O; without one, through the gap next to the middle letter.
-            val mid = if (q.hole >= 0) q.hole else (cnt / 2).coerceIn(0, cnt - 1); val px = if (q.hole >= 0) xs[mid] else xs[mid] - cw(mid) * w / 2f; val py = ys[mid]
-            val sc = 1f + 0.05f * t / max(1f, end) + 24f * e; val go = smooth(z * 1.5f)
-            for (i in 0 until cnt) {
-                val u0 = q.cells[i * 2]; val u1 = q.cells[i * 2 + 1]; if (u1 - u0 < 1e-5f || t < 0.1f * i) continue
-                val p = outBack((t - 0.1f * i) / 0.55f); val step = 0.95f / v; val loc = t + i * step * 0.27f; val g = floor(loc / step).toInt(); val d = loc - g * step
-                list += MemSprite(mem(i + g * cnt), d, (xs[i] - px * go) * sc, (ys[i] - py * go + 0.4f * (1f - p)) * sc, 0f, (u1 - u0) * w * sc, hh * sc).apply {
-                    kind = MemSprite.GLYPH; line = BIG; this.u0 = u0; this.u1 = u1; big = true; alpha = c01((t - 0.1f * i) / 0.12f) * (1f - smooth((z - 0.8f) / 0.2f)); zoom = 1.08f + 0.07f * d / step; light = 0.45f * exp(-d * 9f) * punch; gain = 1.06f; sat = 1.08f; shadow = 0.4f
-                }
-            }
-            if (m.title && m.line1.isNotBlank()) write(s.front, 0, 0f, (ys[0] - hh * 0.5f - 0.055f) * (1f + 2f * e), 0.045f * max(k, 0.7f), t - 0.7f, a * 0.86f, spread = 0.9f, lift = 0f, alpha = 1f - smooth(z * 3f))
         }
-        s.radial = 0.7f * sin(PI.toFloat() * c01(z * 1.1f)) * punch; s.flash = max(0.6f * exp(-t * 7f) * punch, 0.35f * exp(-abs(t - end - 0.85f) * 9f) * punch); s.zoom = 1.02f
+        s.zoom = 1.06f - 0.04f * t / max(3f, dur); s.rot = 0.02f * sin(t * 0.3f); s.flash = 0.16f * hit * punch; s.leak = 0.18f * punch; s.leakT = t * 0.1f
     }
 
     /** A dark room: an old projector throws the memories on the wall behind the person. */
@@ -551,7 +458,6 @@ class MemoryDirector(
         if (person) { s.person = 1f; s.dark = 0.72f; s.rim = 0.6f; s.spill = 0.45f; s.wrap = 0.4f }
         if (t < 0.3f) s.black = 1f - t / 0.3f
         s.zoom = 1.01f + 0.04f * t / max(3f, dur); s.dust = 0.25f
-        title(s, t, if (a >= 1f) 0.38f else 0.4f, t2 = min(1f, dur * 0.2f), t1 = min(1.5f, dur * 0.3f), big = 0.085f, rec = false, side = true, plate = 0.6f)
     }
 
     /** One blow, and memories hang in the air in pieces of glass. */
@@ -579,7 +485,6 @@ class MemoryDirector(
             for (q in all) if (front && q.z > 0.16f && abs(q.x) + abs(q.y) * 1.1f > 0.5f * min(1f, a)) s.front += q else if (front) s.back += q else s.front += q
             val e = exp(-d * 6f) * punch; s.flash = (if (turn == 0) 0.9f else 0.5f) * exp(-d * 8f) * punch; s.radial = 0.9f * e; s.chroma = 1f * e; s.dx = 0.02f * e * sin(d * 70f); s.dy = 0.018f * e * cos(d * 58f); s.zoom = 1.03f + 0.07f * e
         } else s.zoom = 1.03f
-        title(s, t, if (front) 0.37f else 0f, t2 = t0 + min(0.7f, dur * 0.15f), t1 = t0 + min(1.2f, dur * 0.25f), big = if (front) 0.085f else 0.11f, rec = false, side = front)
     }
 
     /** A piece of glass: five corners on an uneven circle, in units of the sprite's half size. */
@@ -590,8 +495,15 @@ class MemoryDirector(
     }
 
     companion object {
-        /** Written lines: 0 small line, 1 big line, 2 "++", 3 "rec", 4 by hand, [BIG] the big line set tight for huge words. */
-        const val BIG = 5
+        /** Reads from [cover] (how much of the person is where, [gw] × [gh] over the frame): the free place beside the head, and the head (middle, top, width). */
+        fun place(cover: FloatArray, gw: Int, gh: Int): FloatArray {
+            val c = FloatArray(gw); for (x in 0 until gw) for (y in gh / 20..gh * 47 / 100) c[x] += cover[y * gw + x]
+            val most = cover.maxOrNull() ?: 0f; if (most < 0.05f) return floatArrayOf(free(c), 0.5f, 0.2f, 0.12f)
+            val top = (0 until gh).firstOrNull { y -> (0 until gw).any { cover[y * gw + it] > most * 0.45f } } ?: 0; val end = min(gh - 1, top + gh / 7)
+            var s = 0f; var q = 0f; for (y in top..end) for (x in 0 until gw) { val v = cover[y * gw + x]; s += v; q += v * (x + 0.5f) }
+            return floatArrayOf(free(c), if (s > 0f) q / s / gw else 0.5f, top.toFloat() / gh, s / most / (end - top + 1) / gw * 1.25f)
+        }
+
         /** The emptiest place for the sun, from how much of the person is in each column of the upper half: clear of the head, but near it. */
         fun free(cover: FloatArray): Float {
             val n = cover.size; val top = cover.maxOrNull() ?: 0f; if (n < 8 || top <= 1e-4f) return 0.38f

@@ -4558,7 +4558,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** The clip the Memories panel works on: the selected one, else the one at the playhead. */
     val memoryClip: VideoClip? get() = project?.let { p -> val sel = (selection as? Selection.Clip)?.id; p.clips.firstOrNull { it.id == sel && !it.gap } ?: p.clips.getOrNull(p.clipIndexAt(positionMs))?.takeIf { !it.gap } ?: p.clips.firstOrNull { it.memories != null } }
 
-    private fun memoryYear(): String = com.cineforge.app.engine.Memories.year()
 
     private suspend fun memoryItems(uris0: List<Uri>): List<com.cineforge.app.engine.MemoryItem> {
         val uris = opened(uris0)
@@ -4572,12 +4571,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** [style] with its own settings; words that weren't changed follow the style. */
-    private fun styled(m: com.cineforge.app.engine.Memories?, style: Int): com.cineforge.app.engine.Memories {
-        val s = com.cineforge.app.engine.MemoryStyle.of(style); val y = memoryYear()
-        if (m == null) return com.cineforge.app.engine.Memories(style = style, line1 = s.line1, line2 = y, front = s.front)
-        return m.copy(style = style, front = s.front, line1 = if (m.line1 == m.look.line1) s.line1 else m.line1)
-    }
+    /** [style] with its own settings. */
+    private fun styled(m: com.cineforge.app.engine.Memories?, style: Int): com.cineforge.app.engine.Memories =
+        (m ?: com.cineforge.app.engine.Memories()).copy(style = style, front = com.cineforge.app.engine.MemoryStyle.of(style).front)
 
     fun addMemories(uris: List<Uri>, style: Int) {
         val id = memoryClip?.id ?: run { message = "Put the playhead on a clip first."; return }

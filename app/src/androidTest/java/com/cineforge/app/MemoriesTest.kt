@@ -81,7 +81,7 @@ class MemoriesTest {
         if (aspect == Project.ASPECT_9_16) { check(TestKit.waitFor(10) { vm.project!!.clips[0].transform.scale > 1.3f }, "the shot fills the upright frame"); TestKit.main { val c = vm.project!!.clips[0]; TestKit.log("     framing ${c.transform.scale} ${c.transform.x} ${c.transform.y} keys ${c.keyframes.map { it.id + it.keys.size }}")
             vm.setMemoryFill(false); check(vm.project!!.clips[0].transform.scale == 1f && vm.project!!.clips[0].keyframes.isEmpty(), "whole shot"); vm.undo(); check(vm.project!!.clips[0].transform.scale > 1.3f, "and back") } }
         for (i in from..to) {
-            val s = MemoryStyle.of(i); TestKit.main { vm.updateMemories { it.copy(style = i, front = s.front, line1 = s.line1) } }; ready()
+            val s = MemoryStyle.entries.firstOrNull { it.id == i } ?: continue; TestKit.main { vm.updateMemories { it.copy(style = i, front = s.front) } }; ready()
             TestKit.main { val c = vm.project!!.clips[0]; check(!c.memories!!.needsCut || MemoriesStore.matteFor(TestKit.ctx, c) != null, "${s.title}: cut-out there") }
             val t0 = System.currentTimeMillis(); val up = aspect == Project.ASPECT_9_16
             export("mem$tag${i}")?.let { f -> TestKit.log("     ${s.title}: ${(System.currentTimeMillis() - t0) / 1000} s, ${TestKit.durationMs(f)} ms"); strip(f, "mem$tag${i}", listOf(300, 1200, 2200, 3300, 4500, 5700), if (up) 240 else 426, if (up) 426 else 240) }
@@ -103,8 +103,8 @@ class MemoriesTest {
         TestKit.main { vm.addMemories(uris("coffee.jpg", "scene.png"), 0) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories?.items?.size == 4 }, "one more, the same one not twice"); check(m()!!.style == 1, "the style stays")
         TestKit.main { vm.moveMemory(0, 1) }; check(m()!!.items[1].uri.contains("take1"), "moved"); val st = m()!!.items[2].startMs; TestKit.main { vm.otherMoment(2) }; check(m()!!.items[2].startMs != st, "another moment $st → ${m()!!.items[2].startMs}"); ready()
         TestKit.main { vm.dropMemory(0) }; check(m()!!.items.size == 3, "one removed"); TestKit.main { vm.undo() }; check(m()!!.items.size == 4, "undo"); TestKit.main { vm.redo() }; check(m()!!.items.size == 3, "redo")
-        TestKit.main { vm.updateMemories { it.copy(line1 = "HELLO", many = 1f) }; vm.setMemoryStyle(7) }; check(m()!!.line1 == "HELLO" && m()!!.style == 7, "own words stay with a new style")
-        TestKit.main { vm.resetMemories() }; check(m()!!.line1 == "THANK YOU" && m()!!.many == 0.6f && m()!!.items.size == 3 && m()!!.style == 7, "reset")
+        TestKit.main { vm.updateMemories { it.copy(many = 1f) }; vm.setMemoryStyle(7) }; check(m()!!.many == 1f && m()!!.style == 7, "own settings stay with a new style")
+        TestKit.main { vm.resetMemories() }; check(m()!!.many == 0.6f && m()!!.items.size == 3 && m()!!.style == 7, "reset")
         // Saved and opened again.
         var id = ""; TestKit.main { id = vm.project!!.id; vm.saveBlocking(); vm.openProject(id) }; SystemClock.sleep(1500); check(m()?.items?.size == 3, "still there after opening again"); ready()
         // Split: both pieces tell one story.
@@ -159,7 +159,7 @@ class MemoriesTest {
         TestKit.main { vm.createMemories(TestKit.asset("person.mp4"), mix.map { TestKit.asset(it) }, 4, Project.ASPECT_16_9) }
         check(TestKit.waitFor(90) { vm.project?.clips?.size == 1 && vm.busy == null }, "film made from the home screen"); TestKit.main { check(vm.project!!.name.startsWith("Memories") && vm.project!!.clips[0].memories?.items?.size == mix.size, "with its memories: ${vm.project!!.name}") }
         slow(); SystemClock.sleep(1500); TestKit.show(screen(), "ms_busy", 420); ready()
-        for (i in listOf(4, 0, 9, 5)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(1200); settle(3200); TestKit.show(screen(), "ms_panel$i", 420) }
+        for (i in listOf(4, 0, 3, 5)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(1200); settle(3200); TestKit.show(screen(), "ms_panel$i", 420) }
         swipeUp(); TestKit.show(screen(), "ms_down1", 420); swipeUp(); TestKit.show(screen(), "ms_down2", 420); swipeUp(); TestKit.show(screen(), "ms_down3", 420)
         val mem = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }; TestKit.log("     memory ${mem.totalPss / 1024} MB")
         done()
@@ -176,14 +176,22 @@ class MemoriesTest {
         val r = java.util.Random(5); var start = 0; var top = 0; val t0 = System.currentTimeMillis(); var n = 0
         while (System.currentTimeMillis() - t0 < 300_000) {
             TestKit.main { when (r.nextInt(12)) {
-                0, 1, 2 -> vm.setMemoryStyle(r.nextInt(12)); 3 -> vm.updateMemories { it.copy(many = r.nextFloat(), size = r.nextFloat()) }; 4 -> vm.updateMemories { it.copy(line1 = listOf("", "HI", "नमस्ते", "YEAR IN REVIEW ❤", "a").random()) }
-                5 -> vm.updateMemories { it.copy(line2 = listOf("", "7", "2026", "తెలుగు", "GOODBYE OLD FRIENDS").random()) }; 6 -> vm.updateMemories { it.copy(back = r.nextInt(7), front = r.nextBoolean()) }; 7 -> vm.undo(); 8 -> vm.seek(r.nextInt(6000).toLong())
-                9 -> vm.togglePlay(); 10 -> vm.updateMemories { it.copy(seed = r.nextInt(50), title = r.nextBoolean(), punch = r.nextFloat()) }; else -> if (vm.project!!.clips[0].memories!!.items.size > 3) vm.dropMemory(0) else vm.undo() } }
+                0, 1, 2 -> vm.setMemoryStyle(MemoryStyle.entries[r.nextInt(11)].id); 3 -> vm.updateMemories { it.copy(many = r.nextFloat(), size = r.nextFloat()) }; 4, 5 -> vm.otherMoment(r.nextInt(5)); 6 -> vm.updateMemories { it.copy(back = r.nextInt(7), front = r.nextBoolean()) }; 7 -> vm.undo(); 8 -> vm.seek(r.nextInt(6000).toLong())
+                9 -> vm.togglePlay(); 10 -> vm.updateMemories { it.copy(seed = r.nextInt(50), punch = r.nextFloat()) }; else -> if (vm.project!!.clips[0].memories!!.items.size > 3) vm.dropMemory(0) else vm.undo() } }
             n++; SystemClock.sleep(300L + r.nextInt(2200)); val m = mb(); if (n == 15) start = m; top = maxOf(top, m)
         }
         TestKit.log("     $n changes, memory at first $start MB, highest $top MB, now ${mb()} MB"); check(top < start + 500, "memory stays")
-        TestKit.main { vm.updateMemories { it.copy(style = 1, front = true, line1 = "తెలుగు సినిమా", line2 = "2026", back = 0, title = true) } }; ready(); settle(5200); TestKit.show(screen(), "ms_words", 420)
+        TestKit.main { vm.updateMemories { it.copy(style = 1, front = true, back = 0) } }; ready(); settle(5200); TestKit.show(screen(), "ms_words", 420)
         check(vm.project != null, "still alive"); done()
+    }
+
+    /** Films made with 9.15.0 had words and a style with a year: both are gone, the film opens. */
+    @Test
+    fun l_old() {
+        TestKit.log("== Memories: films from 9.15.0 ==")
+        val j = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val m = j.decodeFromString(Memories.serializer(), """{"style":9,"items":[{"uri":"a","image":true}],"line1":"THANK YOU","line2":"2026","title":true,"many":0.3}"""); check(m.items.size == 1 && m.many == 0.3f && m.look == MemoryStyle.WALL, "an old film with the year opens as ${m.look.title}")
+        check(MemoryStyle.entries.map { it.id } == listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11) && MemoryStyle.of(10) == MemoryStyle.PROJECTOR && MemoryStyle.of(11) == MemoryStyle.GLASS, "styles keep their numbers"); done()
     }
 
     /** A photo as the main shot, a compound clip with memories in it, one memory only, odd words. */
@@ -192,7 +200,7 @@ class MemoriesTest {
         TestKit.log("== Memories: photo, compound ==")
         val b = TestKit.frame(TestKit.asset("person.mp4"), 500_000, 1280, 720); val ph = File(TestKit.ctx.filesDir, "test_mp.png"); ph.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         open(Uri.fromFile(ph)); TestKit.main { vm.applyEdit(vm.project!!.let { p -> p.copy(clips = p.clips.map { it.copy(endMs = 5000) }) }); vm.addMemories(uris("take1.mp4"), 1) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "one memory on a photo"); ready()
-        TestKit.main { vm.updateMemories { it.copy(line1 = "హలో నమస్తే", line2 = "GOOD DAYS") } }; export("mem_photo")?.let { strip(it, "mem_photo", listOf(200, 900, 1800, 2700, 3600, 4700)) }
+        export("mem_photo")?.let { strip(it, "mem_photo", listOf(200, 900, 1800, 2700, 3600, 4700)) }
         open(TestKit.asset("person.mp4"), TestKit.asset("take2.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "coffee.jpg"), 10) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added")
         TestKit.main { vm.testBakeShort = 360; vm.select(Selection.Clip(vm.project!!.clips[0].id)); vm.makeCompound() }; check(TestKit.waitFor(900) { vm.bakeBusy == null && vm.project!!.clips[0].nest != null }, "compound clip made")
         val u = vm.project!!.clips[0].uri; TestKit.show(TestKit.frame(Uri.parse(u), 3_000_000, 640, 360), "mem_compound"); check(TestKit.diff(TestKit.frame(Uri.parse(u), 3_000_000, 320, 180), TestKit.frame(TestKit.asset("person.mp4"), 750_000, 320, 180)) > 12, "the memories are in it")

@@ -34,7 +34,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,7 +65,6 @@ import com.cineforge.app.engine.MemoryItem
 import com.cineforge.app.engine.MemoryStyle
 import com.cineforge.app.engine.MemScene
 import com.cineforge.app.engine.MemSprite
-import com.cineforge.app.engine.MemText
 import com.cineforge.app.model.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,18 +79,15 @@ import kotlin.math.sin
  * so what is seen here is what will happen.
  */
 private class Sketch(style: MemoryStyle) {
-    private val words = listOf(style.line1, "2026", "++", "rec", style.line1, "2026")
     val dur = 7f
-    private val director = MemoryDirector(Memories(style = style.ordinal, line1 = style.line1, line2 = "2026", front = style.front, seed = 3), 9, 16f / 9f, dur, true, FloatArray(0), 0.76f) { i ->
-        val s = words.getOrNull(i) ?: return@MemoryDirector null; val n = s.length; MemText(n * (if (i == 4) 0.5f else 0.9f), FloatArray(n * 2) { k -> (k / 2 + k % 2).toFloat() / n }, s.indexOf('0'))
-    }
+    private val director = MemoryDirector(Memories(style = style.id, front = style.front, seed = 3), 9, 16f / 9f, dur, true, FloatArray(0), 0.76f, 0.43f, 0.2f, 0.14f)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val m = Matrix(); private val path = android.graphics.Path(); private val src = FloatArray(8); private val dst = FloatArray(8)
     private fun grey(v: Float, a: Float = 1f): Int { val g = (v.coerceIn(0f, 1f) * 255).toInt(); return android.graphics.Color.argb((a.coerceIn(0f, 1f) * 255).toInt(), g, g, g) }
     private val tones = floatArrayOf(0.62f, 0.4f, 0.74f, 0.5f, 0.82f, 0.34f, 0.68f, 0.45f, 0.56f)
 
     /** From the sprite's own space (× 1000) to the picture. */
     private fun place(s: MemSprite, sc: MemScene, w: Float, h: Float): Boolean {
-        val cx = cos(s.rx); val sx = sin(s.rx); val cy = cos(s.ry); val sy = sin(s.ry); val cz = cos(s.rz); val sz = sin(s.rz); val ro = if (s.kind == MemSprite.TEXT) 0f else sc.roll; val cr = cos(ro); val sr = sin(ro)
+        val cx = cos(s.rx); val sx = sin(s.rx); val cy = cos(s.ry); val sy = sin(s.ry); val cz = cos(s.rz); val sz = sin(s.rz); val ro = sc.roll; val cr = cos(ro); val sr = sin(ro)
         for (i in 0 until 4) {
             val u = if (i == 0 || i == 3) -1f else 1f; val v = if (i < 2) -1f else 1f; val lx = u * s.w / 2f; val ly = v * s.h / 2f
             val x1 = lx * cz - ly * sz; val y1 = lx * sz + ly * cz; val y2 = y1 * cx; val z2 = y1 * sx; val x3 = x1 * cy + z2 * sy; val z3 = -x1 * sy + z2 * cy
@@ -114,14 +109,6 @@ private class Sketch(style: MemoryStyle) {
         if (s.alpha < 0.02f || s.w <= 0f || s.h <= 0f || !place(s, sc, w, h)) return
         val hw = s.w * 500f; val hh = s.h * 500f; val a = s.alpha; c.save(); c.concat(m)
         when (s.kind) {
-            MemSprite.TEXT, MemSprite.GLYPH -> {
-                val t = words.getOrNull(s.line); val whole = s.u1 - s.u0 > 0.99f
-                if (t != null && !(whole && s.gain < 0.05f)) {
-                    val i = (s.u0 * t.length).roundToInt().coerceIn(0, t.lastIndex)
-                    p.style = Paint.Style.FILL; p.typeface = android.graphics.Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER; p.textSize = hh * 2f / 0.72f; p.color = grey(if (s.kind == MemSprite.GLYPH) tones[((s.mem % 9) + 9) % 9] else s.gain, a)
-                    val one = t[i].toString(); val wide = p.measureText(one); p.textScaleX = if (wide > 1f) min(1.9f, hw * 2f * 0.86f / wide) else 1f; c.drawText(one, 0f, hh, p); p.textScaleX = 1f
-                }
-            }
             MemSprite.POLAROID -> { p.style = Paint.Style.FILL; p.color = grey(0.95f, a); c.drawRect(-hw, -hh, hw, hh, p); val q = hw * 0.88f; photo(c, s.mem, -q, -hh + hw * 0.12f, q, -hh + hw * 0.12f + q * 2f, a, s.dev) }
             MemSprite.FILM -> {
                 p.style = Paint.Style.FILL; p.color = grey(0.05f, a); c.drawRect(-hw, -hh, hw, hh, p); photo(c, s.mem, -hw * 0.93f, -hh * 0.72f, hw * 0.93f, hh * 0.72f, a)
@@ -203,7 +190,6 @@ fun MemoriesPanel(vm: EditorViewModel) {
                 Pill("Shuffle", false) { vm.updateMemories(undo = true) { it.copy(seed = it.seed % 997 + 1) } }
                 if (!m.look.needsPerson) Pill("Me in front", m.front) { vm.updateMemories(undo = true) { it.copy(front = !it.front) } }
                 if (vm.memoryOffShape(c)) { val full = c.transform.scale > 1.05f || c.transform.y != 0f; Pill("Fill the frame", full) { vm.setMemoryFill(!full) } }
-                Pill("Words", m.title) { vm.updateMemories(undo = true) { it.copy(title = !it.title) } }
                 Pill("On the beat", m.beat) { vm.toggleMemoryBeat() }
             }
         }
@@ -212,7 +198,7 @@ fun MemoriesPanel(vm: EditorViewModel) {
         // The chosen one is always in view.
         val row = rememberScrollState(); val px = with(androidx.compose.ui.platform.LocalDensity.current) { 148.dp.toPx() }
         LaunchedEffect(now) { row.animateScrollTo(((now.ordinal - 0.7f) * px).roundToInt().coerceAtLeast(0)) }
-        Row(Modifier.horizontalScroll(row).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { MemoryStyle.entries.forEach { s -> StyleCard(s, now == s, Modifier.width(140.dp)) { if (m == null) first = s.ordinal else if (m.look != s) vm.setMemoryStyle(s.ordinal) } } }
+        Row(Modifier.horizontalScroll(row).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { MemoryStyle.entries.forEach { s -> StyleCard(s, now == s, Modifier.width(140.dp)) { if (m == null) first = s.id else if (m.look != s) vm.setMemoryStyle(s.id) } } }
         Small(vm.memoryBusy ?: now.about + ".", 8)
         if (m == null) { Small("Pick a style, then your photos and videos. This clip is you; they play around you."); return@Column }
         Name("Your memories · ${m.items.size}")
@@ -224,13 +210,6 @@ fun MemoriesPanel(vm: EditorViewModel) {
                 if (sel > 0) Pill("Earlier", false) { vm.moveMemory(sel, -1); sel-- }
                 if (sel < m.items.lastIndex) Pill("Later", false) { vm.moveMemory(sel, 1); sel++ }
                 Pill("Remove", false) { vm.dropMemory(sel); sel = -1 }
-            }
-        }
-        if (m.title) {
-            Name("Words")
-            Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(m.line1, { v -> vm.updateMemories { it.copy(line1 = v.take(40)) } }, singleLine = true, colors = bwFieldColors(), placeholder = { Text("First line") }, modifier = Modifier.weight(1.4f))
-                OutlinedTextField(m.line2, { v -> vm.updateMemories { it.copy(line2 = v.take(24)) } }, singleLine = true, colors = bwFieldColors(), placeholder = { Text("Big line") }, modifier = Modifier.weight(1f))
             }
         }
         Name("Behind you")
@@ -271,7 +250,7 @@ fun MemoriesStart(vm: EditorViewModel, onClose: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Pill("Your video's shape", aspect == "") { aspect = "" }; Pill("9:16", aspect == Project.ASPECT_9_16) { aspect = Project.ASPECT_9_16 }; Pill("16:9", aspect == Project.ASPECT_16_9) { aspect = Project.ASPECT_16_9 }; Pill("1:1", aspect == Project.ASPECT_1_1) { aspect = Project.ASPECT_1_1 } }
                 }
                 item(span = { GridItemSpan(2) }) { Text(MemoryStyle.of(style).about + ".", fontSize = 12.sp, lineHeight = 16.sp, color = Muted) }
-                items(MemoryStyle.entries, key = { it.name }) { s -> StyleCard(s, style == s.ordinal, Modifier.fillMaxWidth()) { style = s.ordinal } }
+                items(MemoryStyle.entries, key = { it.name }) { s -> StyleCard(s, style == s.id, Modifier.fillMaxWidth()) { style = s.id } }
             }
             vm.message?.let { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = White, modifier = Modifier.padding(horizontal = 18.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PanelBg).clickable { vm.clearMessage() }.padding(12.dp)) }
             val ready = me != null && mem.isNotEmpty() && vm.busy == null

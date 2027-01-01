@@ -3,11 +3,7 @@ package com.cineforge.app.engine
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.ImageDecoder
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.Typeface
 import android.net.Uri
 import android.opengl.GLES20
 import android.opengl.GLUtils
@@ -299,51 +295,11 @@ class MemoriesRuntime(
 ) {
 }
 
-/** The written lines as pictures. */
-class MemoryLetters(private val ctx: Context, m: Memories) {
-    private val lines = listOf(m.line1, m.line2, "++", "rec", m.line1.ifBlank { m.line2 }, if (m.look == MemoryStyle.YEAR) m.line2.ifBlank { m.line1.ifBlank { Memories.year() } } else m.line2)
-    private val info = arrayOfNulls<MemText>(6); private val tex = IntArray(6); private val bmp = arrayOfNulls<Bitmap>(6)
-    init { for (i in lines.indices) runCatching { make(i, lines[i].trim().take(40)) }.onFailure { CrashLog.error("memories-text", it) } }
-    fun text(i: Int): MemText? = info.getOrNull(i)
-
-    private fun make(i: Int, s: String) {
-        if (s.isBlank()) return
-        val letters = s.any { it.isLetter() }; val hand = i == 4; val small = i == 2 || i == 3
-        val face = Typeface.createFromAsset(ctx.assets, "memories/" + if (hand) "hand.ttf" else if (small) "small.ttf" else if (!letters && i != 0) "numbers.ttf" else "title.ttf")
-        // Scripts that join their letters are written word by word, others letter by letter.
-        val joined = s.any { it.code in 0x0590..0x109F || it.code in 0x1780..0x18AF }
-        val parts = ArrayList<String>()
-        if (joined) s.split(' ').filter { it.isNotEmpty() }.forEachIndexed { k, w -> if (k > 0) parts += " "; parts += w }
-        else { val b = android.icu.text.BreakIterator.getCharacterInstance(); b.setText(s); var a = b.first(); var e = b.next(); while (e != android.icu.text.BreakIterator.DONE) { parts += s.substring(a, e); a = e; e = b.next() } }
-        val space = if (joined) 0f else if (i == 0) 0.14f else if (i == 1) 0.2f else if (i == 5) 0.03f else 0f
-        var hh = if (i == 5) 512f else 200f
-        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { typeface = face; color = -1 }
-        val r = Rect(); p.textSize = 100f; if (joined) { p.getTextBounds(s, 0, s.length, r) } else p.getTextBounds("H", 0, 1, r)
-        val cap = r.height().coerceAtLeast(10) / 100f; val k = if (joined) 1.3f else if (hand || small) 0.8f else 1f
-        fun measure(): Float { p.textSize = hh * k / cap; return parts.sumOf { p.measureText(it).toDouble() }.toFloat() + space * hh * (parts.size - 1) }
-        var w = measure(); if (w > 3600f) { hh *= 3600f / w; w = measure() }
-        val pad = PAD * hh; val b = Bitmap.createBitmap((w + 2 * pad).roundToInt().coerceAtLeast(2), (hh + 2 * pad).roundToInt().coerceAtLeast(2), Bitmap.Config.ARGB_8888); val c = Canvas(b)
-        val base = pad + if (joined) hh * (1f + (k - 1f) / 2f) - (r.bottom * (p.textSize / 100f)) else if (hand || small) hh * 0.9f else hh
-        val cells = FloatArray(parts.size * 2); var x = 0f
-        parts.forEachIndexed { q, t -> val a = p.measureText(t); c.drawText(t, pad + x, base, p); if (t.isNotBlank()) { cells[q * 2] = (x - space * hh / 2) / w; cells[q * 2 + 1] = (x + a + space * hh / 2) / w }; x += a + space * hh }
-        if (hand && parts.isNotEmpty()) { cells[0] -= 0.12f * hh / w; cells[cells.size - 1] += 0.22f * hh / w }
-        info[i] = MemText(w / hh, cells, parts.indexOfFirst { it in HOLES }); bmp[i] = b
-    }
-
-    /** On the GL thread. */
-    fun texture(i: Int): Int {
-        if (tex[i] == 0) bmp[i]?.let { b -> tex[i] = newTexture(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); b.recycle(); bmp[i] = null }
-        return tex[i]
-    }
-    fun release() { for (i in tex.indices) if (tex[i] != 0) { GLES20.glDeleteTextures(1, tex, i); tex[i] = 0 } }
-
-    companion object {
-        const val PAD = 0.35f
-        /** Textures are filled on a unit the shaders don't use, so nothing that is bound gets lost. */
-        const val UPLOAD = GLES20.GL_TEXTURE7
-        private val HOLES = setOf("0", "O", "o", "Q", "D", "Ø", "Ö")
-        fun newTexture(): Int { val i = IntArray(1); GLES20.glGenTextures(1, i, 0); GLES20.glActiveTexture(UPLOAD); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, i[0]); MemoryGl.nice(); return i[0] }
-    }
+/** Textures for the pictures. */
+private object MemTex {
+    /** They're filled on a unit the shaders don't use, so nothing that is bound gets lost. */
+    const val UPLOAD = GLES20.GL_TEXTURE7
+    fun create(): Int { val i = IntArray(1); GLES20.glGenTextures(1, i, 0); GLES20.glActiveTexture(UPLOAD); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, i[0]); MemoryGl.nice(); return i[0] }
 }
 
 /**
@@ -356,8 +312,6 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     /** What is shown now; can change while playing, loaded pictures stay. */
     var rt: MemoriesRuntime? = null
         set(v) { if (v?.matteFile != field?.matteFile) { matteBook = null; matteAt = -1 }; field = v }
-    var letters: MemoryLetters? = null
-        set(v) { if (v !== field) field?.release(); field = v }
     private val tex = LinkedHashMap<Long, Tex>(128, 0.75f, true); private var bytes = 0L
     private val jobs = ConcurrentHashMap<Long, FutureTask<Unit>>(); private val done = ConcurrentHashMap<Long, Made>()
     private val last = HashMap<Int, Long>(); private val asked = LinkedHashSet<Long>()
@@ -404,7 +358,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     private fun take() {
         for (k in done.keys.toList()) {
             val b = done.remove(k)?.b ?: continue
-            if (!tex.containsKey(k)) { val id = MemoryLetters.newTexture(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); tex[k] = Tex(id, b.width * b.height * 4, frame); bytes += b.width * b.height * 4 }
+            if (!tex.containsKey(k)) { val id = MemTex.create(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); tex[k] = Tex(id, b.width * b.height * 4, frame); bytes += b.width * b.height * 4 }
             synchronized(SPARE) { if (b.isMutable) SPARE += b else b.recycle(); while (SPARE.size > 24) SPARE.removeAt(0).recycle() }
         }
         val e = tex.entries.iterator()
@@ -420,9 +374,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
         return last[b.number]?.let { tex[it]?.also { t -> t.used = frame }?.id } ?: 0
     }
 
-    override fun aspect(mem: Int): Float = if (mem < -50) letters?.text(LINE - mem)?.aspect ?: 1f else book(mem)?.let { it.w.toFloat() / it.h } ?: 1.78f
-    override fun letters(line: Int): Int = letters?.texture(line) ?: 0
-    override fun pad(line: Int): Float = MemoryLetters.PAD
+    override fun aspect(mem: Int): Float = book(mem)?.let { it.w.toFloat() / it.h } ?: 1.78f
 
     /** The cut-out, when somebody was found in the clip. */
     val person: MemoriesStore.MatteBook? get() = (matteBook ?: rt?.matteFile?.let { MemoriesStore.matte(it) }?.also { matteBook = it })?.takeIf { it.cover > 0.004f }
@@ -431,14 +383,14 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     fun matteFor(us: Long) {
         val b = person ?: return; val i = b.index(us); if (i == matteAt && matteTex != 0) return
         val buf = matteBuf?.takeIf { it.capacity() == b.w * b.h } ?: ByteBuffer.allocateDirect(b.w * b.h).also { matteBuf = it }
-        b.read(i, buf); if (matteTex == 0) matteTex = MemoryLetters.newTexture() else { GLES20.glActiveTexture(MemoryLetters.UPLOAD); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, matteTex) }
+        b.read(i, buf); if (matteTex == 0) matteTex = MemTex.create() else { GLES20.glActiveTexture(MemTex.UPLOAD); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, matteTex) }
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1); GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, b.w, b.h, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf); GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4); matteAt = i
     }
     override fun matte(): Int = if (person == null) 0 else matteTex
 
     fun release() {
         closed = true; jobs.values.forEach { it.cancel(false) }; jobs.clear(); tex.values.forEach { GLES20.glDeleteTextures(1, intArrayOf(it.id), 0) }; tex.clear(); bytes = 0; done.clear()
-        if (matteTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(matteTex), 0); matteTex = 0 }; letters = null
+        if (matteTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(matteTex), 0); matteTex = 0 }
     }
 
     companion object {

@@ -62,14 +62,14 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         if (a == null || now == null || holder.cropEditClipId == clipId || now.files.isEmpty()) return false
         w = width; h = height
         if (now !== rt) {
-            val old = rt; val pl = player ?: MemoryPlayer(holder.realtime) { holder.onLiveMask?.invoke() }.also { player = it }
-            pl.rt = now; if (old == null || old.m.line1 != now.m.line1 || old.m.line2 != now.m.line2 || (old.m.look == MemoryStyle.YEAR) != (now.m.look == MemoryStyle.YEAR)) pl.letters = MemoryLetters(ctx, now.m)
+            val pl = player ?: MemoryPlayer(holder.realtime) { holder.onLiveMask?.invoke() }.also { player = it }
+            pl.rt = now
             rt = now; director = null
         }
-        val p = player ?: return false; val l = p.letters ?: return false
+        val p = player ?: return false
         val jumped = lastUs == Long.MIN_VALUE || us < lastUs || us - lastUs > 250_000L; lastUs = us; p.patience = if (jumped) 260 else 0
         val m = map(us, a); val person = p.person; val key = "$w $h ${person != null}"
-        if (director == null || directorFor != key) { directorFor = key; director = MemoryDirector(now.m, now.files.size, w.toFloat() / h, now.totalS, person != null, now.beats, free(person, m)) { l.text(it) } }
+        if (director == null || directorFor != key) { directorFor = key; val at = place(person, m); director = MemoryDirector(now.m, now.files.size, w.toFloat() / h, now.totalS, person != null, now.beats, at[0], at[1], at[2], at[3]) }
         val d = director ?: return false; val t = now.fromS + (us - a.timing.clipStartUs).coerceAtLeast(0L) / 1e6f
         if (person != null) p.matteFor(if (srcUs >= 0L) srcUs else a.timing.sourceUs(us))
         gl.draw(d.at(t), p, inputTexId, w, h, m, hdr, holder.hdrWhite)
@@ -85,15 +85,15 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         val k = m.h; return floatArrayOf((k[0] * w / sw).toFloat(), (k[1] * h / sw).toFloat(), (k[2] / sw).toFloat(), (k[3] * w / sh).toFloat(), (k[4] * h / sh).toFloat(), (k[5] / sh).toFloat(), (k[6] * w).toFloat(), (k[7] * h).toFloat(), k[8].toFloat())
     }
 
-    /** The free place beside the head, as it's framed in the film. */
-    private fun free(b: MemoriesStore.MatteBook?, m: FloatArray): Float {
-        if (b == null) return 0.38f
-        val c = FloatArray(64)
-        for (i in c.indices) for (y in 0 until 14) {
-            val u = (i + 0.5f) / c.size; val v = 0.05f + 0.42f * y / 14; val z = m[6] * u + m[7] * v + m[8]; val x = (m[0] * u + m[1] * v + m[2]) / z; val q = (m[3] * u + m[4] * v + m[5]) / z
-            if (x in 0f..1f && q in 0f..1f) c[i] += b.grid[(q * MemoriesStore.GH).toInt().safeIn(0, MemoriesStore.GH - 1) * MemoriesStore.GW + (x * MemoriesStore.GW).toInt().safeIn(0, MemoriesStore.GW - 1)]
+    /** Where the sky is free and where the head is, as the clip is framed in the film. */
+    private fun place(b: MemoriesStore.MatteBook?, m: FloatArray): FloatArray {
+        if (b == null) return floatArrayOf(0.38f, 0.5f, 0.2f, 0.12f)
+        val gw = MemoriesStore.GW; val gh = MemoriesStore.GH; val c = FloatArray(gw * gh)
+        for (y in 0 until gh) for (x in 0 until gw) {
+            val u = (x + 0.5f) / gw; val v = (y + 0.5f) / gh; val z = m[6] * u + m[7] * v + m[8]; val p = (m[0] * u + m[1] * v + m[2]) / z; val q = (m[3] * u + m[4] * v + m[5]) / z
+            if (p in 0f..1f && q in 0f..1f) c[y * gw + x] = b.grid[(q * gh).toInt().safeIn(0, gh - 1) * gw + (p * gw).toInt().safeIn(0, gw - 1)]
         }
-        return MemoryDirector.free(c)
+        return MemoryDirector.place(c, gw, gh)
     }
 
     fun release() { runCatching { player?.release() }; player = null; rt = null; director = null; runCatching { gl.release() } }

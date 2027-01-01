@@ -865,3 +865,6 @@ The owner sent a reel (silhouette before a sunset, small clips of memories aroun
 - Tests: `MemoriesTest` (files, all styles wide and upright as exports, editing, split, transition, beat, the app's own export, screens, 5 minutes of changing while playing, photo, compound clip). The emulator can't decode 10-bit HEVC into memory, so HDR memories were only checked by calculation.
 
 - Known: on the emulator the first export after the HDR test files can end with DECODER_INIT_FAILED (its HEVC decoder breaks and takes the others with it for a moment).
+
+## v9.15.1 (versionCode 129): Memories without words
+The owner: "i didnt ask for the year 2026. just the photos or videos thats it." All words are gone from Memories: title lines, "++ rec", handwriting, the Words button and the fonts. **Don't add words, years or titles to a style unless he asks.** The style "Big year" is gone too (11 styles left; `MemoryStyle.id` is what films save, 9 stays empty and opens as Memory wall). Small clips of the Memory wall keep off the face (`MemoryDirector.place` reads the head from the cut-out); Floating behind has more and larger pictures.
