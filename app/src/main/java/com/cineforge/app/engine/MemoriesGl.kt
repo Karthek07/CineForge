@@ -25,6 +25,8 @@ interface MemPictures {
     fun aspect(mem: Int): Float
     /** The person's cut-out for this frame (alpha in every channel), 0 = none. */
     fun matte(): Int
+    /** How wide the cut-out is, in pixels (0 = not known). */
+    fun matteWidth(): Int = 0
     /** When the film shows a moment between two stored cut-outs. */
     fun between(): MatteMix? = null
 }
@@ -170,7 +172,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
             val a = scene.inA; val b = scene.inB
             p.f("uInside", if (b != null) scene.inside else 0f); p.f("uMix", scene.inMix)
             if (b != null) { one(p, "A", a ?: b, 4); one(p, "B", b, 5) } else { p.tex("uMemA", 4, blank); p.tex("uMemB", 5, blank) }
-            p.tex("uNearF", 6, nearF); p.tex("uNearB", 7, nearB); p.tex("uWho", 8, who); p.tex("uPlace", 9, place); p.f("uMatch", if (person) scene.match else 0f); p.f("uClear", if (scene.dark > 0.5f) 0f else 1f)
+            p.tex("uNearF", 6, nearF); p.tex("uNearB", 7, nearB); p.tex("uWho", 8, who); p.tex("uPlace", 9, place); p.f("uMatch", if (person) scene.match else 0f); p.f("uClear", if (scene.dark > 0.5f) 0f else 1f); p.f("uThin", if (person && pics.matteWidth() > 0 && w > pics.matteWidth() * 1.15f) 0.4f else 0f)
             full(p); GLES20.glDisable(GLES20.GL_BLEND)
             if (apart != null) { val t = lens(apart.tex, softMe, "M"); into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); layer(t, softMe, apart.tex); GLES20.glDisable(GLES20.GL_BLEND) }
         }
@@ -549,6 +551,13 @@ void main() {
     float n = 6.0; vec2 g = vec2((fract(p.x / uSize.x * n + 0.5) - 0.5) * uSize.x / n, abs(p.y) - uSize.y * 0.43); float ho = box(g, vec2(uSize.y * 0.034, uSize.y * 0.03), uSize.y * 0.01);
     float hole = clamp(0.5 - ho / max(uPx, uBlur.x * 1.2), 0.0, 1.0); c = mix(c, vec3(0.9, 0.72, 0.5) * uLook.y * 0.55, hole * 0.9); c += vec3(0.16, 0.08, 0.03) * smoothstep(uSize.y * 0.035, 0.0, abs(abs(p.y) - hs.y)) * uLook.y * 0.5;
     if (uBlur.x > 0.004) a = smoothstep(uBlur.x, -uBlur.x, d);
+  } else if (uKind > 4.5) {
+    // The first glass: coloured at the rim, bent there, with a soft light over it.
+    float d = max(max(max(side(p, uV0, uV1), side(p, uV1, uV2)), max(side(p, uV2, uV3), side(p, uV3, uV4))), side(p, uV4, uV0)); a = clamp(0.5 - d / max(uPx, uBlur.x), 0.0, 1.0);
+    if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
+    float rim = smoothstep(0.03, 0.0, -d); vec2 bend = normalize(p + 1e-5) * rim * 0.03; c = pic(p - bend, uSize); c.r = mix(c.r, pic(p - bend * 1.6, uSize).r, rim);
+    float band = (p.x + p.y * 0.6) / uSize.x + 0.5; float g = smoothstep(0.1, 0.0, abs(fract(band * 0.5 - uGlare) - 0.5) - 0.03); c += vec3(0.85, 0.93, 1.0) * g * 0.16 * uLook.y;
+    c += vec3(0.8, 0.9, 1.0) * (smoothstep(0.007, 0.0, -d) * 0.75 + rim * 0.1) * uLook.y; a *= 0.97;
   } else {
     // Broken glass: every edge is a thin rod of clear glass that catches the light, the face between them nearly nothing.
     float px = max(uPx, uBlur.x); float soft = uPx / px;
@@ -593,10 +602,10 @@ void main() {
     const val PERSON = HEAD + MAP + """
 uniform sampler2D uTex; uniform sampler2D uPull; uniform sampler2D uLight; uniform sampler2D uMemA; uniform sampler2D uMemB; uniform sampler2D uNearF; uniform sampler2D uNearB; uniform sampler2D uWho; uniform sampler2D uPlace; uniform float uMatch; uniform float uClear;
 uniform float uHas; uniform float uAmount; uniform vec2 uPx; uniform float uAsp; uniform float uDark; uniform float uRim; uniform float uWrap; uniform float uCast; uniform vec3 uLook; uniform vec3 uSun;
-uniform float uInside; uniform float uMix; uniform vec4 uCoverA; uniform vec4 uCoverB; uniform vec2 uLookA; uniform vec2 uLookB;
+uniform float uInside; uniform float uMix; uniform vec4 uCoverA; uniform vec4 uCoverB; uniform vec2 uLookA; uniform vec2 uLookB; uniform float uThin;   // (the film is finer than the cut-out: its outline is made as thin as the film can show)
 vec3 look(vec3 c, vec2 k) { return mix(vec3(luma(c)), c, k.x) * k.y; }
 void main() {
-  vec2 q = vP; vec3 src = up(uTex, q); float m = uHas > 0.5 ? matte(q) : 1.0; float a = clamp((m - 0.1) / 0.85, 0.0, 1.0);
+  vec2 q = vP; vec3 src = up(uTex, q); float m = uHas > 0.5 ? matte(q) : 1.0; if (uThin > 0.01) m = smoothstep(0.5 - uThin, 0.5 + uThin, m); float a = clamp((m - 0.1) / 0.85, 0.0, 1.0);
   vec4 pu = up4(uPull, q); vec3 own = pu.rgb / max(pu.a, 0.004);
   float shade = uCast > 0.0 ? uCast * 0.5 * smoothstep(0.0, 1.0, up4(uPull, q - vec2(0.0, 0.008)).a) * (1.0 - a) : 0.0;
   if (a <= 0.002 && shade <= 0.002) { gl_FragColor = vec4(0.0); return; }

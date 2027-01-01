@@ -105,7 +105,7 @@ class MemoriesTest {
     @Test fun b_styles1() { TestKit.log("== Styles 1-4 =="); styles(0, 3); done() }
     @Test fun c_styles2() { TestKit.log("== Styles 5-8 =="); styles(4, 7); done() }
     @Test fun d_styles3() { TestKit.log("== Styles 9-12 =="); styles(8, 11); done() }
-    @Test fun q_glass() { TestKit.log("== Glass =="); styles(11, 13); done() }
+    @Test fun q_glass() { TestKit.log("== Glass =="); styles(11, 14); done() }
     @Test fun t_galleryUp() { TestKit.log("== Gallery upright =="); styles(13, 13, Project.ASPECT_9_16, "u"); done() }
     @Test fun r_glassUp() { TestKit.log("== Glass upright =="); styles(11, 13, Project.ASPECT_9_16, "u"); done() }
     @Test fun e_upright1() { TestKit.log("== Upright 1-6 =="); styles(0, 5, Project.ASPECT_9_16, "u"); done() }

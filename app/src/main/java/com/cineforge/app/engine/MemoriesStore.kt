@@ -59,8 +59,11 @@ object MemoriesStore {
     fun itemFile(ctx: Context, i: MemoryItem) = File(dir(ctx), "i_${hash("$VERSION|${i.uri}|${i.image}|${i.startMs}")}.flip")
     fun has(ctx: Context, i: MemoryItem) = itemFile(ctx, i).length() > 32
 
+    /** Enough memory for the most careful cut-out. */
+    private fun roomy(ctx: Context): Boolean { val m = android.app.ActivityManager.MemoryInfo(); (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(m); return m.totalMem > 7_000_000_000L && ctx.filesDir.usableSpace > 4_000_000_000L }
+
     /** Cut-outs are named after the file and the stretch of it they cover. */
-    private fun matteStart(c: VideoClip) = "m_${hash("M4|${c.uri}")}_"
+    private fun matteStart(c: VideoClip) = "m_${hash("M5|${c.uri}")}_"
     private fun matteFile(ctx: Context, c: VideoClip) = File(dir(ctx), matteStart(c) + (if (c.isImage) "0_0" else "${c.startMs}_${c.endMs}") + ".matte")
     /** The cut-out that covers what clip [c] shows, or null when there is none yet. */
     fun matteFor(ctx: Context, c: VideoClip): File? {
@@ -192,15 +195,17 @@ object MemoriesStore {
                     val raw = ByteArray(w * h) { k -> (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() }
                     val m = Mat(h, w, CvType.CV_8U); m.put(0, 0, raw); val c0 = Mat(); Utils.bitmapToMat(b, c0); val g = Mat(); Imgproc.cvtColor(c0, g, Imgproc.COLOR_RGBA2GRAY); c0.release(); gate.apply(m, g); g.release(); return m
                 }
-                fun add(t: Long, m: Mat) { val raw = ByteArray(w * h); m.get(0, 0, raw); keep(t, raw) }
+                // The model's outline is a soft ramp, eight pixels wide in Full HD; measured against known outlines, half of its mistakes are gone when the ramp is this steep.
+                val steep = Mat(1, 256, CvType.CV_8U).apply { put(0, 0, ByteArray(256) { i -> val x = ((i / 255f - 0.12f) / 0.72f).coerceIn(0f, 1f); (x * x * (3f - 2f * x) * 255f + 0.5f).toInt().toByte() }) }
+                fun add(t: Long, m: Mat) { val o = Mat(); Core.LUT(m, steep, o); val raw = ByteArray(w * h); o.get(0, 0, raw); o.release(); keep(t, raw) }
                 if (c.isImage) {
-                    val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(c.uri))) { d, i, _ -> val k = min(1f, 1920f / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(16), (i.size.height * k).roundToInt().coerceAtLeast(16)); d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
-                    val m = cut(b, 768f); add(0L, m); m.release(); mo.writeFloat(0f); mo.write(ByteArray(max(2, w / 16) * max(2, h / 16) * 2) { -128 }); b.recycle(); progress(1f)
+                    val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(c.uri))) { d, i, _ -> val k = min(1f, (if (roomy(ctx)) 2560f else 1920f) / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(16), (i.size.height * k).roundToInt().coerceAtLeast(16)); d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+                    val m = cut(b, 1280f); add(0L, m); m.release(); mo.writeFloat(0f); mo.write(ByteArray(max(2, w / 16) * max(2, h / 16) * 2) { -128 }); b.recycle(); progress(1f)
                 } else {
                     val from = c.startMs * 1000L; val to = c.endMs * 1000L; 
                     // Every picture of the clip up to 60 a second (a cut-out from the picture before trails behind somebody who moves). Above 40 a second
                     // the model looks at every other one and the one between follows the movement. Very long clips get a quicker look.
-                    val secs = (to - from) / 1e6f; val look = if (secs > 25f) 576f else 768f; var next = Long.MIN_VALUE; var lastT = Long.MIN_VALUE; val t0 = System.currentTimeMillis(); var cuts = 0
+                    val secs = (to - from) / 1e6f; val look = if (secs > 60f) 576f else if (secs > 25f) 768f else if (secs > 12f || !roomy(ctx)) 1024f else 1280f; val long = if (max(c.width, c.height) >= 2500 && secs <= 30f && roomy(ctx)) 2560 else 1920; var next = Long.MIN_VALUE; var lastT = Long.MIN_VALUE; val t0 = System.currentTimeMillis(); var cuts = 0
                     var before: Mat? = null; var beforeG: Mat? = null; var wait: Pair<Long, Mat>? = null
                     fun small(m: Mat): Mat { val g = Mat(); Imgproc.cvtColor(m, g, Imgproc.COLOR_BGR2GRAY); val k = 480.0 / max(m.cols(), m.rows()); val s = Mat(); Imgproc.resize(g, s, Size(0.0, 0.0), k, k, Imgproc.INTER_AREA); g.release(); return s }
                     /**
@@ -229,7 +234,7 @@ object MemoriesStore {
                     var moveG: Mat? = null; var moveM: Mat? = null
                     /** Keeps the cut-out [m] of the picture [g] (small, grey). */
                     fun put(t: Long, m: Mat, g: Mat) { if (moveG != null) move(moveG, g, moveM); add(t, m); moveG?.release(); moveM?.release(); moveG = g.clone(); moveM = m.clone() }
-                    frames(ctx, Uri.parse(c.uri), from, to, 33_333L, 1920, stop, { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + 16_600; true } else false }) { t, m, _ ->
+                    frames(ctx, Uri.parse(c.uri), from, to, 33_333L, long, stop, { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + 16_600; true } else false }) { t, m, _ ->
                         val fast = lastT != Long.MIN_VALUE && t - lastT < 25_000L; lastT = t
                         if (fast && wait == null) { wait = t to small(m); m.release() }
                         else {
@@ -409,6 +414,9 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     @Volatile private var hungry = false
     /** After a jump the first picture waits a moment, so nothing pops in. */
     var patience = 0L
+    /** The film is running: only so much is handed to the graphics chip for one frame, the rest comes with the next ones. The person and the glass stay sharp and smooth that way. */
+    var hurry = false
+    private var left = Int.MAX_VALUE
     private var matteTex = 0; private var matteBuf: ByteBuffer? = null; private var spare: ByteBuffer? = null; private var soon: Triple<Int, MemoriesStore.MatteBook, FutureTask<Unit>>? = null; private var matteBook: MemoriesStore.MatteBook? = null
 
     private fun book(mem: Int) = rt?.files?.getOrNull(mem)?.let { MemoriesStore.book(it) }
@@ -437,15 +445,19 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     override fun ready() {
         val end = System.nanoTime() + (if (live) patience else 60_000L) * 1_000_000L
         for (k in asked) { val j = jobs[k] ?: continue; val left = end - System.nanoTime(); if (left <= 0) break; runCatching { j.get(left, TimeUnit.NANOSECONDS) } }
-        asked.clear(); frame++; hungry = false; take()
+        left = if (live && hurry) 7_500_000 else Int.MAX_VALUE; frame++; hungry = false
+        if (left == Int.MAX_VALUE) take() else for (k in done.keys) if (k !in asked) done.remove(k)?.b?.let { spare(it) }
+        asked.clear()
     }
 
-    /** Loaded pictures become textures (GL thread). */
-    private fun take() {
-        for (k in done.keys.toList()) {
+    private fun spare(b: Bitmap) { synchronized(SPARE) { if (b.isMutable) SPARE += b else b.recycle(); while (SPARE.size > 24 || SPARE.size > 2 && SPARE.sumOf { it.byteCount.toLong() } > 60_000_000L) SPARE.removeAt(0).recycle() } }
+
+    /** Loaded pictures become textures (GL thread). [only] = just this one. */
+    private fun take(only: Long = -1L) {
+        for (k in if (only >= 0L) listOf(only) else done.keys.toList()) {
             val b = done.remove(k)?.b ?: continue
-            if (!tex.containsKey(k)) { val id = MemTex.create(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); tex[k] = Tex(id, b.width * b.height * 4, frame); bytes += b.width * b.height * 4 }
-            synchronized(SPARE) { if (b.isMutable) SPARE += b else b.recycle(); while (SPARE.size > 24 || SPARE.size > 2 && SPARE.sumOf { it.byteCount.toLong() } > 60_000_000L) SPARE.removeAt(0).recycle() }
+            if (!tex.containsKey(k)) { val id = MemTex.create(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); tex[k] = Tex(id, b.width * b.height * 4, frame); bytes += b.width * b.height * 4; if (left != Int.MAX_VALUE) left -= b.width * b.height * 4 }
+            spare(b)
         }
         val e = tex.entries.iterator()
         while (bytes > budget && e.hasNext()) { val (k, t) = e.next(); if (t.used >= frame - 1 || t.used >= frame - 20 && last[(k shr 32).toInt()] == k) continue; GLES20.glDeleteTextures(1, intArrayOf(t.id), 0); bytes -= t.bytes; e.remove() }
@@ -455,7 +467,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
         val b = book(mem) ?: return 0; val k = keyFor(b, t, need)
         tex[k]?.let { last[b.number] = k; it.used = frame; return it.id }
         hungry = true
-        if (done.containsKey(k)) { take(); tex[k]?.let { last[b.number] = k; it.used = frame; return it.id } }   // it came this very moment
+        if (done.containsKey(k) && (left > 0 || last[b.number] == null)) { take(k); tex[k]?.let { last[b.number] = k; it.used = frame; return it.id } }   // it came this very moment
         // Not there in time: the last one of this memory stays a moment longer.
         return last[b.number]?.let { tex[it]?.also { t -> t.used = frame }?.id } ?: 0
     }
@@ -492,6 +504,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     private var cutsOf: MemoriesStore.MatteBook? = null
     override fun between(): MatteMix? = if (person == null) null else mix
     override fun matte(): Int = if (person == null) 0 else matteTex
+    override fun matteWidth(): Int = cutsOf?.w ?: 0
 
     fun release() {
         closed = true; jobs.values.forEach { it.cancel(false) }; jobs.clear(); tex.values.forEach { GLES20.glDeleteTextures(1, intArrayOf(it.id), 0) }; tex.clear(); bytes = 0; done.clear()

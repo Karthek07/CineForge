@@ -1016,7 +1016,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (playerHdrMode != null && playerHdrMode != mode) renewPlayer("HDR mode $playerHdrMode → $mode")
         else if (player.playerError != null) renewPlayer("the old one had failed")
         playerHdrMode = mode
-        val comp = CompositionFactory.build(p, holder, 1080, mode, preview = true, previewCap = capNow) { c ->
+        previewShort = if (fineScreen && p.clips.any { it.memories != null }) 1440 else 1080
+        val comp = CompositionFactory.build(p, holder, previewShort, mode, preview = true, previewCap = capNow) { c ->
             com.cineforge.app.engine.Proxies.ready(ctx, c)?.let { android.net.Uri.fromFile(it).toString() }
         }
         if (comp == null) {
@@ -1098,15 +1099,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var playMode by mutableIntStateOf(prefs.getInt("play_mode", 0))
         private set
     /** How far the preview has stepped down to keep up (0 = not at all). */
-    private var playStep = prefs.getInt("play_step", 0).coerceIn(0, com.cineforge.app.engine.PlayQuality.LAST)
+    private var playStep = prefs.getInt("play_step2", 0).coerceIn(0, com.cineforge.app.engine.PlayQuality.LAST)
     /** Short side of the picture on the screen, in pixels (set by the preview). */
     @Volatile var shownShort = 1080
+    /** Short side the preview is made in: on a large sharp screen Memories get more than Full HD, so a paused picture is as sharp as the screen. */
+    private var previewShort = 1080
+    private val fineScreen: Boolean by lazy { val d = ctx.resources.displayMetrics; val m = android.app.ActivityManager.MemoryInfo(); (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(m); minOf(d.widthPixels, d.heightPixels) >= 1400 && m.totalMem > 9_000_000_000L }
     private val stepNow: Int get() = when (playMode) { 1 -> 0; 2 -> com.cineforge.app.engine.PlayQuality.LAST; else -> playStep }
     private val capNow: Boolean get() = stepNow >= 2
 
     fun nextPlayMode() {
         playMode = (playMode + 1) % 3
-        if (playMode == 0) { playStep = 0; prefs.edit().putInt("play_step", 0).apply() }
+        if (playMode == 0) { playStep = 0; prefs.edit().putInt("play_step2", 0).apply() }
         prefs.edit().putInt("play_mode", playMode).apply()
         note(when (playMode) { 0 -> "Playback: Auto. The preview lowers its picture a little when the phone can't keep up. Exports are never affected."
             1 -> "Playback: Best picture. Always full quality, may stutter with heavy effects."; else -> "Playback: Smoothest. A lighter picture and 30 fps while playing; sharp again when paused." })
@@ -1116,7 +1120,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** While playing the effects work on as many pixels as are on the screen (or fewer); a paused picture is always full size. */
     private fun playSize() {
         val on = player.playWhenReady && player.playbackState != Player.STATE_ENDED
-        val k = if (!on || viewZoom > 1.05f) 1f else ((shownShort / 1080f).coerceIn(0.5f, 1f) * com.cineforge.app.engine.PlayQuality.SCALE[stepNow]).coerceIn(0.34f, 1f)
+        // (Memories: rather a frame less than a person who gets blurred.)
+        val step = com.cineforge.app.engine.PlayQuality.SCALE[stepNow].let { if (project?.clips?.any { c -> c.memories != null } == true) max(it, 0.85f) else it }
+        val k = if (!on || viewZoom > 1.05f) 1f else ((shownShort.toFloat() / previewShort).coerceIn(0.4f, 1f) * step).coerceIn(0.34f, 1f)
         val was = holder.playScale
         holder.playScale = k
         if (!on && was != 1f) viewModelScope.launch { delay(60); redraw() }
@@ -1151,7 +1157,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val cap = capNow
             playStep++
             CrashLog.log("play", "only $got of ${want.toInt()} frames in a second: step $playStep")
-            prefs.edit().putInt("play_step", playStep).apply()
+            prefs.edit().putInt("play_step2", playStep).apply()
             playSize()
             if (capNow && !cap && p.clips.any { it.fps > 32f }) rebuild(positionMs)
         }
@@ -6829,7 +6835,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Short side of the exported picture. */
     fun outShort(): Int = if (!exportAuto) exportShortSide else {
-        val s = filmed().maxOfOrNull { minOf(it.width, it.height) } ?: 2160
+        // (4K memories around a Full HD shot: the film is 4K too, or they'd lose what they have.)
+        val s = maxOf(filmed().maxOfOrNull { minOf(it.width, it.height) } ?: 2160, project?.clips?.flatMap { it.memories?.items.orEmpty() }?.maxOfOrNull { minOf(it.w, it.h) } ?: 0)
         if (s >= 1900) 2160 else if (s >= 1500) 1520 else if (s >= 1300) 1440 else 1080
     }
 
