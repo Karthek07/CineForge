@@ -4486,7 +4486,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 tell("Preparing memories ${(all - items.size + 1).coerceAtLeast(1)} of $all…")
                 // Two at a time: every video needs a decoder, and the preview has its own.
                 coroutineScope {
-                    items.take(2).map { i -> async(Dispatchers.Default) { if (!store.makeItem(ctx, i) { !isActive }) { ensureActive(); memoryBad += i.uri; CrashLog.log("memories", "can't read ${i.uri}") } } }.awaitAll()
+                    items.take(2).map { i -> async(Dispatchers.Default) { if (!store.makeItem(ctx, i) { !isActive }) { ensureActive(); memoryBad += i.uri; CrashLog.log("memories", "can't read ${i.uri}"); withContext(Dispatchers.Main) { message = "One of your memories can't be opened (deleted or moved?), so it is left out." } } } }.awaitAll()
                 }
                 made += minOf(2, items.size)
             } else {

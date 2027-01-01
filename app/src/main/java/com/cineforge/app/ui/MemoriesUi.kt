@@ -219,7 +219,7 @@ fun MemoriesPanel(vm: EditorViewModel) {
         m.items.getOrNull(sel)?.let { it ->
             Spacer(Modifier.height(8.dp))
             SwipeRow {
-                if (!it.image && it.lenMs > 3600) Pill("Other moment", false) { vm.otherMoment(sel) }
+                if (!it.image && it.lenMs > 4400) Pill("Other moment", false) { vm.otherMoment(sel) }
                 if (sel > 0) Pill("Earlier", false) { vm.moveMemory(sel, -1); sel-- }
                 if (sel < m.items.lastIndex) Pill("Later", false) { vm.moveMemory(sel, 1); sel++ }
                 Pill("Remove", false) { vm.dropMemory(sel); sel = -1 }

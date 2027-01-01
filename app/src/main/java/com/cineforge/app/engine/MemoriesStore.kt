@@ -49,11 +49,11 @@ import kotlin.math.roundToInt
 object MemoriesStore {
     const val FPS = 24f
     /** Seconds kept of a video; it plays there and back. */
-    const val SECONDS = 3.2f
+    const val SECONDS = 4f
     /** Every picture is kept twice: large for when it fills the frame, small for the many little ones. */
     private const val LONG = 1280
     private const val SMALL = 480
-    private const val VERSION = 3
+    private const val VERSION = 4
 
     fun dir(ctx: Context) = File(ctx.filesDir, "memories").apply { mkdirs() }
     private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(9).joinToString("") { "%02x".format(it) }
@@ -119,7 +119,7 @@ object MemoriesStore {
         val colour = Colour.of(ctx, uri)
         // The frame nearest to every 1/24 s; a slower clip just has fewer pictures.
         var next = from; val got = ArrayList<Shot>()
-        frames(ctx, uri, from, to, 2 * step, LONG, stop, { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m, raw -> shot(t, if (raw) colour.fix(m) else m, 84)?.let { got += it } }
+        frames(ctx, uri, from, to, 2 * step, LONG, stop, { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m, raw -> shot(t, if (raw) colour.fix(m) else m, 81)?.let { got += it } }
         return got.sortedBy { it.at }
     }
 
@@ -242,7 +242,8 @@ object MemoriesStore {
             if (curve == null || toSdr == null || back == null) return o
             // HDR: code values → light (0..1 = normal white, more above), BT.2020 → BT.709, highlights rolled off, back to code values.
             val lin = Mat(); Core.LUT(o, curve, lin); o.release(); val s = Mat(); Core.transform(lin, s, toSdr); lin.release()
-            val code = Mat(); s.convertTo(code, CvType.CV_8UC3, 255.0 / 4.0); s.release(); val out = Mat(); Core.LUT(code, back, out); code.release(); return out
+            // (Kept as square roots on the way, so dark parts don't turn into steps.)
+            Core.max(s, org.opencv.core.Scalar(0.0, 0.0, 0.0, 0.0), s); Core.sqrt(s, s); val code = Mat(); s.convertTo(code, CvType.CV_8UC3, 255.0 / 2.0); s.release(); val out = Mat(); Core.LUT(code, back, out); code.release(); return out
         }
 
         companion object {
@@ -265,7 +266,7 @@ object MemoriesStore {
                 val m = bgr(mul(if (wide) yuv(0.2627, 0.0593) else yuv(0.2126, 0.0722), inv(yuv(0.299, 0.114))))
                 if (!hdr) return Colour(m, null, null, null)
                 val curve = Mat(1, 256, CvType.CV_32FC1); curve.put(0, 0, FloatArray(256) { i -> val v = i / 255.0; (if (tr == android.media.MediaFormat.COLOR_TRANSFER_HLG) { val e = if (v <= 0.5) v * v / 3 else (Math.exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12; (e.pow(1.2) * 1000 / 203) } else { val p = v.pow(1 / 78.84375); (max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p)).pow(1 / 0.1593017578125) * 10000 / 203 }).toFloat() })
-                val back = Mat(1, 256, CvType.CV_8UC1); back.put(0, 0, ByteArray(256) { i -> val l = i / 255.0 * 4.0; val s = if (l <= 0.7) l else 0.7 + 0.3 * (1 - Math.exp(-(l - 0.7) / 0.55)); (s.coerceIn(0.0, 1.0).pow(1 / 2.2) * 255 + 0.5).toInt().toByte() })
+                val back = Mat(1, 256, CvType.CV_8UC1); back.put(0, 0, ByteArray(256) { i -> val l = (i / 255.0 * 2.0).pow(2); val s = if (l <= 0.7) l else 0.7 + 0.3 * (1 - Math.exp(-(l - 0.7) / 0.55)); (s.coerceIn(0.0, 1.0).pow(1 / 2.2) * 255 + 0.5).toInt().toByte() })
                 val to = bgr(doubleArrayOf(1.6605, -0.5876, -0.0728, -0.1246, 1.1329, -0.0083, -0.0182, -0.1006, 1.1187))
                 return Colour(m, curve, back, to)
             }
@@ -323,8 +324,10 @@ class MemoryLetters(private val ctx: Context, m: Memories) {
 
     companion object {
         const val PAD = 0.35f
+        /** Textures are filled on a unit the shaders don't use, so nothing that is bound gets lost. */
+        const val UPLOAD = GLES20.GL_TEXTURE7
         private val HOLES = setOf("0", "O", "o", "Q", "D", "Ø", "Ö")
-        fun newTexture(): Int { val i = IntArray(1); GLES20.glGenTextures(1, i, 0); GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, i[0]); MemoryGl.nice(); return i[0] }
+        fun newTexture(): Int { val i = IntArray(1); GLES20.glGenTextures(1, i, 0); GLES20.glActiveTexture(UPLOAD); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, i[0]); MemoryGl.nice(); return i[0] }
     }
 }
 
@@ -333,7 +336,7 @@ class MemoryLetters(private val ctx: Context, m: Memories) {
  * Export ([live] false): every picture of every frame is waited for.
  */
 class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) : MemPictures {
-    private class Tex(val id: Int, val bytes: Int)
+    private class Tex(val id: Int, val bytes: Int, var used: Int)
     private class Made(val b: Bitmap)
     /** What is shown now; can change while playing, loaded pictures stay. */
     var rt: MemoriesRuntime? = null
@@ -345,6 +348,10 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     private val last = HashMap<Int, Long>(); private val asked = LinkedHashSet<Long>()
     private val budget = if (live) 110_000_000L else 260_000_000L
     private val waiting = AtomicInteger(); @Volatile private var closed = false
+    /** Counts the drawn frames; pictures of the last ones are never thrown away, and old requests aren't worth loading any more. */
+    @Volatile private var frame = 0
+    /** Something in the last frame wasn't there yet: draw it again when it has come. */
+    @Volatile private var hungry = false
     /** After a jump the first picture waits a moment, so nothing pops in. */
     var patience = 0L
     private var matteTex = 0; private var matteAt = -1; private var matteBuf: ByteBuffer? = null; private var matteBook: MemoriesStore.MatteBook? = null
@@ -357,10 +364,10 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
         asked += k; if (tex.containsKey(k) || done.containsKey(k) || jobs.containsKey(k)) return
         // Too much to do: keep to what is shown now.
         if (live && waiting.get() > 90) return
-        waiting.incrementAndGet()
+        waiting.incrementAndGet(); val asked = frame
         val job = FutureTask<Unit> {
-            try { if (!closed) decode(b, k)?.let { done[k] = Made(it) } } catch (e: Throwable) { CrashLog.error("memories-picture", e) }
-            jobs.remove(k); if (waiting.decrementAndGet() == 0 && live && !closed) onReady()
+            try { if (!closed && (!live || frame - asked < 10)) decode(b, k)?.let { done[k] = Made(it) } } catch (e: Throwable) { CrashLog.error("memories-picture", e) }
+            jobs.remove(k); if (waiting.decrementAndGet() == 0 && live && hungry && !closed) onReady()
         }
         jobs[k] = job; POOL.execute(job)
     }
@@ -375,25 +382,27 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     override fun ready() {
         val end = System.nanoTime() + (if (live) patience else 60_000L) * 1_000_000L
         for (k in asked) { val j = jobs[k] ?: continue; val left = end - System.nanoTime(); if (left <= 0) break; runCatching { j.get(left, TimeUnit.NANOSECONDS) } }
-        asked.clear(); take()
+        asked.clear(); frame++; hungry = false; take()
     }
 
     /** Loaded pictures become textures (GL thread). */
     private fun take() {
         for (k in done.keys.toList()) {
             val b = done.remove(k)?.b ?: continue
-            if (!tex.containsKey(k)) { val id = MemoryLetters.newTexture(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); tex[k] = Tex(id, b.width * b.height * 4); bytes += b.width * b.height * 4 }
-            synchronized(SPARE) { if (SPARE.size < 24 && b.isMutable) SPARE += b else b.recycle() }
+            if (!tex.containsKey(k)) { val id = MemoryLetters.newTexture(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); tex[k] = Tex(id, b.width * b.height * 4, frame); bytes += b.width * b.height * 4 }
+            synchronized(SPARE) { if (b.isMutable) SPARE += b else b.recycle(); while (SPARE.size > 24) SPARE.removeAt(0).recycle() }
         }
         val e = tex.entries.iterator()
-        while (bytes > budget && tex.size > 30 && e.hasNext()) { val (k, t) = e.next(); if (last[(k shr 32).toInt()] == k) continue; GLES20.glDeleteTextures(1, intArrayOf(t.id), 0); bytes -= t.bytes; e.remove() }
+        while (bytes > budget && tex.size > 30 && e.hasNext()) { val (k, t) = e.next(); if (t.used >= frame - 1 || last[(k shr 32).toInt()] == k) continue; GLES20.glDeleteTextures(1, intArrayOf(t.id), 0); bytes -= t.bytes; e.remove() }
     }
 
     override fun picture(mem: Int, t: Float, big: Boolean, need: Float): Int {
         val b = book(mem) ?: return 0; val k = keyFor(b, t, need)
-        tex[k]?.let { last[b.number] = k; return it.id }
+        tex[k]?.let { last[b.number] = k; it.used = frame; return it.id }
+        hungry = true
+        if (done.containsKey(k)) { take(); tex[k]?.let { last[b.number] = k; it.used = frame; return it.id } }   // it came this very moment
         // Not there in time: the last one of this memory stays a moment longer.
-        return last[b.number]?.let { tex[it]?.id } ?: 0
+        return last[b.number]?.let { tex[it]?.also { t -> t.used = frame }?.id } ?: 0
     }
 
     override fun aspect(mem: Int): Float = if (mem < -50) letters?.text(LINE - mem)?.aspect ?: 1f else book(mem)?.let { it.w.toFloat() / it.h } ?: 1.78f
@@ -407,7 +416,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     fun matteFor(us: Long) {
         val b = person ?: return; val i = b.index(us); if (i == matteAt && matteTex != 0) return
         val buf = matteBuf?.takeIf { it.capacity() == b.w * b.h } ?: ByteBuffer.allocateDirect(b.w * b.h).also { matteBuf = it }
-        b.read(i, buf); if (matteTex == 0) matteTex = MemoryLetters.newTexture() else { GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, matteTex) }
+        b.read(i, buf); if (matteTex == 0) matteTex = MemoryLetters.newTexture() else { GLES20.glActiveTexture(MemoryLetters.UPLOAD); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, matteTex) }
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1); GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, b.w, b.h, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf); GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4); matteAt = i
     }
     override fun matte(): Int = if (person == null) 0 else matteTex
