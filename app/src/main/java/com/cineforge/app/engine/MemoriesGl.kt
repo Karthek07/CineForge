@@ -564,7 +564,7 @@ void main() {
     float d = max(max(max(side(p, uV0, uV1), side(p, uV1, uV2)), max(side(p, uV2, uV3), side(p, uV3, uV4))), side(p, uV4, uV0));
     if (d > px) { gl_FragColor = vec4(0.0); return; }
     vec2 n = vec2(0.0, 1.0); float run = 0.0; float cor = 1.0;
-    d = -9.0; edge(p, uV0, uV1, 1.0, d, n, run, cor); edge(p, uV1, uV2, 2.0, d, n, run, cor); edge(p, uV2, uV3, 3.0, d, n, run, cor); edge(p, uV3, uV4, 4.0, d, n, run, cor); edge(p, uV4, uV0, 5.0, d, n, run, cor);
+    if (d > -0.05) { d = -9.0; edge(p, uV0, uV1, 1.0, d, n, run, cor); edge(p, uV1, uV2, 2.0, d, n, run, cor); edge(p, uV2, uV3, 3.0, d, n, run, cor); edge(p, uV3, uV4, 4.0, d, n, run, cor); edge(p, uV4, uV0, 5.0, d, n, run, cor); }
     a = clamp(0.5 - d / px, 0.0, 1.0); if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
     float size = min(uSize.x, uSize.y); float lit = dot(n, normalize(vec2(-0.45, -0.89))); vec2 q = p / uSize; float u = dot(q, vec2(0.62, 0.78)) + 0.5; float body;
     float gem = uNone > 0.5 ? smoothstep(0.10, 0.045, size) : 0.0;

@@ -67,13 +67,25 @@ class MemoriesTest {
             val ok = MemoriesStore.makeItem(ctx, m) { false }; val b = MemoriesStore.book(MemoriesStore.itemFile(ctx, m)); if (n.startsWith("hlg") || n.startsWith("pq")) TestKit.log("     $n (this emulator has no decoder for it): ${b != null}") else check(ok && b != null, "$n made in ${System.currentTimeMillis() - t0} ms"); b ?: continue
             TestKit.log("     $n ${b.w}x${b.h} ${b.count} pictures, ${MemoriesStore.itemFile(ctx, m).length() / 1000} KB")
             check(kotlin.math.abs(b.w.toFloat() / b.h - i.width.toFloat() / i.height) < 0.03f, "$n keeps its shape")
-            val p = b.bytes(b.count / 2, 3).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }; val s = b.bytes(b.count / 2, 1).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+            val p = b.bytes(b.count / 2, 5).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }; val s = b.bytes(b.count / 2, 1).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
             check(p.width == b.w && p.height == b.h && TestKit.diff(s, p) < 6, "$n both sizes show the same (${TestKit.diff(s, p)})")
             val long = 360; val real = if (i.isImage) null else TestKit.frame(u, (b.count / 2) * 41_667L, long * b.w / maxOf(b.w, b.h), long * b.h / maxOf(b.w, b.h))
             if (real != null) { val d = TestKit.diff(real, p); TestKit.log("     $n against the phone's own picture: $d"); if (!n.startsWith("hlg") && !n.startsWith("pq")) check(d < 9, "$n has the right colours ($d)")
                 val two = Bitmap.createBitmap(640, 180 * 2, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(two); val k = 320f / real.width; c.drawBitmap(real, null, android.graphics.RectF(0f, 0f, 320f, real.height * k), null); c.drawBitmap(p, null, android.graphics.RectF(320f, 0f, 640f, real.height * k), null); TestKit.show(two, "mem_file_${n.substringBefore('.')}", 480) }
             else TestKit.show(p, "mem_file_${n.substringBefore('.')}", 360)
         }
+        done()
+    }
+
+    /** A 12 megapixel photo and a 4K video stay as sharp as they are. */
+    @Test
+    fun s_fourK() {
+        TestKit.log("== Memories stay 4K =="); val ctx = TestKit.ctx
+        val b = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(b); c.drawColor(android.graphics.Color.WHITE); val p = android.graphics.Paint(); for (x in 0 until 4000 step 8) c.drawRect(x.toFloat(), 0f, x + 4f, 3000f, p)
+        val f = File(ctx.cacheDir, "big.jpg"); f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }; b.recycle()
+        val m = MemoryItem(Uri.fromFile(f).toString(), true, 0L, 0L, 4000, 3000); check(MemoriesStore.makeItem(ctx, m) { false }, "the photo is kept"); val k = MemoriesStore.book(MemoriesStore.itemFile(ctx, m))!!
+        check(k.w == 4000 && k.h == 3000, "the photo is ${k.w}x${k.h}"); val l = k.level(1600f); val d = k.bytes(0, l).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }; var lo = 255; var hi = 0; for (x in 1000 until 1040) { val v = android.graphics.Color.green(d.getPixel(x, 1500)); lo = minOf(lo, v); hi = maxOf(hi, v) }
+        check(l == 5 && d.width == 4000 && hi - lo > 200, "its fine lines are all there ($lo to $hi)"); check(k.level(200f) == 1 && k.level(700f) == 3 && k.level(1200f) == 4, "sizes ${k.level(200f)} ${k.level(700f)} ${k.level(1200f)}"); d.recycle()
         done()
     }
 
@@ -93,6 +105,8 @@ class MemoriesTest {
     @Test fun b_styles1() { TestKit.log("== Styles 1-4 =="); styles(0, 3); done() }
     @Test fun c_styles2() { TestKit.log("== Styles 5-8 =="); styles(4, 7); done() }
     @Test fun d_styles3() { TestKit.log("== Styles 9-12 =="); styles(8, 11); done() }
+    @Test fun q_glass() { TestKit.log("== Glass =="); styles(11, 13); done() }
+    @Test fun r_glassUp() { TestKit.log("== Glass upright =="); styles(11, 13, Project.ASPECT_9_16, "u"); done() }
     @Test fun e_upright1() { TestKit.log("== Upright 1-6 =="); styles(0, 5, Project.ASPECT_9_16, "u"); done() }
     @Test fun f_upright2() { TestKit.log("== Upright 7-12 =="); styles(6, 11, Project.ASPECT_9_16, "u"); done() }
 
