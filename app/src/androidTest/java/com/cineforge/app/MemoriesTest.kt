@@ -245,8 +245,8 @@ class MemoriesTest {
     /** Somebody crossing a bright green room quickly: wherever the cut-out is late or early, green shows at the edge. Also in slow motion (new pictures in between) and as a 60p film. */
     @Test
     fun o_trace() {
-        TestKit.log("== Memories: the cut-out follows the person =="); open(TestKit.asset("green30.mp4")); TestKit.main { vm.addMemories(uris("coffee.jpg", "scene.png"), 3); vm.updateMemories { it.copy(back = 5, punch = 0f, many = 0f) } }
-        check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); ready()
+        TestKit.log("== Memories: the cut-out follows the person =="); open(TestKit.asset("green30.mp4")); TestKit.main { vm.addMemories(uris("coffee.jpg"), 3) }
+        check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); TestKit.main { vm.updateMemories { it.copy(back = 5, punch = 0f, many = 0f) } }; ready()
         for ((name, speed, smooth) in listOf(Triple("normal", 1f, true), Triple("slow", 0.3f, true), Triple("slow_plain", 0.3f, false))) {
             TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.map { it.copy(speed = speed, smoothSlowMo = smooth) })) }; ready(); val f = export("trace_$name") ?: continue
             val len = TestKit.durationMs(f); val n = 14; var all = 0f; var worst = 0f; val pics = ArrayList<Bitmap>()
