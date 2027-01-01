@@ -36,6 +36,10 @@ data class Memories(
     val beat: Boolean = false,
     /** The shot stays whole when its shape isn't the film's; otherwise it's zoomed to fill the frame, with the person in it. */
     val whole: Boolean = false,
+    /** What the lens is sharp on: see [FOCUS]; how soft the rest gets, and how fast it changes over. */
+    val focus: Int = 0,
+    val soft: Float = 0.5f,
+    val pull: Float = 0.5f,
 ) {
     val look get() = MemoryStyle.of(style)
     /** Something in this look needs the person cut out of the shot. */
@@ -44,6 +48,7 @@ data class Memories(
     companion object {
         val BACKS = listOf("Style's own", "My video", "Sunset", "Night", "Black & white", "Dark", "White")
         const val MAX = 40
+        val FOCUS = listOf("All sharp", "On you", "On memories", "Moving")
     }
 }
 
@@ -118,6 +123,8 @@ class MemScene {
     var spill = 0f
     /** How much the person takes on the light of the place behind them. */
     var match = 0.75f
+    /** Out of focus (share of the frame's height): the place with its memories, the person. */
+    var softBack = 0f; var softMe = 0f
     val front = ArrayList<MemSprite>(64)
     /** Camera: how far away (1 = a picture at z 0 has its own size), where, and its roll. */
     var camD = 1f; var camX = 0f; var camY = 0f; var camZ = 0f; var roll = 0f
@@ -168,7 +175,19 @@ class MemoryDirector(
         }
         if (m.back != 0) background(s, m.back)
         s.grain *= 0.4f + punch; s.scratch *= 0.3f + punch * 1.1f
+        if (m.focus != 0 && s.person > 0f) {
+            val x = when (m.focus) { 1 -> 0f; 2 -> 1f; else -> rack(t) }; val r = 0.004f + 0.02f * m.soft
+            s.softBack = r * (1f - x).coerceIn(0f, 1f); s.softMe = r * 0.85f * x.coerceIn(0f, 1f)
+            if (m.focus == 3) s.zoom *= 1f + 0.018f * x   // a real lens breathes a little when its focus moves
+        }
         return s
+    }
+
+    /** Where the focus is: 0 = the person, 1 = the memories. It starts on the person, goes over, settles with a tiny swing, and comes back. */
+    private fun rack(t: Float): Float {
+        val hold = mix(3.2f, 1.1f, m.pull); val go = mix(1.4f, 0.6f, m.pull); val q = t % (2f * (hold + go))
+        fun move(d: Float): Float { val u = (d / go).coerceIn(0f, 1f); val e = u * u * (3f - 2f * u); return e - 0.07f * sin(u * 3.1416f * 2f) * u * u }
+        return when { q < hold -> 0f; q < hold + go -> move(q - hold); q < 2f * hold + go -> 1f; else -> 1f - move(q - 2f * hold - go) }
     }
 
     private fun background(s: MemScene, b: Int) {

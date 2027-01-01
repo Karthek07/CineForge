@@ -10,6 +10,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
+/** Two cut-outs (textures) and how the person moves from the first to the second ([scaleX]/[scaleY]: share of the picture for one step of [flow]); [f] = how far along. */
+class MatteMix(val a: Int, val b: Int, val flow: Int, val f: Float, val scaleX: Float, val scaleY: Float, val w: Int, val h: Int)
+
 /** Where the pictures of a [MemScene] come from. Texture 0 = not there (yet); pictures have their first row on top. */
 interface MemPictures {
     /** [need] = how many pixels high the whole picture is shown. */
@@ -22,6 +25,8 @@ interface MemPictures {
     fun aspect(mem: Int): Float
     /** The person's cut-out for this frame (alpha in every channel), 0 = none. */
     fun matte(): Int
+    /** When the film shows a moment between two stored cut-outs. */
+    fun between(): MatteMix? = null
 }
 
 /**
@@ -108,16 +113,18 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         if (blank == 0) { val id = IntArray(1); GLES20.glGenTextures(1, id, 0); blank = id[0]; GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, blank); nice(); GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.allocateDirect(4)) }
         if (offFrame(map)) surround(map)
         announce(scene, pics, w, h); pics.ready()
-        val matte = pics.matte()
+        val matte = pics.between()?.let { warp(it) } ?: pics.matte()
         val qw = max(2, w / 4); val qh = max(2, h / 4); val ew = max(2, w / 8); val eh = max(2, h / 8)
         // The place without the person, soft and softer (the person never ghosts into the blur).
-        var soft = blank; var softer = blank
+        var soft = blank; var softer = blank; var far = blank; var all = blank
         if (scene.bg == MemScene.VIDEO && scene.bgBlur > 0.001f || scene.inside > 0f) {
             val p = prog("split", MemShaders.SPLIT); val q0 = fbo("q0", qw, qh); val q1 = fbo("q1", qw, qh); val q2 = fbo("q2", qw, qh)
             into(q0); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, if (matte != 0 && scene.person > 0f) matte else blank); map(p, map); p.f("uPerson", 0f); p.f("uStep", 0.5f / qw, 0.5f / qh); full(p)
             soft = blur(q0.tex, q1, q2, 1.6f).tex
             softer = blur(soft, fbo("e0", ew, eh), fbo("e1", ew, eh), 2.6f).tex
             softer = blur(softer, fbo("e0", ew, eh), fbo("e2", ew, eh), 3.4f).tex
+            // Behind a big person there is nothing left to take from nearby: from further away, and at last one colour for all.
+            val fw = max(2, w / 32); val fh = max(2, h / 32); far = blur(softer, fbo("g0", fw, fh), fbo("g1", fw, fh), 2.6f).tex; far = blur(far, fbo("g0", fw, fh), fbo("g2", fw, fh), 3.6f).tex; all = mean("ma", far)
         }
         // The person's own colours pulled over their edge: no seam of the old background around hair.
         val person = scene.person > 0f && matte != 0
@@ -141,17 +148,21 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         val s0 = fbo("s0", w, h); into(s0)
         // 1. What's behind.
         prog("back", MemShaders.BACK).let { p ->
-            p.use(); head(p); p.tex("uTex", 0, input); p.tex("uSoft", 1, soft); p.tex("uSofter", 2, softer); p.tex("uMatte", 3, if (matte != 0) matte else blank); map(p, map)
+            p.use(); head(p); p.tex("uTex", 0, input); p.tex("uSoft", 1, soft); p.tex("uSofter", 2, softer); p.tex("uMatte", 3, if (matte != 0) matte else blank); p.tex("uFar", 4, far); p.tex("uAll", 5, all); map(p, map)
             p.f("uMode", scene.bg.toFloat()); p.f("uBlur", scene.bgBlur); p.f("uLook", scene.bgSat, scene.bgGain, scene.bgFade); p.f("uTint", scene.bgR, scene.bgG, scene.bgB)
             p.f("uSun", scene.sunX, scene.sunY, scene.sun); p.f("uHas", if (matte != 0) 1f else 0f); p.f("uTime", scene.time); p.f("uAsp", asp); p.f("uStars", scene.stars, scene.starT); full(p)
         }
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         for (s in scene.back) sprite(s, matte, map)
         GLES20.glDisable(GLES20.GL_BLEND)
+        // The lens: what isn't in focus melts into soft discs of light, each layer by itself (so nothing of one leaks into the other's edge).
+        val softBack = if (person) scene.softBack else 0f; val softMe = if (person) scene.softMe else 0f
+        if (softBack > 0.0004f) { val t = lens(s0.tex, softBack, "B"); into(s0); layer(t, softBack) }
         // 2. The person.
         if (person || scene.inside > 0f) {
             val e = fbo("d1", ew, eh); val light = blur(s0.tex, fbo("d0", ew, eh), e, 2.2f).tex; val place = if (person) mean("mb", light, 1f) else blank
-            into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            val apart = if (softMe > 0.0004f) fbo("me", w, h) else null
+            if (apart != null) { into(apart); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT) } else { into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA) }
             val p = prog("person", MemShaders.PERSON); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, if (matte != 0) matte else blank); p.tex("uPull", 2, if (person) pull else blank); p.tex("uLight", 3, light); map(p, map)
             p.f("uHas", if (matte != 0) 1f else 0f); p.f("uAmount", if (person) scene.person else 1f); p.f("uPx", 1f / w, 1f / h); p.f("uAsp", asp)
             p.f("uDark", scene.dark); p.f("uRim", scene.rim); p.f("uWrap", scene.wrap); p.f("uCast", scene.cast); p.f("uLook", scene.pSat, scene.pGain, scene.spill)
@@ -161,9 +172,13 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
             if (b != null) { one(p, "A", a ?: b, 4); one(p, "B", b, 5) } else { p.tex("uMemA", 4, blank); p.tex("uMemB", 5, blank) }
             p.tex("uNearF", 6, nearF); p.tex("uNearB", 7, nearB); p.tex("uWho", 8, who); p.tex("uPlace", 9, place); p.f("uMatch", if (person) scene.match else 0f); p.f("uClear", if (scene.dark > 0.5f) 0f else 1f)
             full(p); GLES20.glDisable(GLES20.GL_BLEND)
+            if (apart != null) { val t = lens(apart.tex, softMe, "M"); into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); layer(t, softMe, apart.tex); GLES20.glDisable(GLES20.GL_BLEND) }
         }
         // 3. What's in front.
-        if (scene.front.isNotEmpty()) { into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); for (s in scene.front) sprite(s, matte, map); GLES20.glDisable(GLES20.GL_BLEND) }
+        if (scene.front.isNotEmpty() && softBack > 0.0004f) {
+            val o = fbo("me", w, h); into(o); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); for (s in scene.front) sprite(s, matte, map); GLES20.glDisable(GLES20.GL_BLEND)
+            val t = lens(o.tex, softBack, "M"); into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); layer(t, softBack, o.tex); GLES20.glDisable(GLES20.GL_BLEND)
+        } else if (scene.front.isNotEmpty()) { into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); for (s in scene.front) sprite(s, matte, map); GLES20.glDisable(GLES20.GL_BLEND) }
         val glow = if (scene.glow > 0.001f) blur(blur(s0.tex, fbo("d0", ew, eh), fbo("d1", ew, eh), 1.8f).tex, fbo("d0", ew, eh), fbo("d2", ew, eh), 3.6f).tex else blank
         // 4. The lens and the film.
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, out[0]); GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
@@ -173,6 +188,23 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
             p.f("uFilm", scene.vignette, scene.grain, scene.glow, scene.scratch); p.f("uLeak", scene.leak, scene.leakT, scene.flicker); p.f("uAir", scene.beam, scene.dust); full(p)
         }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    }
+
+    /** The cut-out for a moment between two pictures: both moved along the person's own movement and mixed. Same way up as the stored ones. */
+    private fun warp(m: MatteMix): Int {
+        val o = fbo("mt", m.w, m.h); val p = prog("warp", MemShaders.WARP); into(o); p.use(); p.tex("uA", 0, m.a); p.tex("uB", 1, m.b); p.tex("uFlow", 2, m.flow); p.f("uF", m.f); p.f("uScale", m.scaleX, m.scaleY); full(p); return o.tex
+    }
+
+    /** [src] out of focus: discs of [r] (share of the frame's height), bright points stronger than the rest, as in a real lens. Half size. */
+    private fun lens(src: Int, r: Float, n: String): Int {
+        val hw = max(2, w / 2); val hh = max(2, h / 2); val p = prog("lens", MemShaders.LENS); val a = fbo("l1$n", hw, hh); val b = fbo("l2$n", hw, hh)
+        into(a); p.use(); p.tex("uTex", 0, src); p.f("uR", r / asp, r); p.f("uSpin", 0f); p.f("uGlint", 1f); full(p)
+        into(b); p.tex("uTex", 0, a.tex); p.f("uR", r * 0.3f / asp, r * 0.3f); p.f("uSpin", 0.9f); p.f("uGlint", 0f); full(p); return b.tex
+    }
+    /** Lays a soft layer down; while it is hardly soft yet, the sharp one ([sharp]) still shows through. */
+    private fun layer(soft: Int, r: Float, sharp: Int = 0) {
+        val p = prog("layer", MemShaders.LAYER); p.use(); p.tex("uTex", 0, soft); p.tex("uSharp", 1, if (sharp != 0) sharp else blank); val k = ((r * h - 0.3f) / 2.2f).coerceIn(0f, 1f); p.f("uK", k * k * (3 - 2 * k))
+        if (sharp == 0) { GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA); p.f("uOver", 1f); full(p); GLES20.glDisable(GLES20.GL_BLEND) } else { p.f("uOver", 0f); full(p) }
     }
 
     /** One colour for a whole picture (weighted by its alpha), and how dark its darkest parts are. */
@@ -345,7 +377,6 @@ void main() {
   vec3 c = (up(uTex, vP + uStep * vec2(-1.0, -1.0)) + up(uTex, vP + uStep * vec2(1.0, -1.0)) + up(uTex, vP + uStep * vec2(-1.0, 1.0)) + up(uTex, vP + uStep * vec2(1.0, 1.0))) * 0.25;
   float m = matte(vP);
   float k = uPerson > 0.5 ? smoothstep(0.55, 0.98, m) : 1.0 - smoothstep(0.0, 0.22, m);
-  k = max(k, uPerson > 0.5 ? 0.0 : 0.004);
   gl_FragColor = vec4(min(c, vec3(1.0)) * k, k);
 }
 """
@@ -360,6 +391,36 @@ void main() {
   if (uMode < 2.5) { F = clamp(F + a * (c - a * F - (1.0 - a) * B), 0.0, 1.0); gl_FragColor = vec4(F * a, a); } else gl_FragColor = vec4(B * (1.0 - a), 1.0 - a);
 }
 """
+    const val WARP = """
+precision highp float;
+uniform sampler2D uA; uniform sampler2D uB; uniform sampler2D uFlow; uniform float uF; uniform vec2 uScale;
+varying vec2 vP;
+void main() {
+  vec2 q = vec2(vP.x, 1.0 - vP.y); vec2 d = (texture2D(uFlow, q).ra * 255.0 - 128.0) * uScale;
+  float a = texture2D(uA, q - uF * d).r; float b = texture2D(uB, q + (1.0 - uF) * d).r; gl_FragColor = vec4(vec3(mix(a, b, uF)), 1.0);
+}
+"""
+    const val LENS = """
+precision highp float;
+uniform sampler2D uTex; uniform vec2 uR; uniform float uSpin; uniform float uGlint;
+varying vec2 vP;
+void main() {
+  vec2 q = vec2(vP.x, 1.0 - vP.y);
+  vec4 s = vec4(0.0); float n = 0.0;
+  for (int i = 0; i < 44; i++) {
+    float k = float(i) + 0.5; float r = sqrt(k / 44.0); float a = k * 2.3999632 + uSpin; vec4 c = texture2D(uTex, q + uR * r * vec2(cos(a), sin(a)));
+    float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); float g = 1.0 + uGlint * 5.0 * l * l * l; s += c * g; n += g;
+  }
+  // (The bright ones count more for the colour, not for how much is covered.)
+  gl_FragColor = s / n;
+}
+"""
+    const val LAYER = """
+precision highp float;
+uniform sampler2D uTex; uniform sampler2D uSharp; uniform float uK; uniform float uOver;
+varying vec2 vP;
+void main() { vec2 q = vec2(vP.x, 1.0 - vP.y); vec4 c = texture2D(uTex, q); gl_FragColor = uOver > 0.5 ? vec4(c.rgb, uK) : mix(texture2D(uSharp, q), c, uK); }
+"""
     const val MEAN = """
 precision highp float;
 uniform sampler2D uTex; uniform float uLow;   // 1 = the lower part counts more: that's where things stand, not the sky
@@ -370,10 +431,11 @@ void main() {
 }
 """
     const val BACK = HEAD + MAP + """
-uniform sampler2D uTex; uniform sampler2D uSoft; uniform sampler2D uSofter;
+uniform sampler2D uTex; uniform sampler2D uSoft; uniform sampler2D uSofter; uniform sampler2D uFar; uniform sampler2D uAll;
 uniform float uMode; uniform float uBlur; uniform vec3 uLook; uniform vec3 uTint; uniform vec3 uSun; uniform float uHas; uniform float uTime; uniform vec2 uStars;
 uniform float uAsp;
-vec3 open(vec4 c) { return c.rgb / max(c.a, 0.003); }
+// The place, where enough of it was seen; else what is known from further away.
+vec3 open(vec4 c, vec3 else_) { return mix(else_, c.rgb / max(c.a, 0.02), smoothstep(0.04, 0.4, c.a)); }
 float stars(vec2 p, float z) {
   // A few rings of specks that fly towards the viewer.
   float s = 0.0; float an = atan(p.y, p.x); float r = length(p) + 0.0001;
@@ -389,7 +451,7 @@ void main() {
   vec2 q = vP; vec3 c;
   if (uMode < 0.5) {
     vec3 s0 = up(uTex, q);
-    if (uBlur > 0.001) { vec3 s1 = open(up4(uSoft, q)); vec3 s2 = open(up4(uSofter, q)); c = uBlur < 0.4 ? mix(s0, s1, uBlur / 0.4) : mix(s1, s2, (uBlur - 0.4) / 0.6); } else c = s0;
+    if (uBlur > 0.001) { vec3 s3 = open(up4(uFar, q), texture2D(uAll, vec2(0.5)).rgb); vec3 s2 = open(up4(uSofter, q), s3); vec3 s1 = open(up4(uSoft, q), s2); c = uBlur < 0.4 ? mix(s0, s1, uBlur / 0.4) : mix(s1, s2, (uBlur - 0.4) / 0.6); } else c = s0;
     c = mix(vec3(luma(c)), c, uLook.x) * uLook.y * uTint; c = c * (1.0 - uLook.z) + uLook.z;
   } else if (uMode < 2.5) {
     float night = step(1.5, uMode); vec2 p = q; vec2 d = (q - uSun.xy) * vec2(uAsp, 1.0) * mix(1.25, 1.0, step(1.0, uAsp)); float r = length(d);
