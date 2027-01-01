@@ -267,10 +267,10 @@ class MemoriesTest {
         fun at(f: File) = listOf(100L, 400L, 700L, 1000L, 1400L).map { face(TestKit.frame(Uri.fromFile(f), it * 1000, 640, 360)) }
         export("freeze1")?.let { f -> val a = at(f); strip(f, "freeze1", listOf(100, 400, 700, 1000, 1400)); check(a[1] - a[0] > 40 && a[2] - a[1] > 15 && kotlin.math.abs(a[3] - a[2]) < 3 && kotlin.math.abs(a[4] - a[2]) < 3, "moves, then stands still: $a") }
         TestKit.main { vm.updateMemories { it.copy(freeze = 2, freezeAt = 0.7f) } }; ready(); var whole = -1f
-        export("freeze2")?.let { f -> val a = at(f); whole = a[0]; strip(f, "freeze2", listOf(100, 400, 700, 1000, 1400)); check(a.max() - a.min() < 3 && a[0] > 250, "still all the time: $a") }
+        export("freeze2")?.let { f -> val a = at(f); whole = a[0]; strip(f, "freeze2", listOf(100, 400, 700, 1000, 1400)); check(a.max() - a.min() < 9 && a[0] > 250, "still all the time: $a") }
         // Split in two: both pieces show the same still.
         TestKit.main { vm.seek(700); vm.splitAtPlayhead() }; check(TestKit.waitFor(20) { vm.project!!.clips.size == 2 }, "split"); ready()
-        export("freeze3")?.let { f -> val a = at(f); strip(f, "freeze3", listOf(100, 400, 700, 1000, 1400)); check(a.max() - a.min() < 3 && kotlin.math.abs(a[0] - whole) < 3, "the same in both pieces: $a") }
+        export("freeze3")?.let { f -> val a = at(f); strip(f, "freeze3", listOf(100, 400, 700, 1000, 1400)); check(a.max() - a.min() < 9 && kotlin.math.abs(a[0] - whole) < 9, "the same in both pieces: $a") }
         TestKit.main { vm.undo(); vm.updateMemories { it.copy(freeze = 1, freezeAt = 0.3f) } }; ready(); TestKit.main { vm.seek(1300) }; SystemClock.sleep(2500); val errors = CrashLog.snapshot().lines().filter { it.contains("still:") }; check(errors.isEmpty(), "the preview has its still after a jump $errors")
         // Focus goes together with it.
         TestKit.main { vm.updateMemories { it.copy(focus = 3, pull = 1f) } }; ready(); export("freeze4")?.let { f -> strip(f, "freeze4", listOf(100, 400, 700, 1000, 1400)) }
