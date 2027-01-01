@@ -256,7 +256,7 @@ private class CrossTransitionProgram(
         // Memories around its person.
         var shot = placed.tex
         if (holder.anim[o.clipId]?.memories != null) {
-            if (memoriesFor != o.clipId) { memories?.release(); memories = MemoriesPainter(context, useHdr, holder, o.clipId); memoriesFor = o.clipId }
+            if (memoriesFor != o.clipId) { memories?.release(); memories = MemoriesPainter(context, useHdr, holder, o.clipId, !holder.realtime); memoriesFor = o.clipId }
             remembered.ensure(w, h, useHdr); remembered.focus()
             if (memories?.draw(placed.tex, t, w, h, srcUs) == true) shot = remembered.tex
         }

@@ -6836,10 +6836,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Some clip has another frame rate than the export: frames must be made (or repeated and skipped). */
     fun fpsChanges(): Boolean = filmed().any { com.cineforge.app.engine.FrameRate.needsNew(it.fps, exportFps()) }
 
-    /** What phones and cameras use for this size and rate: clean, and it plays smoothly everywhere. */
+    /** More than phones and cameras record with (about 50 for 4K at 30), because this is the second time it is packed: no loss the eye can see. */
     fun recommendedMbps(): Float {
         val (w, h) = exportSize()
-        val m = 50.0 * Math.pow(w.toDouble() * h / (3840 * 2160), 0.75) * Math.pow(exportFps() / 30.0, 0.6) * (if (exportH264) 1.35 else 1.0)
+        val m = 80.0 * Math.pow(w.toDouble() * h / (3840 * 2160), 0.75) * Math.pow(exportFps() / 30.0, 0.6) * (if (exportH264) 1.35 else 1.0)
         return Math.round(m).toFloat().coerceIn(6f, MAX_MBPS)
     }
 
@@ -8126,9 +8126,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun testReleasePreview() = releasePreview()
     fun testRestorePreview() = restorePreview()
     /** The export composition of the current project, as Export builds it (SDR, [shortSide]). */
-    fun testComposition(shortSide: Int = 360): Composition? {
+    fun testComposition(shortSide: Int = 360, deep: Boolean = false): Composition? {
         val p = project ?: return null
-        return CompositionFactory.build(playable(p), holder.snapshot(), shortSide, CompositionFactory.hdrMode(playable(p), false), deep = false)
+        return CompositionFactory.build(playable(p), holder.snapshot(), shortSide, CompositionFactory.hdrMode(playable(p), false), deep = deep)
     }
 
     @Volatile private var releasing = false

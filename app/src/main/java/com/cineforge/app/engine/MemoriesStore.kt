@@ -49,10 +49,10 @@ object MemoriesStore {
     /** Every picture is kept twice: large for when it fills the frame, small for the many little ones. */
     private const val LONG = 1920
     private const val PHOTO = 3200
-    /** Long side of a video's large pictures: Full HD, less when the phone is nearly full (a video needs about 25 MB in Full HD). */
-    private fun long(ctx: Context) = if (ctx.filesDir.usableSpace < 4_000_000_000L) 1280 else LONG
+    /** Long side of a video's large pictures: Full HD (about 25 MB for a video), 2.5K for a 4K video, less when the phone is nearly full. */
+    private fun long(ctx: Context, i: MemoryItem): Int { val free = ctx.filesDir.usableSpace; return if (free < 4_000_000_000L) 1280 else if (max(i.w, i.h) >= 2800 && free > 15_000_000_000L) 2560 else LONG }
     private const val SMALL = 480
-    private const val VERSION = 5
+    private const val VERSION = 6
 
     fun dir(ctx: Context) = File(ctx.filesDir, "memories").apply { mkdirs() }
     private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(9).joinToString("") { "%02x".format(it) }
@@ -118,7 +118,7 @@ object MemoriesStore {
         val colour = Colour.of(ctx, uri)
         // The frame nearest to every 1/24 s; a slower clip just has fewer pictures.
         var next = from; val got = ArrayList<Shot>()
-        frames(ctx, uri, from, to, 2 * step, long(ctx), stop, { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m, raw -> shot(t, if (raw) colour.fix(m) else m, 81)?.let { got += it } }
+        frames(ctx, uri, from, to, 2 * step, long(ctx, item), stop, { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m, raw -> shot(t, if (raw) colour.fix(m) else m, 81)?.let { got += it } }
         return got.sortedBy { it.at }
     }
 

@@ -228,4 +228,16 @@ class MemoriesTest {
         check((mid[b.count - 4] - mid[3]) in 180f..260f, "and as far as they do (${mid[b.count - 4] - mid[3]})")
         done()
     }
+
+    /** The real size of a 4K film, with 16 bits a colour, as Export makes it. */
+    @Test
+    fun n_4k() {
+        TestKit.log("== Memories in 4K =="); open(TestKit.asset("person.mp4")); TestKit.main { vm.applyEdit(vm.project!!.let { p -> p.copy(clips = p.clips.map { it.copy(endMs = 700) }) }); vm.addMemories(uris("coffee.jpg", "take1.mp4"), 3) }
+        check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); ready()
+        try { var comp: androidx.media3.transformer.Composition? = null; TestKit.main { vm.testReleasePreview(); comp = vm.testComposition(2160, true) }
+            val f = try { TestKit.export(comp!!, "mem_4k", sec = 1500, stuckSec = 600) } finally { TestKit.main { vm.testRestorePreview() } }
+            val i = com.cineforge.app.model.MediaProbe.probe(TestKit.ctx, Uri.fromFile(f)); check(i?.width == 3840 && i.height == 2160, "the file is ${i?.width}x${i?.height}, ${i?.durationMs} ms"); TestKit.show(TestKit.frame(Uri.fromFile(f), 400_000, 1280, 720), "mem_4k", 1000)
+        } catch (e: Throwable) { check(false, "4K export: $e") }
+        done()
+    }
 }

@@ -159,7 +159,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
             val a = scene.inA; val b = scene.inB
             p.f("uInside", if (b != null) scene.inside else 0f); p.f("uMix", scene.inMix)
             if (b != null) { one(p, "A", a ?: b, 4); one(p, "B", b, 5) } else { p.tex("uMemA", 4, blank); p.tex("uMemB", 5, blank) }
-            p.tex("uNearF", 6, nearF); p.tex("uNearB", 7, nearB); p.tex("uWho", 8, who); p.tex("uPlace", 9, place); p.f("uMatch", if (person) scene.match else 0f)
+            p.tex("uNearF", 6, nearF); p.tex("uNearB", 7, nearB); p.tex("uWho", 8, who); p.tex("uPlace", 9, place); p.f("uMatch", if (person) scene.match else 0f); p.f("uClear", if (scene.dark > 0.5f) 0f else 1f)
             full(p); GLES20.glDisable(GLES20.GL_BLEND)
         }
         // 3. What's in front.
@@ -480,7 +480,7 @@ void main() {
 }
 """
     const val PERSON = HEAD + MAP + """
-uniform sampler2D uTex; uniform sampler2D uPull; uniform sampler2D uLight; uniform sampler2D uMemA; uniform sampler2D uMemB; uniform sampler2D uNearF; uniform sampler2D uNearB; uniform sampler2D uWho; uniform sampler2D uPlace; uniform float uMatch;
+uniform sampler2D uTex; uniform sampler2D uPull; uniform sampler2D uLight; uniform sampler2D uMemA; uniform sampler2D uMemB; uniform sampler2D uNearF; uniform sampler2D uNearB; uniform sampler2D uWho; uniform sampler2D uPlace; uniform float uMatch; uniform float uClear;
 uniform float uHas; uniform float uAmount; uniform vec2 uPx; uniform float uAsp; uniform float uDark; uniform float uRim; uniform float uWrap; uniform float uCast; uniform vec3 uLook; uniform vec3 uSun;
 uniform float uInside; uniform float uMix; uniform vec4 uCoverA; uniform vec4 uCoverB; uniform vec2 uLookA; uniform vec2 uLookB;
 vec3 look(vec3 c, vec2 k) { return mix(vec3(luma(c)), c, k.x) * k.y; }
@@ -495,6 +495,13 @@ void main() {
     vec3 k = max(F + m * (src - m * F - (1.0 - m) * B), 0.0); k = mix(min(k, F * 1.2 + 0.03), k, smoothstep(0.6, 0.97, m));   // no pale veil of the old background
     c = mix(F, k, smoothstep(0.05, 0.7, m));
   }
+  // Clear and crisp: fine detail, texture and depth of the person, measured against the person only (so nothing shines at the edge).
+  if (uHas > 0.5 && uInside <= 0.0 && m > 0.8) {
+    vec2 o = uPx * max(1.0, 0.0007 / uPx.y) * 1.1; float l = luma(src); float l1 = (luma(up(uTex, q + vec2(o.x, o.y))) + luma(up(uTex, q + vec2(-o.x, o.y))) + luma(up(uTex, q + vec2(o.x, -o.y))) + luma(up(uTex, q - o))) * 0.25;
+    vec4 f = up4(uNearF, q); float l2 = f.a > 0.1 ? luma(f.rgb / f.a) : l; float l3 = pu.a > 0.1 ? luma(own) : l;
+    float d = clamp((l - l1) * 0.55, -0.05, 0.05) + clamp((l - l2) * 0.3, -0.06, 0.05) + clamp((l - l3) * 0.16, -0.05, 0.04);
+    c = max(c + d * uClear * smoothstep(0.8, 0.99, m) * smoothstep(0.0, 0.12, l), 0.0);
+  }
   c = mix(vec3(luma(c)), c, uLook.x) * uLook.y;
   // The light of the place they are in now: as bright as it is there, and a little of its colour.
   if (uMatch > 0.0) {
@@ -503,7 +510,7 @@ void main() {
     // Its colour: a little less of their own, and the light's colour on everything that is lit.
     vec3 d = mix(vec3(y), c, 0.86) * mix(vec3(1.0), (pl + 0.04) / (lb + 0.04), 0.6) * g;
     // Where the place has no real black, the air is bright: the person stands in the same air.
-    d = mix(d, pl, clamp((pv.a - 0.04) * 0.9, 0.0, 0.26)); c = mix(c, d, uMatch);
+    d = mix(d, pl, clamp((pv.a - 0.05) * 0.6, 0.0, 0.13)); c = mix(c, d, uMatch);
   }
   vec3 li = min(up4(uLight, q).rgb, vec3(0.62));
   if (uInside > 0.0) {
@@ -531,10 +538,18 @@ void main() {
 uniform sampler2D uTex; uniform sampler2D uGlowTex; uniform float uAsp; uniform vec2 uPx; uniform float uTime;
 uniform vec4 uMove; uniform vec4 uHit; uniform vec4 uFilm; uniform vec3 uLeak; uniform vec2 uAir;
 vec3 sam(vec2 q) { q = abs(q); q = 1.0 - abs(1.0 - q); return up4(uTex, q).rgb; }   // mirrored past the edge, so a shake never shows a border
+// The same without the softness of plain scaling (Catmull-Rom, 5 reads): a slow zoom keeps every detail.
+vec3 crisp(vec2 q) {
+  vec2 t = q / uPx - 0.5; vec2 i = floor(t); vec2 f = t - i; if (min(f.x, 1.0 - f.x) + min(f.y, 1.0 - f.y) < 0.02) return sam(q);
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f); vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)); vec2 w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2; vec2 p0 = (i - 0.5) * uPx; vec2 p12 = (i + 0.5 + w2 / w12) * uPx; vec2 p3 = (i + 2.5) * uPx;
+  vec3 s = sam(p12) * (w12.x * w12.y); s += sam(vec2(p0.x, p12.y)) * (w0.x * w12.y) + sam(vec2(p3.x, p12.y)) * (w3.x * w12.y) + sam(vec2(p12.x, p0.y)) * (w12.x * w0.y) + sam(vec2(p12.x, p3.y)) * (w12.x * w3.y);
+  float w = w12.x * w12.y + w0.x * w12.y + w3.x * w12.y + w12.x * w0.y + w12.x * w3.y; return max(s / w, 0.0);
+}
 void main() {
   vec2 p = (vP - 0.5) * vec2(uAsp, 1.0); float cr = cos(uMove.w); float sr = sin(uMove.w); p = vec2(p.x * cr - p.y * sr, p.x * sr + p.y * cr) / uMove.x + uMove.yz; vec2 q = p / vec2(uAsp, 1.0) + 0.5; vec3 c;
   vec2 to = q - 0.5;
-  if (uHit.z > 0.004) { c = vec3(0.0); float an = hash(gl_FragCoord.xy); for (int i = 0; i < 12; i++) c += sam(q - to * ((float(i) + an) / 12.0) * 0.16 * uHit.z); c /= 12.0; } else c = sam(q);
+  if (uHit.z > 0.004) { c = vec3(0.0); float an = hash(gl_FragCoord.xy); for (int i = 0; i < 12; i++) c += sam(q - to * ((float(i) + an) / 12.0) * 0.16 * uHit.z); c /= 12.0; } else c = crisp(q);
   if (uHit.w > 0.004) { vec2 o = to * 0.018 * uHit.w; c.r = mix(c.r, sam(q - o).r, 0.9); c.b = mix(c.b, sam(q + o).b, 0.9); }
   if (uFilm.z > 0.001) { vec3 g = up4(uGlowTex, clamp(q, 0.0, 1.0)).rgb; vec3 h = max(g - 0.32, 0.0) * 1.25; c = 1.0 - (1.0 - min(c, 1.0)) * (1.0 - min(h * uFilm.z, 1.0)) + max(c - 1.0, 0.0); }
   if (uAir.x > 0.001) {

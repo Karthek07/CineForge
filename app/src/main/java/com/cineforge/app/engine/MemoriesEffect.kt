@@ -23,7 +23,7 @@ class MemoriesEffect(private val holder: ParamsHolder, private val clipId: Strin
 
 private class MemoriesProgram(ctx: Context, hdr: Boolean, private val holder: ParamsHolder, private val clipId: String, deep: Boolean) : BaseGlShaderProgram(hdr || deep, 1) {
     private val copy = GlProgram(PowerShaders.VS, COPY).apply { setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE) }
-    private val painter = MemoriesPainter(ctx, hdr, holder, clipId)
+    private val painter = MemoriesPainter(ctx, hdr, holder, clipId, deep)
     private var w = 1; private var h = 1; private var broken = false
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size { w = inputWidth; h = inputHeight; return Size(w, h) }
@@ -49,8 +49,9 @@ private class MemoriesProgram(ctx: Context, hdr: Boolean, private val holder: Pa
 }
 
 /** Draws clip [clipId] with its memories into the frame that is bound. Made and used on the GL thread. */
-class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, private val holder: ParamsHolder, private val clipId: String) {
-    private val gl = MemoryGl { w, h -> GlUtil.createTexture(w, h, hdr) }
+/** [deep]: 16 bits a colour on the way, also in a standard film (exports), so nothing is lost between the steps. */
+class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, private val holder: ParamsHolder, private val clipId: String, deep: Boolean = false) {
+    private val gl = MemoryGl { w, h -> GlUtil.createTexture(w, h, hdr || deep) }
     private var w = 1; private var h = 1
     private var rt: MemoriesRuntime? = null; private var player: MemoryPlayer? = null
     private var director: MemoryDirector? = null; private var directorFor = ""
