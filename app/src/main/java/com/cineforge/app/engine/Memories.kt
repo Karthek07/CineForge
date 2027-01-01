@@ -244,12 +244,14 @@ class MemoryDirector(
     }
 
     /** The title of the reel: small line, big line, "++" and a blinking "rec ●". */
-    private fun title(s: MemScene, t: Float, y: Float, t2: Float, t1: Float, big: Float = 0.085f, rec: Boolean = true, grey: Float = 1f, out: Float = Float.MAX_VALUE, side: Boolean = false) {
+    private fun title(s: MemScene, t: Float, y: Float, t2: Float, t1: Float, big: Float = 0.085f, rec: Boolean = true, grey: Float = 1f, out: Float = Float.MAX_VALUE, side: Boolean = false, plate: Float = 0f) {
         if (!m.title) return
         val fade = 1f - smooth((t - out) / 0.4f)
         // Wide films: on the free side of the person, so neither covers the other.
         val off = side && person && a >= 1.2f; val x = if (off) (if (freeX >= 0.5f) 1f else -1f) * a * 0.245f else 0f
         val maxW = if (off) a * 0.4f else a * 0.86f; val hb = (big * (if (off) 1.15f else 1f) * max(k, 0.72f)).let { h -> text(1)?.let { q -> min(h, maxW / q.aspect) } ?: h }; val hs = hb * 0.52f
+        // Over a picture that fills the frame (it can be white): a soft dark patch under the words.
+        if (plate > 0f && t > t2) { val pw = max((text(1)?.aspect ?: 0f) * hb, min(maxW, (text(0)?.aspect ?: 0f) * hs)); s.front += MemSprite(MemSprite.NONE, 0f, x, y - hb * 0.42f, 0f, pw + hb * 5.2f, hb * 7f).apply { round = hb * 3.2f; soft = hb * 3.2f; tr = 0.02f; tg = 0.018f; tb = 0.016f; this.alpha = plate * fade * smooth((t - t2) / 0.5f) } }
         val w = write(s.front, 1, x, y, hb, t - t2, maxW, grey = grey, alpha = fade)
         if (m.line1.isNotBlank()) write(s.front, 0, x, y - hb * 0.68f - hs * 0.5f, hs, t - t1, maxW, grey = grey, spread = 0.9f, lift = 0f, alpha = fade)
         if (rec && m.line2.isNotBlank() && w > 0f) {
@@ -325,7 +327,7 @@ class MemoryDirector(
         val hit = if (inside) exp(-dtc * 9f) else if (t >= to) exp(-(t - to) * 7f) else 0f
         s.flash = hit * (0.2f + 0.7f * punch); s.radial = hit * 0.55f * punch; s.chroma = hit * 0.5f * punch
         s.zoom = 1.015f + 0.035f * hit * punch + 0.02f * t / max(1f, dur); s.leak = (if (inside) 0.3f else 0f) * punch; s.leakT = t * 0.35f + j * 0.37f
-        title(s, t, 0.3f, t2 = max(0.2f, to - 1.6f), t1 = max(0.5f, to - 1.2f), big = 0.1f, rec = false, side = true)
+        title(s, t, 0.3f, t2 = max(0.2f, to - 1.6f), t1 = max(0.5f, to - 1.2f), big = 0.1f, rec = false, side = true, plate = 0.55f)
     }
 
     /** Pictures slam onto the shot, faster and faster, then burst away. */
@@ -545,7 +547,7 @@ class MemoryDirector(
         if (person) { s.person = 1f; s.dark = 0.72f; s.rim = 0.6f; s.spill = 0.45f; s.wrap = 0.4f }
         if (t < 0.3f) s.black = 1f - t / 0.3f
         s.zoom = 1.01f + 0.04f * t / max(3f, dur); s.dust = 0.25f
-        title(s, t, if (a >= 1f) 0.38f else 0.4f, t2 = min(1f, dur * 0.2f), t1 = min(1.5f, dur * 0.3f), big = 0.085f, rec = false, side = true)
+        title(s, t, if (a >= 1f) 0.38f else 0.4f, t2 = min(1f, dur * 0.2f), t1 = min(1.5f, dur * 0.3f), big = 0.085f, rec = false, side = true, plate = 0.6f)
     }
 
     /** One blow, and memories hang in the air in pieces of glass. */

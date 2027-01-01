@@ -310,6 +310,7 @@ class MemoryLetters(private val ctx: Context, m: Memories) {
         val base = pad + if (joined) hh - (r.bottom * (p.textSize / 100f)) else if (hand || small) hh * 0.9f else hh
         val cells = FloatArray(parts.size * 2); var x = 0f
         parts.forEachIndexed { q, t -> val a = p.measureText(t); c.drawText(t, pad + x, base, p); if (t.isNotBlank()) { cells[q * 2] = (x - space * hh / 2) / w; cells[q * 2 + 1] = (x + a + space * hh / 2) / w }; x += a + space * hh }
+        if (hand && parts.isNotEmpty()) { cells[0] -= 0.12f * hh / w; cells[cells.size - 1] += 0.22f * hh / w }
         info[i] = MemText(w / hh, cells, parts.indexOfFirst { it in HOLES }); bmp[i] = b
     }
 

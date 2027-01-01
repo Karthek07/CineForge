@@ -265,7 +265,9 @@ void main() { gl_Position = vec4(aPos.xy, 0.0, aPos.w); vP = aUv; }
 precision highp float;
 varying vec2 vP;
 uniform float uHdr; uniform float uWhite;
-vec3 toD(vec3 c) { return uHdr > 0.5 ? pow(max(c, 0.0) / uWhite, vec3(1.0 / 2.2)) : c; }
+// HDR films come in as light with BT.2020 colours; everything here is mixed like an ordinary screen shows it (colours outside it stay, as negative parts).
+vec3 spow(vec3 c, float g) { return sign(c) * pow(abs(c), vec3(g)); }
+vec3 toD(vec3 c) { return uHdr > 0.5 ? spow(vec3(dot(c, vec3(1.660491, -0.587641, -0.072850)), dot(c, vec3(-0.124550, 1.132900, -0.008349)), dot(c, vec3(-0.018151, -0.100579, 1.118730))) / uWhite, 1.0 / 2.2) : c; }
 vec3 up(sampler2D t, vec2 q) { return toD(texture2D(t, vec2(q.x, 1.0 - q.y)).rgb); }
 vec4 up4(sampler2D t, vec2 q) { return texture2D(t, vec2(q.x, 1.0 - q.y)); }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -502,7 +504,8 @@ void main() {
   c *= uLeak.z; vec2 v = (vP - 0.5) * vec2(mix(1.0, uAsp, 0.35), 1.0); c *= 1.0 - uFilm.x * smoothstep(0.25, 0.95, length(v) * 1.15);
   c = mix(c, vec3(1.0, 0.985, 0.96), clamp(uHit.x, 0.0, 1.0)); c *= 1.0 - clamp(uHit.y, 0.0, 1.0);
   float n = hash(gl_FragCoord.xy + fract(uTime * 7.13) * 611.0) - 0.5; c += n * (uFilm.y * 0.075 * (1.0 - 0.6 * luma(min(c, 1.0))) + 0.004);
-  c = max(c, 0.0); gl_FragColor = vec4(uHdr > 0.5 ? pow(c, vec3(2.2)) * uWhite : min(c, 1.0), 1.0);
+  if (uHdr > 0.5) { c = spow(c, 2.2); c = max(vec3(dot(c, vec3(0.6274, 0.3293, 0.0433)), dot(c, vec3(0.0691, 0.9195, 0.0114)), dot(c, vec3(0.0164, 0.0880, 0.8956))), 0.0) * uWhite; }
+  gl_FragColor = vec4(uHdr > 0.5 ? c : clamp(c, 0.0, 1.0), 1.0);
 }
 """
 }

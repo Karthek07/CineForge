@@ -592,7 +592,7 @@ object TimelineOps {
     /** The pieces of a split clip that still follow each other and have the same memories: those tell one story over all of them. */
     fun memoryRun(p: Project, id: String): List<VideoClip> {
         val l = p.clips; val i = l.indexOfFirst { it.id == id }; if (i < 0) return emptyList()
-        fun joined(a: VideoClip, b: VideoClip) = a.memories != null && a.memories == b.memories && a.uri == b.uri && !a.isImage && kotlin.math.abs(a.endMs - b.startMs) <= 40
+        fun joined(a: VideoClip, b: VideoClip) = a.memories != null && a.memories == b.memories && a.uri == b.uri && kotlin.math.abs(a.endMs - b.startMs) <= 40
         var from = i; var to = i; while (from > 0 && joined(l[from - 1], l[from])) from--; while (to < l.lastIndex && joined(l[to], l[to + 1])) to++
         return l.subList(from, to + 1)
     }

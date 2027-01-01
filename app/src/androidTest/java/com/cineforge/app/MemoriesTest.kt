@@ -134,19 +134,59 @@ class MemoriesTest {
         done()
     }
 
+    private fun tap(t: String): Boolean { for (k in 0 until 10) { val n = ins.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(t)?.firstOrNull { it.text?.toString() == t }; if (n != null) { val r = android.graphics.Rect(); n.getBoundsInScreen(r); ins.uiAutomation.executeShellCommand("input tap ${r.centerX()} ${r.centerY()}").close(); return true }; SystemClock.sleep(700) }; return false }
+    private fun swipeUp() { ins.uiAutomation.executeShellCommand("input swipe 300 1450 300 700 300").close(); SystemClock.sleep(1800) }
+    /** The preview has the picture of this moment (the emulator draws very slowly). */
+    private fun settle(ms: Long) { TestKit.main { vm.pause() }; SystemClock.sleep(600); val a = com.cineforge.app.engine.Pulse.count.get(); TestKit.main { vm.seek(ms) }; TestKit.waitFor(40) { com.cineforge.app.engine.Pulse.count.get() > a + 1 }; SystemClock.sleep(6000) }
+
     /** What the eye sees: home, the start page, the panel, playing. */
     @Test
     fun i_screens() {
         TestKit.log("== Memories: screens ==")
         val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
-        TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java] }; SystemClock.sleep(3000); TestKit.show(screen(), "ms_home", 420)
+        TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java] }; SystemClock.sleep(3000)
+        check(tap("Memories"), "card on the home screen"); SystemClock.sleep(3500); TestKit.show(screen(), "ms_start", 420); swipeUp(); TestKit.show(screen(), "ms_start2", 420); swipeUp(); TestKit.show(screen(), "ms_start3", 420)
+        ins.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); SystemClock.sleep(1500); TestKit.show(screen(), "ms_home", 420)
         TestKit.main { vm.createMemories(TestKit.asset("person.mp4"), mix.map { TestKit.asset(it) }, 4, Project.ASPECT_16_9) }
         check(TestKit.waitFor(90) { vm.project?.clips?.size == 1 && vm.busy == null }, "film made from the home screen"); TestKit.main { check(vm.project!!.name.startsWith("Memories") && vm.project!!.clips[0].memories?.items?.size == mix.size, "with its memories: ${vm.project!!.name}") }
-        slow(); SystemClock.sleep(1500); TestKit.show(screen(), "ms_busy", 420); ready(); SystemClock.sleep(1500)
-        for (i in listOf(4, 1, 0, 9)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(2600); TestKit.main { vm.pause() }; SystemClock.sleep(1500); TestKit.show(screen(), "ms_panel$i", 420) }
-        // Smooth enough? Frames drawn while it plays (an emulator has no real graphics chip, so only a hint).
-        for (i in listOf(0, 2, 5)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(1500); val a = com.cineforge.app.engine.Pulse.count.get(); SystemClock.sleep(3000); TestKit.log("     style $i plays ${(com.cineforge.app.engine.Pulse.count.get() - a) / 3} pictures a second"); TestKit.main { vm.pause() } }
+        slow(); SystemClock.sleep(1500); TestKit.show(screen(), "ms_busy", 420); ready()
+        for (i in listOf(4, 0, 9, 5)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(1200); settle(3200); TestKit.show(screen(), "ms_panel$i", 420) }
+        swipeUp(); TestKit.show(screen(), "ms_down1", 420); swipeUp(); TestKit.show(screen(), "ms_down2", 420); swipeUp(); TestKit.show(screen(), "ms_down3", 420)
         val mem = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }; TestKit.log("     memory ${mem.totalPss / 1024} MB")
+        done()
+    }
+
+    /** Playing while everything changes: no crash, no errors, memory stays. */
+    @Test
+    fun j_stress() {
+        TestKit.log("== Memories: playing and changing ==")
+        val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java] }; SystemClock.sleep(2000)
+        TestKit.main { vm.createMemories(TestKit.asset("person.mp4"), mix.map { TestKit.asset(it) }, 0, Project.ASPECT_9_16) }; check(TestKit.waitFor(90) { vm.project?.clips?.size == 1 && vm.busy == null }, "film made"); slow(); ready()
+        fun mb(): Int { val m = android.os.Debug.MemoryInfo(); android.os.Debug.getMemoryInfo(m); return m.totalPss / 1024 }
+        val r = java.util.Random(5); var start = 0; var top = 0; val t0 = System.currentTimeMillis(); var n = 0
+        while (System.currentTimeMillis() - t0 < 300_000) {
+            TestKit.main { when (r.nextInt(12)) {
+                0, 1, 2 -> vm.setMemoryStyle(r.nextInt(12)); 3 -> vm.updateMemories { it.copy(many = r.nextFloat(), size = r.nextFloat()) }; 4 -> vm.updateMemories { it.copy(line1 = listOf("", "HI", "नमस्ते", "YEAR IN REVIEW ❤", "a").random()) }
+                5 -> vm.updateMemories { it.copy(line2 = listOf("", "7", "2026", "తెలుగు", "GOODBYE OLD FRIENDS").random()) }; 6 -> vm.updateMemories { it.copy(back = r.nextInt(7), front = r.nextBoolean()) }; 7 -> vm.undo(); 8 -> vm.seek(r.nextInt(6000).toLong())
+                9 -> vm.togglePlay(); 10 -> vm.updateMemories { it.copy(seed = r.nextInt(50), title = r.nextBoolean(), punch = r.nextFloat()) }; else -> if (vm.project!!.clips[0].memories!!.items.size > 3) vm.dropMemory(0) else vm.undo() } }
+            n++; SystemClock.sleep(300L + r.nextInt(2200)); val m = mb(); if (n == 15) start = m; top = maxOf(top, m)
+        }
+        TestKit.log("     $n changes, memory at first $start MB, highest $top MB, now ${mb()} MB"); check(top < start + 500, "memory stays")
+        TestKit.main { vm.updateMemories { it.copy(style = 1, front = true, line1 = "తెలుగు సినిమా", line2 = "2026", back = 0, title = true) } }; ready(); settle(5200); TestKit.show(screen(), "ms_words", 420)
+        check(vm.project != null, "still alive"); done()
+    }
+
+    /** A photo as the main shot, a compound clip with memories in it, one memory only, odd words. */
+    @Test
+    fun k_kinds() {
+        TestKit.log("== Memories: photo, compound ==")
+        val b = TestKit.frame(TestKit.asset("person.mp4"), 500_000, 1280, 720); val ph = File(TestKit.ctx.filesDir, "test_mp.png"); ph.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        open(Uri.fromFile(ph)); TestKit.main { vm.applyEdit(vm.project!!.let { p -> p.copy(clips = p.clips.map { it.copy(endMs = 5000) }) }); vm.addMemories(uris("take1.mp4"), 1) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "one memory on a photo"); ready()
+        TestKit.main { vm.updateMemories { it.copy(line1 = "హలో నమస్తే", line2 = "GOOD DAYS") } }; export("mem_photo")?.let { strip(it, "mem_photo", listOf(200, 900, 1800, 2700, 3600, 4700)) }
+        open(TestKit.asset("person.mp4"), TestKit.asset("take2.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "coffee.jpg"), 10) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added")
+        TestKit.main { vm.testBakeShort = 360; vm.selection = Selection.Clip(vm.project!!.clips[0].id); vm.makeCompound() }; check(TestKit.waitFor(900) { vm.bakeBusy == null && vm.project!!.clips[0].nest != null }, "compound clip made")
+        val u = vm.project!!.clips[0].uri; TestKit.show(TestKit.frame(Uri.parse(u), 3_000_000, 640, 360), "mem_compound"); check(TestKit.diff(TestKit.frame(Uri.parse(u), 3_000_000, 320, 180), TestKit.frame(TestKit.asset("person.mp4"), 750_000, 320, 180)) > 12, "the memories are in it")
         done()
     }
 }
