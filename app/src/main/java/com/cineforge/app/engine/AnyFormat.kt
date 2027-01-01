@@ -301,8 +301,9 @@ object AnyFormat {
             if (v != null) {
                 val clear = v.codec !in setOf("mjpeg", "jpegls") && alpha(ctx, src)
                 val out = named(ctx, uri, if (clear) "png" else "jpg"); val tmp = File(dir, "o_${System.nanoTime()}.${out.extension}")
-                val trc = if (v.codec == "exr") listOf("-apply_trc", "iec61966_2_1") else emptyList()
-                val p = start(ctx, "ffmpeg", QUIET + trc + listOf("-i", "file:" + src.path, "-map", "0:${v.index}", "-frames:v", "1", "-vf", if (clear) "format=rgba" else "scale=flags=lanczos+accurate_rnd+full_chroma_int:in_color_matrix=${v.matrix}:out_color_matrix=bt601:out_range=pc,format=yuvj444p") +
+                // Film-studio photos count light, not screen values.
+                val light = if (v.codec == "exr" || v.codec == "hdr") "in_transfer=linear:out_transfer=iec61966-2-1:in_primaries=bt709:out_primaries=bt709:" else ""
+                val p = start(ctx, "ffmpeg", QUIET + listOf("-i", "file:" + src.path, "-map", "0:${v.index}", "-frames:v", "1", "-vf", if (clear) "format=rgba" else "scale=${light}flags=lanczos+accurate_rnd+full_chroma_int:in_color_matrix=${v.matrix}:out_color_matrix=bt601:out_range=pc,format=yuvj444p") +
                     (if (clear) listOf("-c:v", "png") else listOf("-c:v", "mjpeg", "-q:v", "1", "-qmin", "1", "-strict", "-1")) + listOf("-update", "1", "-f", "image2", "file:" + tmp.path)); val w = Words(p)
                 if (!p.waitFor(120, TimeUnit.SECONDS)) p.destroyForcibly(); val said = w.text()
                 if (tmp.length() > 100 && MediaImport.bounds(tmp) != null) { CrashLog.log("import", "photo ${v.codec} ${v.w}x${v.h} -> ${out.extension}"); return out.also { tmp.copyTo(it, true); tmp.delete() } }

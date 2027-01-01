@@ -57,7 +57,8 @@ object MediaImport {
     /** Size and kind of a picture the phone can show, or null. */
     private fun bounds(ctx: Context, uri: Uri): Triple<Int, Int, String>? = runCatching {
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }; ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
-        if (o.outWidth > 0 && o.outHeight > 0) Triple(o.outWidth, o.outHeight, o.outMimeType ?: "") else null
+        // (A few zeros at the start of an MPEG file look like the old WAP picture kind.)
+        if (o.outWidth > 0 && o.outHeight > 0 && o.outMimeType != "image/vnd.wap.wbmp") Triple(o.outWidth, o.outHeight, o.outMimeType ?: "") else null
     }.getOrNull()
     internal fun bounds(f: File): Pair<Int, Int>? { val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }; android.graphics.BitmapFactory.decodeFile(f.path, o); return if (o.outWidth > 0) o.outWidth to o.outHeight else null }
 
