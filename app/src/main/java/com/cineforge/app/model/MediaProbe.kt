@@ -25,7 +25,7 @@ object MediaProbe {
     const val IMAGE_MAX_MS = 10 * 60 * 1000L
 
     fun displayName(context: Context, uri: Uri): String {
-        if (uri.scheme == "file") return uri.lastPathSegment ?: "file"
+        if (uri.scheme == "file") return uri.lastPathSegment?.let { n -> if ('~' in n && "/imports/" in (uri.path ?: "")) n.substringBefore('~') + "." + n.substringAfterLast('.') else n } ?: "file"
         return runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }

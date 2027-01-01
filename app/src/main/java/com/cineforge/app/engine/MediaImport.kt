@@ -20,37 +20,71 @@ import kotlin.math.min
 
 /**
  * Files the phone can't play by itself. ProRes is decoded by the app and kept as a near-lossless 10-bit HEVC copy, which
- * the whole app then uses like any other clip. Anything else unreadable gets a plain explanation.
+ * the whole app then uses like any other clip. Everything else goes through [AnyFormat]. What nothing can read gets a plain explanation.
  */
 object MediaImport {
     class CantOpen(message: String) : Exception(message)
 
     private val NAMES = mapOf("aprn" to "ProRes RAW", "aprh" to "ProRes RAW HQ", "AVdn" to "DNxHD", "AVdh" to "DNxHR", "CFHD" to "CineForm", "apv1" to "APV", "vvc1" to "H.266", "vvi1" to "H.266", "avc1" to "H.264", "hvc1" to "H.265", "hev1" to "H.265", "av01" to "AV1", "vp09" to "VP9", "mjpa" to "Motion JPEG", "jpeg" to "Motion JPEG")
 
-    /** What to use for [uri]: itself when the phone can play it, a converted copy, or [CantOpen]. Call off the main thread. */
+    /**
+     * What to use for [uri]: itself when the phone can play or show it, a converted copy, or [CantOpen]. Call off the main thread.
+     * ProRes is decoded by the app itself, everything else the phone doesn't know by [AnyFormat].
+     */
     fun open(ctx: Context, uri: Uri, stopped: () -> Boolean, progress: (Int) -> Unit): Uri {
         val mime = runCatching { ctx.contentResolver.getType(uri) }.getOrNull() ?: ""
-        if (mime.startsWith("image/") || mime.startsWith("audio/")) return uri
-        if (playable(ctx, uri)) return withSound(ctx, uri, stopped, progress)
-        val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return uri
-        pfd.use {
-            val mov = Mov(FileInputStream(it.fileDescriptor).channel)
-            if (!runCatching { mov.open() }.getOrDefault(false)) return uri
-            CrashLog.log("import", "phone can't play ${mov.codec} ${mov.width}x${mov.height}")
-            if (mov.codec in setOf("apch", "apcn", "apcs", "apco", "ap4h", "ap4x")) return Uri.fromFile(prores(ctx, uri, mov, stopped, progress))
-            throw CantOpen("This video is ${NAMES[mov.codec] ?: mov.codec}. This phone can't play that kind of video, so it can't be edited.")
-        }
+        if (mime.startsWith("audio/")) return uri
+        try {
+            if (!mime.startsWith("video/")) {
+                val size = bounds(ctx, uri); val photo = mime.startsWith("image/") || AnyFormat.photoName(ctx, uri)
+                if (size != null && (size.third == "image/gif") && AnyFormat.moves(ctx, uri)) return Uri.fromFile(AnyFormat.video(ctx, uri, stopped, progress))
+                // (Without a type the rest of the app wouldn't know it is a photo: it gets its own copy.)
+                if (size != null) return if (mime.startsWith("image/") || uri.scheme == "file") uri else Uri.fromFile(AnyFormat.keep(ctx, uri, size.third.substringAfter('/').replace("jpeg", "jpg")))
+                if (photo) return Uri.fromFile(AnyFormat.photo(ctx, uri))
+            }
+            // MP4, MOV and MKV are read by everything in the app; other kinds of file only by some phones, and only partly: those are repacked.
+            val own = container(ctx, uri); if (own && playable(ctx, uri)) return withSound(ctx, uri, stopped, progress)
+            val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return uri
+            val mov = pfd.use { val m = Mov(FileInputStream(it.fileDescriptor).channel); if (own && runCatching { m.open() }.getOrDefault(false)) { if (m.codec in PRORES) return Uri.fromFile(prores(ctx, uri, m, stopped, progress)); m.codec } else null }
+            if (!AnyFormat.there(ctx)) { if (mov == null) return uri; throw CantOpen("This video is ${NAMES[mov] ?: mov}. This phone can't play that kind of video, so it can't be edited.") }
+            return try { Uri.fromFile(AnyFormat.video(ctx, uri, stopped, progress)) } catch (e: java.util.concurrent.CancellationException) { throw e }
+            catch (e: Exception) { if (playable(ctx, uri)) uri else throw e }
+        } catch (e: AnyFormat.Unreadable) { throw CantOpen("${com.cineforge.app.model.MediaProbe.displayName(ctx, uri)}: ${e.message}") }
     }
+
+    private val PRORES = setOf("apch", "apcn", "apcs", "apco", "ap4h", "ap4x")
+
+    /** Size and kind of a picture the phone can show, or null. */
+    private fun bounds(ctx: Context, uri: Uri): Triple<Int, Int, String>? = runCatching {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }; ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+        // (A few zeros at the start of an MPEG file look like the old WAP picture kind.)
+        if (o.outWidth > 0 && o.outHeight > 0 && o.outMimeType != "image/vnd.wap.wbmp") Triple(o.outWidth, o.outHeight, o.outMimeType ?: "") else null
+    }.getOrNull()
+    internal fun bounds(f: File): Pair<Int, Int>? { val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }; android.graphics.BitmapFactory.decodeFile(f.path, o); return if (o.outWidth > 0) o.outWidth to o.outHeight else null }
+
+    /** MP4, MOV, 3GP, MKV or WebM. */
+    private fun container(ctx: Context, uri: Uri): Boolean = runCatching {
+        val b = ByteArray(12); ctx.contentResolver.openInputStream(uri)!!.use { i -> var n = 0; while (n < 12) { val k = i.read(b, n, 12 - n); if (k < 0) break; n += k } }
+        val t = String(b, 4, 4, Charsets.ISO_8859_1); b[0] == 0x1A.toByte() && b[1] == 0x45.toByte() && b[2] == 0xDF.toByte() || t in setOf("ftyp", "moov", "mdat", "wide", "free", "skip", "pnot")
+    }.getOrDefault(false)
 
     /** Some files carry uncompressed sound the phone doesn't see: the picture is then copied untouched next to sound it can play. */
     private fun withSound(ctx: Context, uri: Uri, stopped: () -> Boolean, progress: (Int) -> Unit): Uri {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(ctx, uri, null)
-            if (Pcm.track(ex) != null) return uri
+            val at = Pcm.track(ex)
+            if (at != null) {
+                val f = ex.getTrackFormat(at); if (f.getString(MediaFormat.KEY_MIME) == "audio/raw" || runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(f) }.getOrNull() != null || !AnyFormat.there(ctx)) return uri
+                CrashLog.log("import", "sound ${f.getString(MediaFormat.KEY_MIME)} can't be played here: made again"); return runCatching { Uri.fromFile(AnyFormat.video(ctx, uri, stopped, progress, only = true)) }.getOrElse { if (it is java.util.concurrent.CancellationException) throw it; uri }
+            }
             val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return uri
             pfd.use { p ->
-                val mov = Mov(FileInputStream(p.fileDescriptor).channel); if (!runCatching { mov.open() }.getOrDefault(false) || mov.sound == null) return uri
+                val mov = Mov(FileInputStream(p.fileDescriptor).channel); if (!runCatching { mov.open() }.getOrDefault(false) || mov.sound == null) {
+                    // Sound of a kind the phone doesn't even list (DTS in an MKV).
+                    if (ex.trackCount > 0 && AnyFormat.sound(ctx, uri) != null) return runCatching { Uri.fromFile(AnyFormat.video(ctx, uri, stopped, progress, only = true)) }.getOrElse { if (it is java.util.concurrent.CancellationException) throw it; uri }
+                    return uri
+                }
                 val out = File(File(ctx.filesDir, "imports").apply { mkdirs() }, "s_${uri.toString().hashCode().toUInt().toString(16)}_${mov.sizes.size}_${mov.durationUs}.mp4"); if (out.length() > 1000) return Uri.fromFile(out)
                 val s = aac(ctx, uri, mov, stopped) ?: return uri
                 CrashLog.log("import", "sound the phone can't see: ${mov.sound!!.bits} bit, ${mov.sound!!.channels} ch; the picture is copied")
@@ -74,23 +108,39 @@ object MediaImport {
     }
 
     /** True when there is no video in it, or video with a decoder on this phone. */
-    private fun playable(ctx: Context, uri: Uri): Boolean {
+    internal fun playable(ctx: Context, uri: Uri): Boolean {
         val ex = MediaExtractor()
         return try {
             ex.setDataSource(ctx, uri, null)
             val v = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
             if (v == null) return false
             val m = v.getString(MediaFormat.KEY_MIME)!!
-            m == MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION || MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { c -> !c.isEncoder && c.supportedTypes.any { it.equals(m, true) } }
+            val all = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { c -> !c.isEncoder && c.supportedTypes.any { it.equals(m, true) } }
+            if (m == MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION) return true
+            if (all.isEmpty()) return false
+            // The camera kinds of H.264 (10 bit, 4:2:2) and H.265 (4:2:2, 4:4:4): many phones have the decoder but not for these.
+            val head = v.getByteBuffer("csd-0")?.let { b -> ByteArray(min(b.remaining(), 200)).also { b.duplicate().get(it) } } ?: return true
+            if (m == MediaFormat.MIMETYPE_VIDEO_AVC) {
+                val i = (0 until head.size - 5).firstOrNull { head[it].toInt() == 0 && head[it + 1].toInt() == 0 && head[it + 2].toInt() == 1 && head[it + 3].toInt() and 31 == 7 } ?: return true
+                val need = when (head[i + 4].toInt() and 255) { 110 -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10; 122 -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh422; 244, 44 -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh444; else -> return true }
+                return all.any { c -> c.getCapabilitiesForType(m).profileLevels.any { it.profile == need } }
+            }
+            if (m == MediaFormat.MIMETYPE_VIDEO_HEVC) {
+                val i = (0 until head.size - 7).firstOrNull { head[it].toInt() == 0 && head[it + 1].toInt() == 0 && head[it + 2].toInt() == 1 && (head[it + 3].toInt() shr 1) and 63 == 33 } ?: return true
+                if (head[i + 6].toInt() and 31 < 4) return true
+                var seen = false; runCatching { if (org.opencv.android.OpenCVLoader.initLocal()) VideoFrames.decode(ctx, uri, 0L, 200_000L, 320, color = false, isCancelled = { seen }) { _, x -> seen = true; x.release() } }
+                return seen
+            }
+            true
         } catch (e: Exception) { false } finally { ex.release() }
     }
 
-    private class Enc(val name: String, val mime: String, val ten: Boolean)
+    internal class Enc(val name: String, val mime: String, val ten: Boolean)
 
-    private fun encoder(w: Int, h: Int): Enc {
+    internal fun encoder(w: Int, h: Int, deep: Boolean = true): Enc {
         fun find(mime: String, color: Int) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, true) } }
             .filter { i -> val c = i.getCapabilitiesForType(mime); color in c.colorFormats && c.videoCapabilities?.isSizeSupported(w, h) == true }.sortedBy { if (it.isHardwareAccelerated) 0 else 1 }.firstOrNull()?.name
-        find(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010)?.let { return Enc(it, MediaFormat.MIMETYPE_VIDEO_HEVC, true) }
+        if (deep) find(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010)?.let { return Enc(it, MediaFormat.MIMETYPE_VIDEO_HEVC, true) }
         val f = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
         find(MediaFormat.MIMETYPE_VIDEO_HEVC, f)?.let { return Enc(it, MediaFormat.MIMETYPE_VIDEO_HEVC, false) }
         find(MediaFormat.MIMETYPE_VIDEO_AVC, f)?.let { return Enc(it, MediaFormat.MIMETYPE_VIDEO_AVC, false) }

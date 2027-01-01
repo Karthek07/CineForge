@@ -47,6 +47,10 @@ jobs:
             -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 48000 app/src/androidTest/assets/speech.mp4
           ls -l app/src/androidTest/assets/speech.mp4
 
+      - name: Small files of many kinds (format test only)
+        if: contains(github.event.inputs.only, 'AnyFormatTest')
+        run: bash tools/ffmpeg/samples.sh app/src/androidTest/assets/any
+
       - name: Fetch AI models
         run: |
           mkdir -p app/src/main/assets/models

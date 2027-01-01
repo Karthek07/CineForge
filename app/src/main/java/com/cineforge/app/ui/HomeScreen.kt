@@ -123,7 +123,7 @@ fun HomeScreen(vm: EditorViewModel) {
                 Row(
                     Modifier.padding(top = 10.dp).fillMaxWidth().height(64.dp).clip(RoundedCornerShape(18.dp)).background(PanelBg)
                         .border(0.5.dp, Color(0xFF2C2C2C), RoundedCornerShape(18.dp))
-                        .clickable { photoPicker.launch(arrayOf("image/*")) }.padding(horizontal = 16.dp),
+                        .clickable { photoPicker.launch(arrayOf("image/*", "application/octet-stream", "application/photoshop", "application/x-photoshop")) }.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.size(38.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
