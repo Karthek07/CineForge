@@ -1,5 +1,7 @@
 package com.cineforge.app
 
+import kotlin.math.min
+import kotlin.math.max
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
@@ -204,6 +206,26 @@ class MemoriesTest {
         open(TestKit.asset("person.mp4"), TestKit.asset("take2.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "coffee.jpg"), 10) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added")
         TestKit.main { vm.testBakeShort = 360; vm.select(Selection.Clip(vm.project!!.clips[0].id)); vm.makeCompound() }; check(TestKit.waitFor(900) { vm.bakeBusy == null && vm.project!!.clips[0].nest != null }, "compound clip made")
         val u = vm.project!!.clips[0].uri; TestKit.show(TestKit.frame(Uri.parse(u), 3_000_000, 640, 360), "mem_compound"); check(TestKit.diff(TestKit.frame(Uri.parse(u), 3_000_000, 320, 180), TestKit.frame(TestKit.asset("person.mp4"), 750_000, 320, 180)) > 12, "the memories are in it")
+        done()
+    }
+
+    /** 60 pictures a second with somebody small further back: every picture has its own cut-out, only the main person is in it. */
+    @Test
+    fun m_crowd() {
+        TestKit.log("== Memories: 60 a second, a stranger in the back ==")
+        val u = TestKit.asset("crowd60.mp4"); val c = com.cineforge.app.model.VideoClip(uri = u.toString(), name = "crowd", sourceDurationMs = 1500, startMs = 0, endMs = 1500, width = 1280, height = 720, fps = 60f)
+        MemoriesStore.dir(TestKit.ctx).listFiles()?.filter { it.name.endsWith(".matte") }?.forEach { it.delete() }; val t0 = System.currentTimeMillis()
+        check(MemoriesStore.makeMatte(TestKit.ctx, c, { false }) { }, "cut out in ${(System.currentTimeMillis() - t0) / 1000} s"); val b = MemoriesStore.matte(MemoriesStore.matteFor(TestKit.ctx, c)!!)!!
+        check(b.count in 86..91, "a cut-out for each of ${b.count} pictures, ${b.w}x${b.h}"); val buf = java.nio.ByteBuffer.allocate(b.w * b.h); val mid = FloatArray(b.count); var far = 0f; var head = 1f
+        for (k in 0 until b.count) {
+            b.read(k, buf); val a = buf.array(); fun at(x: Int, y: Int) = (a[y * b.h / 720 * b.w + x * b.w / 1280].toInt() and 255) / 255f
+            val off = (-60 + 160 * k / 60f).toInt(); var n = 0f; var sx = 0f; for (x in 0 until 1000 step 4) { val v = at(x, 400); n += v; sx += v * x }; mid[k] = if (n > 0) sx / n else 0f
+            var f = 0f; for (y in 440 until 550 step 5) for (x in 1080 until 1170 step 5) f += at(x, y); far = max(far, f / (22 * 18)); head = min(head, at(380 + off, 380))
+            if (k == 31) { val o = Bitmap.createBitmap(b.w, b.h, Bitmap.Config.ARGB_8888); o.setPixels(IntArray(b.w * b.h) { val v = a[it].toInt() and 255; -0x1000000 or (v shl 16) or (v shl 8) or v }, 0, b.w, 0, 0, b.w, b.h); TestKit.show(o, "mem_crowd") }
+        }
+        var worst = 0f; for (k in 3 until b.count - 3) worst = max(worst, kotlin.math.abs(mid[k] - (mid[k - 1] + mid[k + 1]) / 2))
+        check(far < 0.04f, "the stranger is left out ($far)"); check(head > 0.9f, "the main person is whole ($head)"); check(worst < 1.6f, "the cut-out moves evenly with the person (off by $worst of 1280)")
+        check((mid[b.count - 4] - mid[3]) in 180f..260f, "and as far as they do (${mid[b.count - 4] - mid[3]})")
         done()
     }
 }
