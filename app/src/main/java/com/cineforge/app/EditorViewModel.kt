@@ -537,8 +537,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Starts a photo edit: one still, graded with every colour tool and saved as a photo. */
-    fun createPhotoProject(uri: Uri) {
+    fun createPhotoProject(uri0: Uri) {
         viewModelScope.launch {
+            val first = busy; busy = "Opening…"; val uri = opened(listOf(uri0)).firstOrNull(); busy = first; if (uri == null) return@launch
             runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val info = withContext(Dispatchers.IO) {
                 runCatching {
@@ -549,11 +550,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             }
             if (info == null) { message = "This photo format can't be opened on this phone."; return@launch }
-            val name = withContext(Dispatchers.IO) {
-                runCatching {
-                    ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                }.getOrNull()
-            } ?: "Photo"
+            val name = withContext(Dispatchers.IO) { MediaProbe.displayName(ctx, uri0) }.ifBlank { "Photo" }
             val clip = VideoClip(uri = uri.toString(), name = name, sourceDurationMs = 4000L, isImage = true,
                 width = info.first, height = info.second, hasAudio = false)
             val p = Project(name = name.substringBeforeLast('.'), isPhoto = true, clips = listOf(clip),
@@ -3257,12 +3254,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // ---- files the phone can't play by itself
     private var importStop = false
 
-    /** The files to really use: unchanged, or a converted copy (ProRes). Files that can't be used are left out, with a message. */
+    /** The files to really use: unchanged, or a converted copy of what the phone can't read. Files that can't be used are left out, with a message. */
     private suspend fun opened(uris: List<Uri>): List<Uri> {
         val out = ArrayList<Uri>(); val was = busy
         uris.forEachIndexed { i, u ->
             withContext(Dispatchers.IO) { persist(u) }
-            try { out += withContext(Dispatchers.IO) { com.cineforge.app.engine.MediaImport.open(ctx, u, { importStop }) { p -> busy = "Opening ProRes${if (uris.size > 1) " (${i + 1} of ${uris.size})" else ""}… $p%" } } }
+            try { out += withContext(Dispatchers.IO) { com.cineforge.app.engine.MediaImport.open(ctx, u, { importStop }) { p -> busy = "Opening${if (uris.size > 1) " ${i + 1} of ${uris.size}" else ""}… $p%" } } }
             catch (e: com.cineforge.app.engine.MediaImport.CantOpen) { message = e.message }
             catch (e: Throwable) { CrashLog.error("import", e); message = "A file couldn't be opened: ${e.message ?: e.javaClass.simpleName}" }
         }
@@ -4670,8 +4667,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val powerClipInfo: com.cineforge.app.model.ClipPowers? get() = project?.let { p -> p.clips.firstOrNull { playheadInside(it) }?.powers }
 
-    fun setPortalImage(uri: Uri) {
+    fun setPortalImage(uri0: Uri) {
         viewModelScope.launch {
+            val uri = opened(listOf(uri0)).firstOrNull() ?: return@launch
             val f = withContext(Dispatchers.IO) {
                 runCatching {
                     val out = File(File(ctx.filesDir, "powers").also { it.mkdirs() }, "world_${System.currentTimeMillis()}.jpg")
@@ -5157,9 +5155,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setSkyImage(uri: Uri) {
-        persist(uri)
-        update(params.copy(skyType = 6, skyImage = uri.toString()))
+    fun setSkyImage(uri0: Uri) {
+        viewModelScope.launch { val uri = opened(listOf(uri0)).firstOrNull() ?: return@launch; update(params.copy(skyType = 6, skyImage = uri.toString())) }
     }
 
     // ---------------------------------------------------------------- film motion, look from a still, freeze frame
@@ -5172,12 +5169,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Matches the current grade's result to a still from a film (applied after the look, per clip or all). */
-    fun lookFromStill(uri: Uri) {
+    fun lookFromStill(uri0: Uri) {
         if (lookBusy) return
         lookBusy = true
         if (player.playWhenReady) player.pause()
         viewModelScope.launch {
             try {
+                val uri = opened(listOf(uri0)).firstOrNull() ?: return@launch
                 val ref = withContext(Dispatchers.IO) {
                     val b = com.cineforge.app.engine.Pictures.decode(ctx, uri) { d, info ->
                         val s = 320f / maxOf(info.size.width, info.size.height)

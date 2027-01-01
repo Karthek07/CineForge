@@ -98,6 +98,8 @@ fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPi
         onPauseOrDispose { }
     }
     BackHandler(onBack = onClose)
+    // Any file of the phone, also kinds the gallery doesn't list (MXF, PSD, camera raw …).
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { u -> if (u.isNotEmpty()) onPicked(u.take(most)) }
 
     val all = items ?: emptyList()
     val albums = remember(all) { all.groupBy { it.album }.entries.sortedByDescending { it.value.size }.map { it.key } }
@@ -111,6 +113,10 @@ fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPi
                 }
                 Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = White)
                 Spacer(Modifier.weight(1f))
+                Text(
+                    "Files", fontSize = 12.sp, color = Color(0xFFBDBDBD),
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { runCatching { files.launch(arrayOf("*/*")) } }.padding(10.dp),
+                )
                 Text(
                     "Other apps", fontSize = 12.sp, color = Color(0xFFBDBDBD),
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onSystemPicker).padding(10.dp),
@@ -190,11 +196,14 @@ fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPi
 @Composable
 private fun GalleryCell(item: LibraryItem, order: Int, onClick: () -> Unit) {
     val context = LocalContext.current
+    var looked by remember(item.uri) { mutableStateOf(false) }
     val thumb by produceState<ImageBitmap?>(null, item.uri) {
-        value = withContext(Dispatchers.IO) { MediaLibrary.thumbnail(context, item.uri) }
+        value = withContext(Dispatchers.IO) { MediaLibrary.thumbnail(context, item.uri) }; looked = true
     }
     Box(Modifier.fillMaxWidth().aspectRatio(1f).background(PanelBg).clickable(onClick = onClick)) {
         thumb?.let { Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        // A kind the phone has no small picture for: its name instead.
+        if (thumb == null && looked) Text(item.name, fontSize = 10.sp, color = Color(0xFFBDBDBD), maxLines = 3, modifier = Modifier.align(Alignment.Center).padding(6.dp))
         if (item.isVideo) {
             Text(
                 fmtTime(item.durationMs).substringBeforeLast('.'), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = White,
