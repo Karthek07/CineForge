@@ -175,6 +175,8 @@ object CompositionFactory {
             // A photo with depth: the camera really moves through it.
             if (c.isImage && c.cam3d != null) add(Photo3DEffect(holder, c.id, c.cam3d, fine = !preview))
             add(ClipTransformEffect(holder, c.id, w, h, deep = deep))
+            // Memories around the person, in the finished framing.
+            if (c.memories?.items?.isNotEmpty() == true) add(MemoriesEffect(holder, c.id, deep))
             if (!tr.isEmpty) add(CineTransitionEffect(tr, holder, deep))
             add(CineGradeEffect(holder, c.id, drawBars = !overlays, outPixels = w.toLong() * h, deep = deep))
             // Hollywood transitions: both shots on screen, each with its own framing and grade.

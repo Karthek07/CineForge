@@ -253,19 +253,31 @@ private class CrossTransitionProgram(
         place.f("uFast", if (holder.realtime) 1f else 0f)
         draw(place)
 
+        // Memories around its person.
+        var shot = placed.tex
+        if (holder.anim[o.clipId]?.memories != null) {
+            if (memoriesFor != o.clipId) { memories?.release(); memories = MemoriesPainter(context, useHdr, holder, o.clipId); memoriesFor = o.clipId }
+            remembered.ensure(w, h, useHdr); remembered.focus()
+            if (memories?.draw(placed.tex, t, w, h, srcUs) == true) shot = remembered.tex
+        }
+
         // 3. its own grade
         if (gradeFor != o.clipId) {
             grade?.let { runCatching { it.release() } }
             grade = CineGradeShaderProgram(useHdr, holder, o.clipId, drawBars = drawBars)
             gradeFor = o.clipId
         }
-        val g = grade ?: return placed.tex
+        val g = grade ?: return shot
         g.configure(w, h)
         graded.ensure(w, h, useHdr)
         graded.focus()
-        g.drawFrame(placed.tex, t)
+        g.drawFrame(shot, t)
         return graded.tex
     }
+
+    private var memories: MemoriesPainter? = null
+    private var memoriesFor = ""
+    private val remembered = Tex()
 
     // ---- Passing Person: who crosses the first shot, and where they are
     private var ppl: LiveMasks? = null
@@ -323,6 +335,7 @@ private class CrossTransitionProgram(
 
     override fun release() {
         super.release()
+        memories?.release(); memories = null; remembered.free()
         ppl?.close(); ppl = null; small.free(); runCatching { thumbs?.delete() }; thumbs = null
         runCatching { if (pplTex != 0) GlUtil.deleteTexture(pplTex) }; pplTex = 0
         try {

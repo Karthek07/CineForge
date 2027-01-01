@@ -101,7 +101,7 @@ enum class Tool(val label: String) {
     DIOPTER("Split diopter"), CINEMAGRAPH("Cinemagraph"), TWINS("Clone / twins"), STORM("Lightning storm"), HAZE("Blade Runner haze"), GOLDEN("Golden hour"), LENS_RAIN("Rain on the lens"),
     SHAKE("Camera shake"), FILMGATE("Film gate & burns"), LETTERBOX("Bars slide"), POV("POV looks"), TILT("Tilt-shift miniature"), DESQUEEZE("Anamorphic desqueeze"),
     VFX("Fire, sparks & smoke"), FLARES("Lens flares"), HYPERLAPSE("Hyperlapse"), TRACKED_TITLE("3D titles"), DIALOGUE("Dialogue cleanup"), ROOM("Room & space"), MUSICFIT("Music fit"), MASTER("Cinema mastering"),
-    SELFTEST("Effects self-test"), EXPLOSION("Explosions & gunfire"), POWERS("Superpowers"), CAPTIONS("Captions"), SCRIPT("Edit by text"), PLACE("New background"), PHOTO3D("3D photo camera"), MOVIESOUND("Movie sounds"), UPSCALE("AI upscale"),
+    SELFTEST("Effects self-test"), EXPLOSION("Explosions & gunfire"), POWERS("Superpowers"), CAPTIONS("Captions"), SCRIPT("Edit by text"), PLACE("New background"), PHOTO3D("3D photo camera"), MOVIESOUND("Movie sounds"), UPSCALE("AI upscale"), MEMORIES("Memories"),
     AUTOEDIT("Auto-edit"),
     MATCH("Colour match"),
 }
@@ -252,6 +252,7 @@ fun resetTool(vm: EditorViewModel, tool: Tool, opened: com.cineforge.app.model.P
         Tool.CAPTIONS -> if (vm.captionCount > 0) vm.removeCaptions() else back()
         Tool.MOVIESOUND -> if (vm.filmSounds > 0) vm.removeFilmSounds() else back()
         Tool.PHOTO3D -> if (vm.cam3dClip?.cam3d != null) vm.setCam3D(-1, 0f) else back()
+        Tool.MEMORIES -> if (vm.memoryClip?.memories != null) vm.resetMemories() else back()
         Tool.PLACE -> if (vm.placeOverlay != null) vm.updatePlace { com.cineforge.app.model.NewPlace() } else back()
         Tool.CLIP_TRIM -> vm.selectedClip?.let { vm.setClipTrim(it.id, 0L, if (it.isImage) 3000L else it.sourceDurationMs) }
         Tool.CLIP_SPEED -> vm.selectedClip?.let { if (it.hasRamp) vm.setRampPreset(it.id, 0); vm.setClipSpeed(it.id, 1f) }

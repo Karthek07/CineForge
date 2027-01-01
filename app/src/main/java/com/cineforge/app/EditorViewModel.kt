@@ -102,6 +102,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.graphics.Bitmap
@@ -1210,6 +1215,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 canvasH = ch.toFloat(),
                 maskTracks = c.maskTracks.mapNotNull { l -> synchronized(trackCache) { trackCache[l.data] }?.let { l to it } },
                 powers = if (c.isImage) null else powerRuntime(c.powers),
+                memories = memoryRuntime(c, timing),
             )
         }.toMap() + p.overlays.associate { o ->
             val c = o.clip
@@ -1242,6 +1248,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         ensureStab(p)
         ensureTracks(p)
+        ensureMemories(p)
     }
 
     // ---------------------------------------------------------------- stabilization
@@ -4424,6 +4431,184 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- memories
+    /** What is being prepared for the memories right now, or null. */
+    var memoryBusy by mutableStateOf<String?>(null)
+        private set
+    /** An export that starts when the memories are ready. */
+    var exportWaits by mutableStateOf(false)
+        private set
+    /** Goes up when a memory's pictures are ready (the panel shows them then). */
+    var memoryTick by mutableIntStateOf(0)
+        private set
+    /** The gallery for memories is open, for this style. */
+    var pickMemories by mutableStateOf<Int?>(null)
+    /** A tool the editor opens when it appears. */
+    var wantTool by mutableStateOf<String?>(null)
+    private val memoryBad: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    private var memoryJob: kotlinx.coroutines.Job? = null
+    private val memoryLock = kotlinx.coroutines.sync.Mutex()
+    private val memoryCache = HashMap<String, Pair<List<Any?>, com.cineforge.app.engine.MemoriesRuntime>>()
+
+    private fun cutKey(c: VideoClip) = "${c.uri}|${c.startMs}|${c.endMs}"
+    private fun wantsCut(c: VideoClip) = c.memories?.needsCut == true && c.cam3d == null
+
+    private fun memoryRuntime(c: VideoClip, timing: ClipTiming): com.cineforge.app.engine.MemoriesRuntime? {
+        val m = c.memories ?: return null; val store = com.cineforge.app.engine.MemoriesStore
+        val items = m.items.filter { it.uri !in memoryBad }; if (items.isEmpty()) { memoryCache.remove(c.id); return null }
+        val files = items.map { store.itemFile(ctx, it) }; val cut = if (wantsCut(c)) store.matteFor(ctx, c) else null
+        val sp = (if (c.isImage) 1f else c.speed).coerceAtLeast(0.01f); val len = timing.clipLengthUs / 1e6f
+        // A piece of a split clip goes on with the story of the whole.
+        val split = m.runTo > m.runFrom; val a = if (split) minOf(m.runFrom, c.startMs) else c.startMs; val b = if (split) maxOf(m.runTo, c.endMs) else c.endMs
+        val from = if (split) (c.startMs - a) / 1000f / sp else 0f; val total = if (split) maxOf((b - a) / 1000f / sp, from + len) else len
+        val zero = timing.clipStartUs / 1e6f - from
+        val beats = if (m.beat) beatMarks.map { it / 1000f - zero }.filter { it > 0.05f && it < total }.toFloatArray() else FloatArray(0)
+        val key = listOf(m, files, cut, from, total, beats.toList())
+        memoryCache[c.id]?.let { if (it.first == key) return it.second }
+        return com.cineforge.app.engine.MemoriesRuntime(m, files, cut, from, total, beats).also { memoryCache[c.id] = key to it }
+    }
+
+    /** What still has to be made: a memory's pictures, or (null) the cut-out of the person. */
+    private fun memoriesMissing(p: Project): List<Pair<VideoClip, com.cineforge.app.engine.MemoryItem?>> {
+        val store = com.cineforge.app.engine.MemoriesStore
+        return p.clips.filter { it.memories != null && !it.gap }.flatMap { c ->
+            c.memories!!.items.filter { it.uri !in memoryBad && !store.has(ctx, it) }.map { c to it } +
+                if (c.memories.items.isNotEmpty() && wantsCut(c) && cutKey(c) !in memoryBad && store.matteFor(ctx, c) == null) listOf(c to null) else emptyList()
+        }
+    }
+
+    /** Makes everything that is missing for [film] (asked again after every file, so edits meanwhile count). */
+    private suspend fun makeMemories(film: () -> Project?, tell: (String) -> Unit) = memoryLock.withLock {
+        val store = com.cineforge.app.engine.MemoriesStore; var made = 0; val t0 = System.currentTimeMillis()
+        while (true) {
+            val need = film()?.let { memoriesMissing(it) }.orEmpty(); if (need.isEmpty()) break
+            val items = need.mapNotNull { it.second }.distinct()
+            if (items.isNotEmpty()) {
+                val all = film()!!.clips.flatMap { it.memories?.items.orEmpty() }.distinct().size
+                tell("Preparing memories ${(all - items.size + 1).coerceAtLeast(1)} of $all…")
+                // Two at a time: every video needs a decoder, and the preview has its own.
+                coroutineScope {
+                    items.take(2).map { i -> async(Dispatchers.Default) { if (!store.makeItem(ctx, i) { !isActive }) { ensureActive(); memoryBad += i.uri; CrashLog.log("memories", "can't read ${i.uri}") } } }.awaitAll()
+                }
+                made += minOf(2, items.size)
+            } else {
+                val c = need.first().first; tell("Cutting you out…")
+                withContext(Dispatchers.Default) {
+                    var said = -1
+                    val ok = try { store.makeMatte(ctx, c, { !isActive || film()?.clips?.none { it.uri == c.uri && it.startMs == c.startMs && it.endMs == c.endMs && wantsCut(it) } != false }) { f ->
+                        val q = (f * 100).toInt(); if (q != said) { said = q; viewModelScope.launch(Dispatchers.Main) { if (memoryLock.isLocked) tell("Cutting you out… $q%") } } } }
+                    catch (e: com.cineforge.app.engine.VideoFrames.Cancelled) { null } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { CrashLog.error("memories-cut", e); false }
+                    ensureActive()
+                    if (ok == false) { memoryBad += cutKey(c); withContext(Dispatchers.Main) { message = "You couldn't be cut out of this clip. The memories play without someone in front." } }
+                    else if (ok == true && (store.matteFor(ctx, c)?.let { store.matte(it) }?.cover ?: 1f) <= 0.004f) withContext(Dispatchers.Main) { message = "No person found in this clip. The memories play without someone in front." }
+                }
+                made++
+            }
+            memoryTick++
+            project?.let { syncHolder(playable(it)) }; redraw()
+        }
+        if (made > 0) CrashLog.log("memories", "$made files made in ${(System.currentTimeMillis() - t0) / 1000} s")
+    }
+
+    private fun ensureMemories(p: Project) {
+        if (memoryJob?.isActive == true || memoriesMissing(p).isEmpty()) return
+        memoryJob = viewModelScope.launch {
+            try { makeMemories({ project?.takeIf { !it.isPhoto }?.let { playable(it) } }) { memoryBusy = it; if (exportWaits) busy = "$it The export starts after this." } }
+            finally { memoryBusy = null; if (exportWaits) busy = null }
+            if (exportWaits) { exportWaits = false; export() }
+        }
+    }
+
+    /** The clip the Memories panel works on: the selected one, else the one at the playhead. */
+    val memoryClip: VideoClip? get() = project?.let { p -> val sel = (selection as? Selection.Clip)?.id; p.clips.firstOrNull { it.id == sel && !it.gap } ?: p.clips.getOrNull(p.clipIndexAt(positionMs))?.takeIf { !it.gap } ?: p.clips.firstOrNull { it.memories != null } }
+
+    /** "2026" in the first months of 2027: memories are about the year that was. */
+    private fun memoryYear(): String { val c = java.util.Calendar.getInstance(); return (c.get(java.util.Calendar.YEAR) - if (c.get(java.util.Calendar.MONTH) < 3) 1 else 0).toString() }
+
+    private suspend fun memoryItems(uris0: List<Uri>): List<com.cineforge.app.engine.MemoryItem> {
+        val uris = opened(uris0)
+        return withContext(Dispatchers.IO) {
+            uris.mapNotNull { u ->
+                persist(u); val i = MediaProbe.probe(ctx, u) ?: return@mapNotNull null; if (!i.isImage && !i.hasVideo) return@mapNotNull null
+                // The first second of a video is often shaky: a moment from further in says more.
+                val from = if (i.isImage) 0L else ((i.durationMs - (com.cineforge.app.engine.MemoriesStore.SECONDS * 1000).toLong()).coerceAtLeast(0L) * 0.3f).toLong()
+                com.cineforge.app.engine.MemoryItem(u.toString(), i.isImage, from, i.durationMs, i.width, i.height)
+            }
+        }
+    }
+
+    /** [style] with its own settings; words that weren't changed follow the style. */
+    private fun styled(m: com.cineforge.app.engine.Memories?, style: Int): com.cineforge.app.engine.Memories {
+        val s = com.cineforge.app.engine.MemoryStyle.of(style); val y = memoryYear()
+        if (m == null) return com.cineforge.app.engine.Memories(style = style, line1 = s.line1, line2 = y, front = s.front)
+        return m.copy(style = style, front = s.front, line1 = if (m.line1 == m.look.line1) s.line1 else m.line1, runFrom = 0L, runTo = 0L)
+    }
+
+    fun addMemories(uris: List<Uri>, style: Int) {
+        val id = memoryClip?.id ?: run { message = "Put the playhead on a clip first."; return }
+        if (uris.isEmpty()) return
+        val filmId = project?.id
+        viewModelScope.launch {
+            busy = "Adding…"; val new = memoryItems(uris); busy = null
+            if (new.isEmpty()) { message = "Those files couldn't be opened as video or photos."; return@launch }
+            val p = still(filmId) ?: return@launch; val c = p.clips.firstOrNull { it.id == id } ?: return@launch
+            val m = c.memories ?: styled(null, style); val max = com.cineforge.app.engine.Memories.MAX
+            val items = (m.items + new).distinctBy { it.uri to it.startMs }.take(max); memoryBad.removeAll(items.map { it.uri }.toSet())
+            commit(p.mapClip(id) { it.copy(memories = m.copy(items = items)) }, rebuild = m.items.isEmpty()); project?.let { syncHolder(playable(it)) }; redraw()
+            if (m.items.size + new.size > max) message = "$max memories are the most one clip can hold."
+            else if (new.size < uris.size) message = "${uris.size - new.size} file${if (uris.size - new.size == 1) "" else "s"} couldn't be opened."
+        }
+    }
+
+    fun setMemoryStyle(style: Int) { updateMemories(undo = true) { styled(it, style) }; restartMemory() }
+
+    /** Shows the new look from its start. */
+    private fun restartMemory() { val p = project ?: return; val at = p.startMsOf(memoryClip?.id ?: return) ?: return; seek(at); if (!going()) togglePlay() }
+
+    fun updateMemories(undo: Boolean = false, f: (com.cineforge.app.engine.Memories) -> com.cineforge.app.engine.Memories) {
+        val p = project ?: return; val c = memoryClip ?: return; val m = c.memories ?: return
+        val now = System.currentTimeMillis(); val push = undo || now - lastGradeUndoAt > 1500; lastGradeUndoAt = now
+        val n = f(m); if (n == m) return
+        commit(p.mapClip(c.id) { it.copy(memories = n) }, rebuild = n.items.isEmpty() != m.items.isEmpty(), undoable = push); project?.let { syncHolder(playable(it)) }; redraw()
+    }
+
+    /** The sliders, background and words go back to how the style comes; pictures stay. */
+    fun resetMemories() = updateMemories(undo = true) { m -> styled(null, m.style).copy(items = m.items, seed = m.seed, runFrom = m.runFrom, runTo = m.runTo) }
+
+    fun removeMemories() { val p = project ?: return; val c = memoryClip ?: return; if (c.memories == null) return; commit(p.mapClip(c.id) { it.copy(memories = null) }) }
+
+    /** Another moment of a video memory. */
+    fun otherMoment(i: Int) = updateMemories(undo = true) { m ->
+        val it = m.items.getOrNull(i) ?: return@updateMemories m; val room = (it.lenMs - (com.cineforge.app.engine.MemoriesStore.SECONDS * 1000).toLong()).coerceAtLeast(0L)
+        if (it.image || room < 400) m else m.copy(items = m.items.toMutableList().also { l -> l[i] = it.copy(startMs = (it.startMs + maxOf(room * 23 / 100, 500L)) % room) })
+    }
+
+    fun moveMemory(i: Int, by: Int) = updateMemories(undo = true) { m -> val j = i + by; if (i !in m.items.indices || j !in m.items.indices) m else m.copy(items = m.items.toMutableList().also { it.add(j, it.removeAt(i)) }) }
+    fun dropMemory(i: Int) { val m = memoryClip?.memories ?: return; if (m.items.size <= 1) removeMemories() else updateMemories(undo = true) { it.copy(items = it.items.filterIndexed { k, _ -> k != i }) } }
+
+    /** A new film straight from the home screen: your shot [me], your memories and a style. */
+    fun createMemories(me: Uri, uris: List<Uri>, style: Int, aspect: String) {
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = "Opening your files…"
+            try {
+                val u = opened(listOf(me)).firstOrNull(); val info = u?.let { withContext(Dispatchers.IO) { persist(it); MediaProbe.probe(ctx, it) } }
+                if (u == null || info == null || (!info.isImage && !info.hasVideo)) { message = "Your video couldn't be opened."; return@launch }
+                val items = memoryItems(uris).take(com.cineforge.app.engine.Memories.MAX)
+                if (items.isEmpty()) { message = "Those memories couldn't be opened as video or photos."; return@launch }
+                val clip = VideoClip(uri = u.toString(), name = info.name, sourceDurationMs = info.durationMs, endMs = if (info.isImage) 10_000L else info.durationMs,
+                    width = info.width, height = info.height, colorTransfer = info.colorTransfer, fps = info.fps, isImage = info.isImage, memories = styled(null, style).copy(items = items))
+                val names = projects.map { it.name }.toSet()
+                val p = Project(name = generateSequence(1) { it + 1 }.map { if (it == 1) "Memories" else "Memories $it" }.first { it !in names },
+                    aspect = aspect.ifEmpty { Project.original(info.width, info.height) }, frameSet = aspect.isNotEmpty())
+                withContext(Dispatchers.IO) { store.save(p) }
+                wantTool = com.cineforge.app.ui.Tool.MEMORIES.name
+                open(p); commit(p.copy(clips = listOf(clip)), undoable = false)
+                loadThumbs(clip); saveProjectThumb(clip); queueProxies(listOf(clip).filter { com.cineforge.app.engine.Proxies.recommended(it) })
+            } finally { busy = null }
+        }
+    }
+
     // ---------------------------------------------------------------- superpowers
     var powerBusy by mutableStateOf<String?>(null)
         private set
@@ -6065,12 +6250,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val key = music?.let { "${it.uri}|${it.offsetMs}|${it.startMs}|${it.endMs}" }
         if (key == beatKey) return
         beatKey = key
-        if (music == null) { beatMarks = emptyList(); return }
+        if (music == null) { beatMarks = emptyList(); return }   // (the next syncHolder takes them out of the memories too)
         viewModelScope.launch {
             val b = withContext(Dispatchers.IO) { com.cineforge.app.engine.SoundDesign.beats(ctx, music.uri) } ?: return@launch
             if (beatKey != key) return@launch
             beatMarks = b.timesSec.map { (music.offsetMs + it * 1000 - music.startMs).toLong() }
                 .filter { it >= music.offsetMs && it <= music.offsetMs + music.lengthMs }
+            project?.let { q -> if (q.clips.any { it.memories?.beat == true }) { syncHolder(playable(q)); redraw() } }
         }
     }
 
@@ -6628,6 +6814,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (p.clips.isEmpty()) return
         player.pause()
         saveExportChoices()
+        // The film is only saved with all its memories in it.
+        if (!exportAudioOnly && memoriesMissing(playable(p)).isNotEmpty()) { exportWaits = true; ensureMemories(playable(p)); return }
         if (exportAudioOnly) {
             val sound = { CompositionFactory.buildSound(playable(p)) }
             val comp = sound() ?: run { message = "This film has no sound to export."; return }
@@ -7745,6 +7933,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // Its trackers and stabilisation may still be loading.
         syncHolder(real)
         for (i in 0 until 60) { if (trackLoading.isEmpty() && stabPending.isEmpty()) break; delay(100) }
+        makeMemories({ real }) { bakeBusy = it }
         syncHolder(real)
         val snap = holder.snapshot()
         project?.let { syncHolder(it) }

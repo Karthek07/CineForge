@@ -66,6 +66,7 @@ fun HomeScreen(vm: EditorViewModel) {
     var deleting by remember { mutableStateOf<Project?>(null) }
     var showGallery by remember { mutableStateOf(false) }
     var showPeople by remember { mutableStateOf(false) }
+    var showMemories by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
         if (uris.isNotEmpty()) vm.createProject(uris, aspect)
     }
@@ -131,6 +132,22 @@ fun HomeScreen(vm: EditorViewModel) {
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Text("Edit a photo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White)
                         Text("Film looks & full grading · JPEG, HEIC, RAW, PNG, WebP, AVIF", fontSize = 11.sp, color = Muted, maxLines = 1)
+                    }
+                    GlyphIcon(Glyph.RIGHT, Modifier.size(16.dp), color = Muted)
+                }
+                // Memories: one video of you, and your photos and videos play around it.
+                Row(
+                    Modifier.padding(top = 10.dp).fillMaxWidth().height(64.dp).clip(RoundedCornerShape(18.dp)).background(PanelBg)
+                        .border(0.5.dp, Color(0xFF2C2C2C), RoundedCornerShape(18.dp))
+                        .clickable { vm.clearMessage(); showMemories = true }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(ChipBg), contentAlignment = Alignment.Center) {
+                        GlyphIcon(Glyph.LAYERS, Modifier.size(19.dp))
+                    }
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text("Memories", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White)
+                        Text("You in front, your photos and videos around you", fontSize = 11.sp, color = Muted, maxLines = 1)
                     }
                     GlyphIcon(Glyph.RIGHT, Modifier.size(16.dp), color = Muted)
                 }
@@ -215,6 +232,7 @@ fun HomeScreen(vm: EditorViewModel) {
             confirmButton = { TextButton(onClick = { vm.cancelBackup() }) { Text("Cancel", color = White) } },
         )
     }
+    if (showMemories) MemoriesStart(vm) { showMemories = false }
     if (showGallery) {
         GalleryScreen(
             title = "New project",

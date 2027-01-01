@@ -94,6 +94,8 @@ object VideoFrames {
         longSide: Int,
         color: Boolean,
         isCancelled: () -> Boolean,
+        /** Frames this says no to are decoded but not converted (much faster when only some are needed). */
+        want: (ptsUs: Long) -> Boolean = { true },
         onFrame: (ptsUs: Long, frame: Mat) -> Unit,
     ) {
         val ex = MediaExtractor()
@@ -134,7 +136,7 @@ object VideoFrames {
                 if (outIdx < 0) continue
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                 val pts = info.presentationTimeUs
-                if (info.size > 0 && pts >= startUs - 1_000 && pts <= endUs + 1_000) {
+                if (info.size > 0 && pts >= startUs - 1_000 && pts <= endUs + 1_000 && want(pts)) {
                     val frame = codec.getOutputImage(outIdx)?.use { img ->
                         runCatching { convertNative(img, rotation, longSide, color) }.getOrElse { convert(img, rotation, longSide, color) }
                     }

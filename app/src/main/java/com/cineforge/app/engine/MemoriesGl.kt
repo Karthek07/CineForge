@@ -1,0 +1,508 @@
+package com.cineforge.app.engine
+
+import android.opengl.GLES20
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/** Where the pictures of a [MemScene] come from. Texture 0 = not there (yet); pictures have their first row on top. */
+interface MemPictures {
+    /** [need] = how many pixels high the whole picture is shown. */
+    fun picture(mem: Int, t: Float, big: Boolean, need: Float): Int
+    /** Told before a frame is drawn: this will be needed. */
+    fun want(mem: Int, t: Float, big: Boolean, need: Float) {}
+    /** All [want]s are in: wait for them if the frame must be complete. */
+    fun ready() {}
+    /** Width / height. */
+    fun aspect(mem: Int): Float
+    /** The person's cut-out for this frame (alpha in every channel), 0 = none. */
+    fun matte(): Int
+    /** A written line: white letters, with [pad] line heights of room around them. */
+    fun letters(line: Int): Int
+    fun pad(line: Int): Float
+}
+
+/**
+ * Draws a [MemScene] over the clip's picture. Plain OpenGL ES 2, nothing else, so it can also run on a desk computer for
+ * tests and previews. Everything happens in display colours; HDR frames are converted on the way in and out.
+ */
+class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
+    private class Prog(vs: String, fs: String) {
+        val id: Int = GLES20.glCreateProgram()
+        private val loc = HashMap<String, Int>()
+        init {
+            fun sh(type: Int, src: String): Int {
+                val s = GLES20.glCreateShader(type); GLES20.glShaderSource(s, src); GLES20.glCompileShader(s)
+                val ok = IntArray(1); GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0)
+                if (ok[0] == 0) error("shader: " + GLES20.glGetShaderInfoLog(s)); return s
+            }
+            val v = sh(GLES20.GL_VERTEX_SHADER, vs); val f = sh(GLES20.GL_FRAGMENT_SHADER, fs)
+            GLES20.glAttachShader(id, v); GLES20.glAttachShader(id, f); GLES20.glLinkProgram(id)
+            val ok = IntArray(1); GLES20.glGetProgramiv(id, GLES20.GL_LINK_STATUS, ok, 0)
+            if (ok[0] == 0) error("program: " + GLES20.glGetProgramInfoLog(id))
+            GLES20.glDeleteShader(v); GLES20.glDeleteShader(f)
+        }
+        fun at(n: String) = loc.getOrPut(n) { GLES20.glGetUniformLocation(id, n) }
+        val aPos = GLES20.glGetAttribLocation(id, "aPos"); val aUv = GLES20.glGetAttribLocation(id, "aUv")
+        fun use() = GLES20.glUseProgram(id)
+        fun f(n: String, a: Float) { val l = at(n); if (l >= 0) GLES20.glUniform1f(l, a) }
+        fun f(n: String, a: Float, b: Float) { val l = at(n); if (l >= 0) GLES20.glUniform2f(l, a, b) }
+        fun f(n: String, a: Float, b: Float, c: Float) { val l = at(n); if (l >= 0) GLES20.glUniform3f(l, a, b, c) }
+        fun f(n: String, a: Float, b: Float, c: Float, d: Float) { val l = at(n); if (l >= 0) GLES20.glUniform4f(l, a, b, c, d) }
+        fun tex(n: String, unit: Int, t: Int) { val l = at(n); if (l < 0) return; GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t); GLES20.glUniform1i(l, unit) }
+    }
+    private class Fbo(val tex: Int, val id: Int, val w: Int, val h: Int)
+
+    private val progs = HashMap<String, Prog>()
+    private fun prog(n: String, fs: String) = progs.getOrPut(n) { Prog(MemShaders.VS, fs) }
+    private val fbos = HashMap<String, Fbo>()
+    private var blank = 0
+    private val verts: FloatBuffer = ByteBuffer.allocateDirect(4 * 6 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+
+    private fun fbo(n: String, w: Int, h: Int): Fbo {
+        fbos[n]?.let { if (it.w == w && it.h == h) return it; drop(it) }
+        val t = makeTex(w, h); val id = IntArray(1); GLES20.glGenFramebuffers(1, id, 0)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, id[0])
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, t, 0)
+        check(GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE) { "memories: no frame buffer $w x $h" }
+        return Fbo(t, id[0], w, h).also { fbos[n] = it }
+    }
+    private fun drop(f: Fbo) { GLES20.glDeleteFramebuffers(1, intArrayOf(f.id), 0); GLES20.glDeleteTextures(1, intArrayOf(f.tex), 0) }
+    private fun into(f: Fbo) { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f.id); GLES20.glViewport(0, 0, f.w, f.h) }
+
+    /** The whole frame; uv 0..1 with y down. */
+    private fun full(p: Prog) {
+        verts.clear(); verts.put(FULL).flip(); draw(p)
+    }
+    private fun draw(p: Prog) {
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        verts.position(0); GLES20.glVertexAttribPointer(p.aPos, 4, GLES20.GL_FLOAT, false, 24, verts); GLES20.glEnableVertexAttribArray(p.aPos)
+        if (p.aUv >= 0) { verts.position(4); GLES20.glVertexAttribPointer(p.aUv, 2, GLES20.GL_FLOAT, false, 24, verts); GLES20.glEnableVertexAttribArray(p.aUv) }
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        if (p.aUv >= 0) GLES20.glDisableVertexAttribArray(p.aUv)
+    }
+
+    private fun blur(src: Int, a: Fbo, b: Fbo, r: Float): Fbo {
+        val p = prog("blur", MemShaders.BLUR)
+        p.use(); into(a); p.tex("uTex", 0, src); p.f("uStep", r / a.w, 0f); full(p)
+        into(b); p.tex("uTex", 0, a.tex); p.f("uStep", 0f, r / b.h); full(p)
+        return b
+    }
+
+    private var w = 1; private var h = 1; private var asp = 1f
+    private lateinit var sc: MemScene
+    private lateinit var pics: MemPictures
+    private var input = 0
+    private var hdr = false; private var white = 1f
+
+    /**
+     * Draws into the frame buffer that is bound now. [map] takes a place in the film's frame (0..1, y down) to the same place in
+     * the clip's own picture, where the cut-out lives (row-major 3×3).
+     */
+    fun draw(scene: MemScene, pictures: MemPictures, inputTex: Int, width: Int, height: Int, map: FloatArray = IDENTITY, useHdr: Boolean = false, hdrWhite: Float = 1f) {
+        val out = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, out, 0); val vp = IntArray(4); GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vp, 0)
+        w = width; h = height; asp = w.toFloat() / h; sc = scene; pics = pictures; input = inputTex; hdr = useHdr; white = hdrWhite
+        GLES20.glDisable(GLES20.GL_BLEND); GLES20.glDisable(GLES20.GL_DEPTH_TEST); GLES20.glDisable(GLES20.GL_CULL_FACE); GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        if (blank == 0) { val id = IntArray(1); GLES20.glGenTextures(1, id, 0); blank = id[0]; GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, blank); nice(); GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, ByteBuffer.allocateDirect(4)) }
+        announce(scene, pics, w, h); pics.ready()
+        val matte = pics.matte()
+        val qw = max(2, w / 4); val qh = max(2, h / 4); val ew = max(2, w / 8); val eh = max(2, h / 8)
+        // The place without the person, soft and softer (the person never ghosts into the blur).
+        var soft = blank; var softer = blank
+        if (scene.bg == MemScene.VIDEO && scene.bgBlur > 0.001f || scene.inside > 0f) {
+            val p = prog("split", MemShaders.SPLIT); val q0 = fbo("q0", qw, qh); val q1 = fbo("q1", qw, qh); val q2 = fbo("q2", qw, qh)
+            into(q0); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, if (matte != 0 && scene.person > 0f) matte else blank); map(p, map); p.f("uPerson", 0f); p.f("uStep", 0.5f / qw, 0.5f / qh); full(p)
+            soft = blur(q0.tex, q1, q2, 1.6f).tex
+            softer = blur(soft, fbo("e0", ew, eh), fbo("e1", ew, eh), 2.6f).tex
+            softer = blur(softer, fbo("e0", ew, eh), fbo("e2", ew, eh), 3.4f).tex
+        }
+        // The person's own colours pulled over their edge: no seam of the old background around hair.
+        val person = scene.person > 0f && matte != 0
+        var pull = blank
+        if (person) {
+            val p = prog("split", MemShaders.SPLIT); val q0 = fbo("q0", qw, qh); val q1 = fbo("q1", qw, qh)
+            into(q0); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, matte); map(p, map); p.f("uPerson", 1f); p.f("uStep", 0.5f / qw, 0.5f / qh); full(p)
+            pull = blur(q0.tex, q1, fbo("p0", qw, qh), 1.5f).tex
+        }
+        val s0 = fbo("s0", w, h); into(s0)
+        // 1. What's behind.
+        prog("back", MemShaders.BACK).let { p ->
+            p.use(); head(p); p.tex("uTex", 0, input); p.tex("uSoft", 1, soft); p.tex("uSofter", 2, softer); p.tex("uMatte", 3, if (matte != 0) matte else blank); map(p, map)
+            p.f("uMode", scene.bg.toFloat()); p.f("uBlur", scene.bgBlur); p.f("uLook", scene.bgSat, scene.bgGain, scene.bgFade); p.f("uTint", scene.bgR, scene.bgG, scene.bgB)
+            p.f("uSun", scene.sunX, scene.sunY, scene.sun); p.f("uHas", if (matte != 0) 1f else 0f); p.f("uTime", scene.time); p.f("uAsp", asp); p.f("uStars", scene.stars, scene.starT); full(p)
+        }
+        GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        for (s in scene.back) sprite(s, matte, map)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        // 2. The person.
+        if (person || scene.inside > 0f) {
+            val e = fbo("d1", ew, eh); val light = blur(s0.tex, fbo("d0", ew, eh), e, 2.2f).tex
+            into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            val p = prog("person", MemShaders.PERSON); p.use(); head(p); p.tex("uTex", 0, input); p.tex("uMatte", 1, if (matte != 0) matte else blank); p.tex("uPull", 2, if (person) pull else blank); p.tex("uLight", 3, light); map(p, map)
+            p.f("uHas", if (matte != 0) 1f else 0f); p.f("uAmount", if (person) scene.person else 1f); p.f("uPx", 1f / w, 1f / h); p.f("uAsp", asp)
+            p.f("uDark", scene.dark); p.f("uRim", scene.rim); p.f("uWrap", scene.wrap); p.f("uCast", scene.cast); p.f("uLook", scene.pSat, scene.pGain, scene.spill)
+            p.f("uSun", scene.sunX, scene.sunY, if (scene.bg == MemScene.SUNSET) 1f else if (scene.bg == MemScene.NIGHT) 2f else 0f)
+            val a = scene.inA; val b = scene.inB
+            p.f("uInside", if (b != null) scene.inside else 0f); p.f("uMix", scene.inMix)
+            if (b != null) { one(p, "A", a ?: b, 4); one(p, "B", b, 5) } else { p.tex("uMemA", 4, blank); p.tex("uMemB", 5, blank) }
+            p.tex("uSoft", 6, if (soft != 0) soft else blank)
+            full(p); GLES20.glDisable(GLES20.GL_BLEND)
+        }
+        // 3. What's in front.
+        if (scene.front.isNotEmpty()) { into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); for (s in scene.front) sprite(s, matte, map); GLES20.glDisable(GLES20.GL_BLEND) }
+        val glow = if (scene.glow > 0.001f) blur(blur(s0.tex, fbo("d0", ew, eh), fbo("d1", ew, eh), 1.8f).tex, fbo("d0", ew, eh), fbo("d2", ew, eh), 3.6f).tex else blank
+        // 4. The lens and the film.
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, out[0]); GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
+        prog("post", MemShaders.POST).let { p ->
+            p.use(); p.tex("uTex", 0, s0.tex); p.tex("uGlowTex", 1, glow); p.f("uHdr", if (hdr) 1f else 0f); p.f("uWhite", white); p.f("uAsp", asp); p.f("uPx", 1f / w, 1f / h); p.f("uTime", scene.time)
+            p.f("uMove", scene.zoom, scene.dx, scene.dy, scene.rot); p.f("uHit", scene.flash, scene.black, scene.radial, scene.chroma)
+            p.f("uFilm", scene.vignette, scene.grain, scene.glow, scene.scratch); p.f("uLeak", scene.leak, scene.leakT, scene.flicker); p.f("uAir", scene.beam, scene.dust); full(p)
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    }
+
+    private fun head(p: Prog) { p.f("uHdr", if (hdr) 1f else 0f); p.f("uWhite", white) }
+    private fun map(p: Prog, m: FloatArray) { p.f("uH0", m[0], m[1], m[2]); p.f("uH1", m[3], m[4], m[5]); p.f("uH2", m[6], m[7], m[8]) }
+
+    /** How much of a picture (x, y) shows in a window of another shape. */
+    private fun cover(pic: Float, win: Float): Pair<Float, Float> = if (pic > win) win / pic to 1f else 1f to pic / win
+
+    /** Height in pixels of the whole picture behind sprite [s]. */
+    private fun need(s: MemSprite): Float {
+        val pa = pics.aspect(s.mem); val win = when (s.kind) { MemSprite.POLAROID -> 1f; MemSprite.FILM -> s.w * 0.93f / (s.h * 0.72f); else -> s.w / s.h }
+        val hh = when (s.kind) { MemSprite.POLAROID -> s.w * 0.88f; MemSprite.FILM -> s.h * 0.72f; else -> s.h }
+        return hh / cover(pa, win).second * s.zoom * h / ((sc.camD - s.z) / sc.camD).coerceAtLeast(0.2f)
+    }
+
+    /** Lets [pictures] load what [scene] shows, ahead of time. */
+    fun announce(scene: MemScene, pictures: MemPictures, width: Int, height: Int) {
+        sc = scene; pics = pictures; w = width; h = height; asp = w.toFloat() / h
+        fun q(s: MemSprite) { if (s.mem >= 0 && s.alpha > 0.002f) pictures.want(s.mem, s.tm, s.big, need(s)) }
+        scene.inA?.let { q(it) }; scene.inB?.let { q(it) }; scene.back.forEach { q(it) }; scene.front.forEach { q(it) }
+    }
+
+    private fun one(p: Prog, n: String, s: MemSprite, unit: Int) {
+        val t = pics.picture(s.mem, s.tm, s.big, need(s)); val (cx, cy) = cover(pics.aspect(s.mem), asp)
+        p.tex("uMem$n", unit, if (t != 0) t else blank); p.f("uCover$n", cx / s.zoom, cy / s.zoom, 0.5f + s.panX, 0.5f + s.panY - (1f - cy) * 0.12f); p.f("uLook$n", s.sat, s.gain)
+    }
+
+    private val c = FloatArray(16)
+    private fun sprite(s: MemSprite, matte: Int, map: FloatArray) {
+        if (s.alpha <= 0.002f || s.w <= 0f || s.h <= 0f) return
+        var pic = 0; var mask = 0; var heroPic = false; var pa = 1f
+        if (s.kind != MemSprite.TEXT && s.mem != MemSprite.NONE) {
+            if (s.mem == MemSprite.HERO) { pic = input; heroPic = true; pa = asp } else { pic = pics.picture(s.mem, s.tm, s.big, need(s)); pa = pics.aspect(s.mem) }
+            if (pic == 0) return
+        }
+        var pad = 0f
+        if (s.kind == MemSprite.TEXT || s.kind == MemSprite.GLYPH) { mask = pics.letters(s.line); if (mask == 0) return; pad = pics.pad(s.line) }
+        val px = (sc.camD - s.z).coerceAtLeast(0.05f) / sc.camD / h
+        if (s.shadow > 0.01f && s.kind != MemSprite.GLYPH) { val g = s.shadowSoft * 2.2f + px * 2f; if (corners(s, g, s.shadowY)) { val p = prog("shadow", MemShaders.SHADOW); p.use(); p.f("uSize", s.w, s.h); p.f("uP", s.round, s.shadowSoft, s.shadow * min(1f, s.alpha * 1.2f), s.shadowY); draw(p) } }
+        val out = when (s.kind) { MemSprite.TEXT -> pad * s.h * 0.98f; MemSprite.FILM -> 0f; else -> px * 2f }
+        if (!corners(s, out, 0f, film = s.kind == MemSprite.FILM, filmPad = px * 2f)) return
+        val p = prog("sprite", MemShaders.SPRITE); p.use(); head(p)
+        p.tex("uPic", 0, if (pic != 0) pic else blank); p.tex("uMask", 1, if (mask != 0) mask else blank)
+        p.f("uKind", s.kind.toFloat()); p.f("uSize", s.w, s.h); p.f("uPx", px); p.f("uEdge", s.round, s.border, s.borderCol, s.soft); p.f("uAlpha", s.alpha)
+        val win = when (s.kind) { MemSprite.POLAROID -> 1f; MemSprite.FILM -> s.w * 0.93f / (s.h * 0.72f); else -> s.w / s.h }
+        val (cx, cy) = cover(pa, win)
+        p.f("uCover", cx / s.zoom, cy / s.zoom, 0.5f + s.panX, 0.5f + s.panY - (1f - cy) * 0.12f)
+        p.f("uLook", s.sat, s.gain, s.fade, s.light); p.f("uTint", s.tr, s.tg, s.tb); p.f("uBlur", s.blur, s.mx, s.my); p.f("uFlip", if (heroPic) 1f else 0f); p.f("uNone", if (s.mem == MemSprite.NONE) 1f else 0f)
+        p.f("uDev", s.dev); p.f("uGlare", s.glare)
+        if (mask != 0) { val q = pics.aspectOfLine(s.line); p.f("uLine", s.u0, s.u1, q, pad) }
+        s.poly?.let { v -> for (i in 0 until 5) p.f("uV$i", v[i * 2] * s.w / 2f, v[i * 2 + 1] * s.h / 2f) }
+        draw(p)
+    }
+
+    /** Projects the sprite (grown by [grow]) into [verts]. False when it's behind the camera. */
+    private fun corners(s: MemSprite, grow: Float, down: Float, film: Boolean = false, filmPad: Float = 0f): Boolean {
+        val cx = cos(s.rx); val sx = sin(s.rx); val cy = cos(s.ry); val sy = sin(s.ry); val cz = cos(s.rz); val sz = sin(s.rz); val ro = if (s.kind == MemSprite.TEXT) 0f else sc.roll; val cr = cos(ro); val sr = sin(ro)
+        verts.clear()
+        for (i in 0 until 4) {
+            val u = if (i % 2 == 0) -1f else 1f; val v = if (i < 2) -1f else 1f
+            val lx = u * (s.w / 2f + (if (film) 0f else grow)); val ly = v * (s.h / 2f + (if (film) filmPad else grow)) + down
+            // Around z, then x, then y.
+            val x1 = lx * cz - ly * sz; val y1 = lx * sz + ly * cz
+            val y2 = y1 * cx; val z2 = y1 * sx
+            val x3 = x1 * cy + z2 * sy; val z3 = -x1 * sy + z2 * cy
+            val d = (sc.camD - (s.z + z3) + sc.camZ) / sc.camD
+            if (d < 0.04f) return false
+            val X = s.x + x3 - sc.camX; val Y = s.y + y2 - sc.camY
+            val xx = X * cr - Y * sr; val yy = X * sr + Y * cr
+            verts.put(xx / (asp / 2f)).put(-yy / 0.5f).put(0f).put(d).put(lx).put(ly)
+        }
+        verts.flip()
+        return true
+    }
+
+    fun release() { fbos.values.forEach { drop(it) }; fbos.clear(); progs.values.forEach { GLES20.glDeleteProgram(it.id) }; progs.clear(); if (blank != 0) { GLES20.glDeleteTextures(1, intArrayOf(blank), 0); blank = 0 } }
+
+    companion object {
+        val IDENTITY = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        private val FULL = floatArrayOf(-1f, 1f, 0f, 1f, 0f, 0f, 1f, 1f, 0f, 1f, 1f, 0f, -1f, -1f, 0f, 1f, 0f, 1f, 1f, -1f, 0f, 1f, 1f, 1f)
+        fun nice() {
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR); GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE); GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        }
+    }
+}
+
+private fun MemPictures.aspectOfLine(line: Int): Float = aspect(LINE - line)
+/** [MemPictures.aspect] of [LINE] − line is the shape of a written line. */
+const val LINE = -100
+
+internal object MemShaders {
+    const val VS = """
+attribute vec4 aPos;
+attribute vec2 aUv;
+varying vec2 vP;
+void main() { gl_Position = vec4(aPos.xy, 0.0, aPos.w); vP = aUv; }
+"""
+    private const val HEAD = """
+precision highp float;
+varying vec2 vP;
+uniform float uHdr; uniform float uWhite;
+vec3 toD(vec3 c) { return uHdr > 0.5 ? pow(max(c, 0.0) / uWhite, vec3(1.0 / 2.2)) : c; }
+vec3 up(sampler2D t, vec2 q) { return toD(texture2D(t, vec2(q.x, 1.0 - q.y)).rgb); }
+vec4 up4(sampler2D t, vec2 q) { return texture2D(t, vec2(q.x, 1.0 - q.y)); }
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float noise(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+"""
+    private const val MAP = """
+uniform vec3 uH0; uniform vec3 uH1; uniform vec3 uH2;
+uniform sampler2D uMatte;
+vec2 toClip(vec2 q) { vec3 f = vec3(dot(uH0, vec3(q, 1.0)), dot(uH1, vec3(q, 1.0)), dot(uH2, vec3(q, 1.0))); return f.xy / f.z; }
+float matte(vec2 q) { vec2 c = toClip(q); vec2 o = step(vec2(-0.002), c) * step(c, vec2(1.002)); return texture2D(uMatte, c).r * o.x * o.y; }
+"""
+    const val BLUR = """
+precision highp float;
+varying vec2 vP;
+uniform sampler2D uTex; uniform vec2 uStep;
+void main() {
+  vec2 q = vec2(vP.x, 1.0 - vP.y);
+  vec4 s = texture2D(uTex, q) * 0.1964;
+  s += (texture2D(uTex, q + uStep * 1.41) + texture2D(uTex, q - uStep * 1.41)) * 0.2969;
+  s += (texture2D(uTex, q + uStep * 3.29) + texture2D(uTex, q - uStep * 3.29)) * 0.0945;
+  s += (texture2D(uTex, q + uStep * 5.18) + texture2D(uTex, q - uStep * 5.18)) * 0.0104;
+  gl_FragColor = s;
+}
+"""
+    /** The clip's picture times the person (or everything but the person), weight in alpha. */
+    const val SPLIT = HEAD + MAP + """
+uniform sampler2D uTex; uniform float uPerson; uniform vec2 uStep;
+void main() {
+  vec3 c = (up(uTex, vP + uStep * vec2(-1.0, -1.0)) + up(uTex, vP + uStep * vec2(1.0, -1.0)) + up(uTex, vP + uStep * vec2(-1.0, 1.0)) + up(uTex, vP + uStep * vec2(1.0, 1.0))) * 0.25;
+  float m = matte(vP);
+  float k = uPerson > 0.5 ? smoothstep(0.55, 0.98, m) : 1.0 - smoothstep(0.0, 0.22, m);
+  k = max(k, uPerson > 0.5 ? 0.0 : 0.004);
+  gl_FragColor = vec4(min(c, vec3(1.0)) * k, k);
+}
+"""
+    const val BACK = HEAD + MAP + """
+uniform sampler2D uTex; uniform sampler2D uSoft; uniform sampler2D uSofter;
+uniform float uMode; uniform float uBlur; uniform vec3 uLook; uniform vec3 uTint; uniform vec3 uSun; uniform float uHas; uniform float uTime; uniform vec2 uStars;
+uniform float uAsp;
+vec3 open(vec4 c) { return c.rgb / max(c.a, 0.003); }
+float stars(vec2 p, float z) {
+  // A few rings of specks that fly towards the viewer.
+  float s = 0.0; float an = atan(p.y, p.x); float r = length(p) + 0.0001;
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i); float k = 46.0 + 22.0 * fi; float d = 0.35 / r + z * (0.35 + 0.1 * fi) + fi * 3.7;
+    vec2 g = vec2(an * k / 6.2831853, d * 1.5); vec2 id = floor(g); float h = hash(id + fi * 17.0);
+    vec2 f = fract(g) - 0.5; f.x *= 6.2831853 * r / k * 52.0; f.y *= 1.55;
+    s += step(0.86, h) * smoothstep(0.34, 0.0, length(f)) * smoothstep(0.05, 0.6, r) * (0.4 + 0.6 * hash(id + 3.1));
+  }
+  return s;
+}
+void main() {
+  vec2 q = vP; vec3 c;
+  if (uMode < 0.5) {
+    vec3 s0 = up(uTex, q);
+    if (uBlur > 0.001) { vec3 s1 = open(up4(uSoft, q)); vec3 s2 = open(up4(uSofter, q)); c = uBlur < 0.4 ? mix(s0, s1, uBlur / 0.4) : mix(s1, s2, (uBlur - 0.4) / 0.6); } else c = s0;
+    c = mix(vec3(luma(c)), c, uLook.x) * uLook.y * uTint; c = c * (1.0 - uLook.z) + uLook.z;
+  } else if (uMode < 2.5) {
+    float night = step(1.5, uMode); vec2 p = q; vec2 d = (q - uSun.xy) * vec2(uAsp, 1.0) * mix(1.25, 1.0, step(1.0, uAsp)); float r = length(d);
+    vec3 top = mix(vec3(0.3, 0.145, 0.07), vec3(0.015, 0.025, 0.07), night), mid = mix(vec3(0.66, 0.33, 0.15), vec3(0.05, 0.09, 0.2), night), low = mix(vec3(0.46, 0.225, 0.11), vec3(0.03, 0.045, 0.1), night);
+    c = mix(top, mid, smoothstep(-0.25, 0.52, p.y)); c = mix(c, low, smoothstep(0.55, 1.15, p.y));
+    float haze = noise(vec2(p.x * 2.2 + uTime * 0.02, p.y * 5.0)) * 0.6 + noise(vec2(p.x * 5.0 - uTime * 0.03, p.y * 11.0)) * 0.4;
+    c *= 0.93 + 0.14 * haze;
+    vec3 warm = mix(vec3(1.0, 0.56, 0.22), vec3(0.42, 0.55, 0.85), night);
+    if (uHas < 0.5) { vec3 s = up(uTex, q); float l = luma(s); vec3 tone = mix(vec3(0.05, 0.02, 0.015), c * 1.25, smoothstep(0.02, 0.75, l)); c = mix(tone, s * c * 1.5, 0.25); }
+    c += warm * (0.6 * exp(-r * 6.5) + 0.2 * exp(-r * 2.6)) * uSun.z;
+    c = mix(c, mix(vec3(1.0, 0.93, 0.78), vec3(0.93, 0.95, 1.0), night), smoothstep(0.05, 0.039, r) * uSun.z * (uHas > 0.5 ? 1.0 : 0.8));
+    // Far lights out of focus along the ground.
+    float nb = 6.0 * uAsp; vec2 g = vec2(q.x * nb, 0.0); float id = floor(g.x); float h = hash(vec2(id, 7.0)); vec2 b = vec2((id + 0.3 + 0.4 * h) / nb, 0.97 - 0.07 * hash(vec2(id, 9.0)));
+    float br = length((q - b) * vec2(uAsp, 1.0)); c += mix(vec3(0.5, 0.2, 0.08), vec3(0.45, 0.36, 0.2), night) * smoothstep(0.026, 0.014, br) * 0.17 * step(0.5, h);
+  } else if (uMode < 3.5) {
+    float r = length((q - 0.5) * vec2(1.3, 1.0)); c = mix(vec3(0.055, 0.06, 0.075), vec3(0.008, 0.009, 0.014), smoothstep(0.0, 0.75, r));
+    c += vec3(0.75, 0.85, 1.0) * stars((q - 0.5) * vec2(uAsp, 1.0), uStars.y) * uStars.x * 0.8; c += vec3(0.35, 0.42, 0.55) * exp(-r * 7.0) * uStars.x * 0.55;
+  } else if (uMode < 4.5) {
+    float r = length((q - vec2(0.45, 0.42)) * vec2(1.2, 1.0)); c = mix(vec3(0.965, 0.96, 0.95), vec3(0.86, 0.855, 0.845), smoothstep(0.15, 0.95, r)); c *= 0.985 + 0.03 * noise(q * vec2(620.0, 420.0));
+  } else if (uMode > 5.5) {
+    // A table of dark wood, lit from the upper left.
+    vec2 w = q * vec2(uAsp, 1.0) * 3.2; float pl = floor(w.y * 1.15); w.x += hash(vec2(pl, 3.0)) * 9.0; float gr = noise(vec2(w.x * 0.9, w.y * 17.0 + 2.2 * noise(w * vec2(0.8, 2.4)))) * 0.6 + noise(vec2(w.x * 3.0, w.y * 70.0)) * 0.4;
+    c = mix(vec3(0.085, 0.05, 0.03), vec3(0.24, 0.145, 0.085), gr) * (0.82 + 0.36 * hash(vec2(pl, 8.0))); float ga = abs(fract(w.y * 1.15) - 0.5); c *= 1.0 - 0.75 * smoothstep(0.488, 0.499, ga);
+    c *= 0.3 + 1.15 * exp(-length((q - vec2(0.38, 0.3)) * vec2(1.2, 1.0)) * 1.35);
+  } else {
+    float r = length((q - vec2(0.5, 0.42)) * vec2(1.1, 1.0)); c = mix(vec3(0.085, 0.072, 0.06), vec3(0.016, 0.014, 0.014), smoothstep(0.1, 0.8, r)); c *= 0.86 + 0.28 * noise(q * vec2(9.0, 7.0)) * noise(q * vec2(150.0, 110.0)) + 0.05;
+  }
+  gl_FragColor = vec4(c, 1.0);
+}
+"""
+    const val SHADOW = """
+precision highp float;
+varying vec2 vP;
+uniform vec2 uSize; uniform vec4 uP;
+void main() {
+  vec2 d = abs(vP - vec2(0.0, uP.w)) - uSize * 0.5 + uP.x; float s = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - uP.x;
+  float k = 1.0 - smoothstep(-uP.y, uP.y * 1.7, s); gl_FragColor = vec4(0.0, 0.0, 0.0, k * k * uP.z);
+}
+"""
+    const val SPRITE = HEAD + """
+uniform sampler2D uPic; uniform sampler2D uMask;
+uniform float uKind; uniform vec2 uSize; uniform float uPx; uniform vec4 uEdge; uniform float uAlpha; uniform vec4 uCover; uniform vec4 uLook; uniform vec3 uTint; uniform vec3 uBlur; uniform float uFlip; uniform float uNone; uniform float uDev; uniform float uGlare; uniform vec4 uLine;
+uniform vec2 uV0; uniform vec2 uV1; uniform vec2 uV2; uniform vec2 uV3; uniform vec2 uV4;
+vec3 tap(vec2 t) { t = clamp(t, vec2(0.002), vec2(0.998)); return uFlip > 0.5 ? toD(texture2D(uPic, vec2(t.x, 1.0 - t.y)).rgb) : texture2D(uPic, t).rgb; }
+// [p] in the window of size [win], middle 0,0.
+vec3 pic(vec2 p, vec2 win) {
+  if (uNone > 0.5) return vec3(1.0);
+  vec2 k = uCover.xy / win; vec2 t = p * k + uCover.zw; vec3 c;
+  float b = uBlur.x + length(uBlur.yz);
+  if (b < uPx * 0.6) { vec2 f = uPx * k * 0.27; c = (tap(t + f * vec2(1.0, 0.4)) + tap(t + f * vec2(-0.4, 1.0)) + tap(t - f * vec2(1.0, 0.4)) + tap(t - f * vec2(-0.4, 1.0))) * 0.25; }
+  else {
+    c = vec3(0.0); float an = hash(gl_FragCoord.xy) * 6.2831853;
+    for (int i = 0; i < 14; i++) { float r = sqrt((float(i) + 0.5) / 14.0) * uBlur.x; float f = float(i) * 2.399963 + an; vec2 m = uBlur.yz * ((float(i) + 0.5) / 14.0 - 0.5); c += tap(t + (vec2(cos(f), sin(f)) * r + m) * k); }
+    c /= 14.0;
+  }
+  c = mix(vec3(luma(c)), c, uLook.x) * uLook.y * uTint; c = c * (1.0 - uLook.z) + uLook.z;
+  return c + uLook.w * (1.0 - c * 0.4);
+}
+float box(vec2 p, vec2 b, float r) { vec2 d = abs(p) - b + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
+float cov(float d) { return uEdge.w > 0.0 ? smoothstep(0.0, uEdge.w, -d) : clamp(0.5 - d / uPx, 0.0, 1.0); }
+float side(vec2 p, vec2 a, vec2 b) { vec2 e = b - a; float l = length(e); return l < 1e-4 ? -10.0 : dot(p - a, vec2(e.y, -e.x)) / l; }
+vec4 letter(vec2 p) { vec2 b = vec2((uLine.x + (p.x / uSize.x + 0.5) * (uLine.y - uLine.x)) * uLine.z, p.y / uSize.y + 0.5); return texture2D(uMask, (b + uLine.w) / (vec2(uLine.z, 1.0) + 2.0 * uLine.w)); }
+float mask(vec2 p, float r) {
+  // p from the middle of the letter's box; the whole line is uLine.z wide and 1 high, with uLine.w of room around.
+  vec2 b = vec2((uLine.x + (p.x / uSize.x + 0.5) * (uLine.y - uLine.x)) * uLine.z, p.y / uSize.y + 0.5);
+  vec2 all = vec2(uLine.z, 1.0) + 2.0 * uLine.w; vec2 t = (b + uLine.w) / all;
+  if (r <= 0.0) {
+    // Small letters from a big picture: look at the whole pixel, not one point of it.
+    vec2 f = vec2(uPx * 0.34 / uSize.y) / all; float q = texture2D(uMask, t).a * 2.0;
+    q += texture2D(uMask, t + f * vec2(1.0, 0.35)).a + texture2D(uMask, t + f * vec2(-0.35, 1.0)).a + texture2D(uMask, t - f * vec2(1.0, 0.35)).a + texture2D(uMask, t - f * vec2(-0.35, 1.0)).a;
+    return q / 6.0;
+  }
+  float s = 0.0; vec2 k = vec2(r / uSize.y) / all;
+  for (int i = 0; i < 16; i++) { float f = float(i) * 2.399963; s += texture2D(uMask, t + vec2(cos(f), sin(f)) * k * sqrt((float(i) + 0.5) / 16.0)).a; }
+  return s / 16.0;
+}
+void main() {
+  vec2 p = vP; vec2 hs = uSize * 0.5; vec3 c; float a;
+  if (uKind < 0.5) {
+    float d = box(p, hs, min(uEdge.x, min(hs.x, hs.y))); a = cov(d); c = uNone > 0.5 ? uTint * uLook.y : pic(p, uSize);
+    if (uEdge.y > 0.0) c = mix(c, vec3(uEdge.z) * min(1.0, uLook.y + 0.15), clamp(0.5 + (d + uEdge.y) / uPx, 0.0, 1.0));
+  } else if (uKind < 1.5) {
+    float d = box(p, hs, uEdge.x); a = clamp(0.5 - d / uPx, 0.0, 1.0);
+    vec2 win = vec2(uSize.x * 0.88); vec2 w = p - vec2(0.0, -hs.y + uSize.x * 0.06 + win.y * 0.5);
+    vec3 paper = vec3(0.945, 0.932, 0.902) * (0.97 + 0.04 * noise(p * 260.0) - 0.05 * (p.y / uSize.y)); float e = box(w, win * 0.5, 0.002);
+    vec3 im = pic(w, win); vec3 raw = vec3(0.235, 0.205, 0.165) + 0.05 * noise(w * 26.0);
+    im = mix(raw, im, smoothstep(0.0, 1.0, uDev)); im = mix(im, vec3(luma(im)) * vec3(1.05, 1.0, 0.9), (1.0 - uDev) * 0.5); im *= 1.0 - 0.35 * smoothstep(-0.02, 0.0, e);
+    c = mix(paper * (1.0 - 0.16 * smoothstep(0.006, 0.0, e)), im, clamp(0.5 - e / uPx, 0.0, 1.0)); c += uLook.w;
+  } else if (uKind < 2.5) {
+    float d = abs(p.y) - hs.y; a = clamp(0.5 - d / uPx, 0.0, 1.0); vec2 win = vec2(uSize.x * 0.93, uSize.y * 0.72);
+    c = vec3(0.045, 0.03, 0.022) * uLook.y; float e = box(p, win * 0.5, uSize.y * 0.02); c = mix(c, pic(p, win), clamp(0.5 - e / max(uPx, uBlur.x), 0.0, 1.0));
+    float n = 6.0; vec2 g = vec2((fract(p.x / uSize.x * n + 0.5) - 0.5) * uSize.x / n, abs(p.y) - uSize.y * 0.43); float ho = box(g, vec2(uSize.y * 0.034, uSize.y * 0.03), uSize.y * 0.01);
+    float hole = clamp(0.5 - ho / max(uPx, uBlur.x * 1.2), 0.0, 1.0); c = mix(c, vec3(0.9, 0.72, 0.5) * uLook.y * 0.55, hole * 0.9); c += vec3(0.16, 0.08, 0.03) * smoothstep(uSize.y * 0.035, 0.0, abs(abs(p.y) - hs.y)) * uLook.y * 0.5;
+    if (uBlur.x > 0.004) a = smoothstep(uBlur.x, -uBlur.x, d);
+  } else if (uKind < 3.5) {
+    float d = max(max(max(side(p, uV0, uV1), side(p, uV1, uV2)), max(side(p, uV2, uV3), side(p, uV3, uV4))), side(p, uV4, uV0)); a = clamp(0.5 - d / max(uPx, uBlur.x), 0.0, 1.0);
+    if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
+    float rim = smoothstep(0.03, 0.0, -d); vec2 bend = normalize(p + 1e-5) * rim * 0.03; c = pic(p - bend, uSize); c.r = mix(c.r, pic(p - bend * 1.6, uSize).r, rim);
+    float band = (p.x + p.y * 0.6) / uSize.x + 0.5; float g = smoothstep(0.1, 0.0, abs(fract(band * 0.5 - uGlare) - 0.5) - 0.03); c += vec3(0.85, 0.93, 1.0) * g * 0.16 * uLook.y;
+    c += vec3(0.8, 0.9, 1.0) * (smoothstep(0.007, 0.0, -d) * 0.75 + rim * 0.1) * uLook.y; a *= 0.97;
+  } else if (uKind < 4.5) {
+    a = mask(p, uBlur.x); vec4 ink = letter(p); c = uTint * uLook.y * (uLook.y > 0.01 && ink.a > 0.05 ? ink.rgb / ink.a : vec3(1.0)); if (uBlur.x < 0.12 * uSize.y) a *= step(abs(p.x), hs.x);
+  } else {
+    a = mask(p, 0.0); if (a <= 0.003) { gl_FragColor = vec4(0.0); return; }
+    c = pic(p, uSize); float e = mask(p + vec2(0.0035, 0.0045) * uSize.y, 0.0); c += vec3(0.5) * clamp(a - e, 0.0, 1.0) * 0.5;
+  }
+  a *= uAlpha; gl_FragColor = vec4(c * a, a);
+}
+"""
+    const val PERSON = HEAD + MAP + """
+uniform sampler2D uTex; uniform sampler2D uPull; uniform sampler2D uLight; uniform sampler2D uMemA; uniform sampler2D uMemB; uniform sampler2D uSoft;
+uniform float uHas; uniform float uAmount; uniform vec2 uPx; uniform float uAsp; uniform float uDark; uniform float uRim; uniform float uWrap; uniform float uCast; uniform vec3 uLook; uniform vec3 uSun;
+uniform float uInside; uniform float uMix; uniform vec4 uCoverA; uniform vec4 uCoverB; uniform vec2 uLookA; uniform vec2 uLookB;
+// The cut-out's edge snapped to the picture: neighbours of the same colour vote.
+float fine(vec2 q, vec3 c0) {
+  float m0 = matte(q); if (m0 < 0.02 || m0 > 0.98) return m0;
+  float s = 0.0; float w = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = vec2(float(i), float(j)) * uPx * 1.6; vec3 d = up(uTex, q + o) - c0; float k = exp(-dot(d, d) * 14.0); s += matte(q + o) * k; w += k; }
+  return mix(s / w, m0, 0.35);
+}
+vec3 look(vec3 c, vec2 k) { return mix(vec3(luma(c)), c, k.x) * k.y; }
+void main() {
+  vec2 q = vP; vec3 src = up(uTex, q); float m = uHas > 0.5 ? fine(q, src) : 1.0; float a = smoothstep(0.2, 0.9, m);
+  vec4 pu = up4(uPull, q); vec3 own = pu.rgb / max(pu.a, 0.004);
+  float shade = uCast > 0.0 ? uCast * smoothstep(0.0, 0.8, up4(uPull, q - vec2(0.012 / uAsp, 0.02)).a) * (1.0 - a) : 0.0;
+  if (a <= 0.002 && shade <= 0.002) { gl_FragColor = vec4(0.0); return; }
+  vec3 c = mix(src, own, (1.0 - smoothstep(0.55, 0.97, m)) * step(0.02, pu.a) * uHas);
+  c = mix(vec3(luma(c)), c, uLook.x) * uLook.y;
+  vec3 li = min(up4(uLight, q).rgb, vec3(0.62));
+  if (uInside > 0.0) {
+    vec3 ma = look(texture2D(uMemA, (q - 0.5) * uCoverA.xy + uCoverA.zw).rgb, uLookA); vec3 mb = look(texture2D(uMemB, (q - 0.5) * uCoverB.xy + uCoverB.zw).rgb, uLookB); vec3 me = mix(ma, mb, uMix);
+    // Folds and features of the person stay as light and shade in the memories.
+    float l = luma(c); float av = uHas > 0.5 ? luma(own) : 0.4; float de = clamp((l + 0.05) / (av + 0.05), 0.35, 1.22);
+    vec3 x = me * mix(1.0, de, 0.5); x = mix(x, 1.0 - (1.0 - x) * (1.0 - c * 0.35), 0.35);
+    if (uHas < 0.5) x = 1.0 - (1.0 - me * 0.75) * (1.0 - c * 0.7);
+    if (uHas > 0.5) x *= 1.0 - 0.34 * smoothstep(0.5, 1.0, luma(x));   // a bright sky must not melt into the white paper
+    c = mix(c, x, uInside);
+  }
+  if (uDark > 0.0) { vec3 night = uSun.z > 1.5 ? vec3(0.02, 0.028, 0.05) : vec3(0.05, 0.022, 0.018); c = mix(c, night + c * vec3(0.2, 0.15, 0.17), uDark); }
+  if (uLook.z > 0.0) { vec3 on = up4(uLight, q).rgb; c += on * (0.12 + luma(src) * 1.1) * uLook.z * 0.8; }
+  if (uHas > 0.5 && (uRim > 0.0 || uWrap > 0.0)) {
+    vec2 dir = uSun.z > 0.5 ? normalize((uSun.xy - q) * vec2(uAsp, 1.0) + 1e-4) : normalize(vec2(-0.35, -1.0));
+    float away = up4(uPull, q + dir * vec2(0.014 / uAsp, 0.014)).a; float near = uSun.z > 0.5 ? 0.35 + 1.1 * exp(-length((uSun.xy - q) * vec2(uAsp, 1.0)) * 3.2) : 0.8;
+    vec3 col = uSun.z > 1.5 ? vec3(0.55, 0.68, 1.0) : uSun.z > 0.5 ? vec3(1.0, 0.56, 0.24) : mix(vec3(0.75, 0.85, 1.0), li * 2.0, 0.5);
+    c += col * clamp(a - smoothstep(0.1, 1.0, away), 0.0, 1.0) * uRim * near * 0.8;
+    c = mix(c, 1.0 - (1.0 - c) * (1.0 - li), uWrap * (1.0 - smoothstep(0.25, 0.95, pu.a)) * a);
+  }
+  a *= uAmount; gl_FragColor = vec4(c * a, a + (1.0 - a) * shade);
+}
+"""
+    const val POST = HEAD + """
+uniform sampler2D uTex; uniform sampler2D uGlowTex; uniform float uAsp; uniform vec2 uPx; uniform float uTime;
+uniform vec4 uMove; uniform vec4 uHit; uniform vec4 uFilm; uniform vec3 uLeak; uniform vec2 uAir;
+vec3 sam(vec2 q) { q = abs(q); q = 1.0 - abs(1.0 - q); return up4(uTex, q).rgb; }   // mirrored past the edge, so a shake never shows a border
+void main() {
+  vec2 p = (vP - 0.5) * vec2(uAsp, 1.0); float cr = cos(uMove.w); float sr = sin(uMove.w); p = vec2(p.x * cr - p.y * sr, p.x * sr + p.y * cr) / uMove.x + uMove.yz; vec2 q = p / vec2(uAsp, 1.0) + 0.5; vec3 c;
+  vec2 to = q - 0.5;
+  if (uHit.z > 0.004) { c = vec3(0.0); float an = hash(gl_FragCoord.xy); for (int i = 0; i < 12; i++) c += sam(q - to * ((float(i) + an) / 12.0) * 0.16 * uHit.z); c /= 12.0; } else c = sam(q);
+  if (uHit.w > 0.004) { vec2 o = to * 0.018 * uHit.w; c.r = mix(c.r, sam(q - o).r, 0.9); c.b = mix(c.b, sam(q + o).b, 0.9); }
+  if (uFilm.z > 0.001) { vec3 g = up4(uGlowTex, clamp(q, 0.0, 1.0)).rgb; vec3 h = max(g - 0.32, 0.0) * 1.25; c = 1.0 - (1.0 - min(c, 1.0)) * (1.0 - min(h * uFilm.z, 1.0)) + max(c - 1.0, 0.0); }
+  if (uAir.x > 0.001) {
+    // The projector stands behind us, top right.
+    vec2 s = vec2(uAsp * 0.5 + 0.18, -0.62); vec2 d = p - s; float l = length(d); float an = atan(d.y, d.x); float w = smoothstep(1.62, 1.86, an) * smoothstep(2.98, 2.7, an); float ray = 0.72 + 0.28 * noise(vec2(an * 26.0, uTime * 0.7));
+    float sm = noise(vec2(l * 5.0 - uTime * 0.25, an * 7.0 + uTime * 0.1)); c += vec3(1.0, 0.88, 0.68) * w * ray * (0.55 + 0.6 * sm) * uAir.x * 0.16 * exp(-l * 0.75) * uLeak.z * 1.6;
+  }
+  if (uAir.y > 0.001) {
+    float s = 0.0;
+    for (int i = 0; i < 3; i++) { float f = float(i); float k = 5.0 + 4.0 * f; vec2 g = vec2(p.x + sin(uTime * 0.13 + f) * 0.2 + uTime * 0.012 * (f + 1.0), p.y - uTime * 0.016 * (f + 1.0)) * k; vec2 id = floor(g); vec2 o = vec2(hash(id + f * 9.1), hash(id + f * 5.7 + 2.0)); float h = hash(id + f * 3.3 + 7.0); s += step(0.62, h) * smoothstep(0.055 - 0.012 * f, 0.0, length(fract(g) - 0.15 - 0.7 * o)) * (0.35 + 0.65 * sin(uTime * (0.6 + h) + h * 30.0) * sin(uTime * (0.6 + h) + h * 30.0)); }
+    c += vec3(1.0, 0.93, 0.8) * s * uAir.y * 0.34;
+  }
+  if (uLeak.x > 0.001) { float t = uLeak.y; float l1 = exp(-length((vP - vec2(0.02 + 0.1 * sin(t * 2.1), 0.25 + 0.5 * fract(t))) * vec2(1.6, 1.0)) * 3.4); float l2 = exp(-length((vP - vec2(1.02, 0.5 + 0.45 * sin(t * 3.0))) * vec2(1.8, 0.9)) * 4.2); vec3 lk = vec3(1.0, 0.42, 0.14) * l1 + vec3(1.0, 0.6, 0.26) * l2 * 0.7; c = 1.0 - (1.0 - min(c, 1.0)) * (1.0 - lk * uLeak.x * 0.75) + max(c - 1.0, 0.0); }
+  if (uFilm.w > 0.01) {
+    float f = floor(uTime * 14.0); float x = vP.x; float l = 0.0;
+    for (int i = 0; i < 3; i++) { float fi = float(i); float on = step(0.72, hash(vec2(f * 0.37 + fi, 4.0 + fi))); float sx = hash(vec2(floor(f / 5.0) + fi * 3.0, 11.0)) + 0.004 * hash(vec2(f, fi)); l += on * smoothstep(0.0011, 0.0, abs(x - sx)) * (0.5 + 0.5 * noise(vec2(vP.y * 9.0, f))); }
+    c += l * 0.28 * uFilm.w; vec2 g = vP * vec2(13.0 * uAsp, 13.0); vec2 id = floor(g); float h = hash(id + f * 1.7); vec2 o = fract(g) - vec2(hash(id + f), hash(id + f + 5.0)); float sp = step(0.986, h) * smoothstep(0.11 + 0.1 * hash(id + 2.0), 0.0, length(o * vec2(1.0, 0.6 + hash(id + 8.0)))); c = mix(c, vec3(h > 0.993 ? 0.92 : 0.03), sp * 0.75 * min(1.0, uFilm.w));
+  }
+  c *= uLeak.z; vec2 v = (vP - 0.5) * vec2(mix(1.0, uAsp, 0.35), 1.0); c *= 1.0 - uFilm.x * smoothstep(0.25, 0.95, length(v) * 1.15);
+  c = mix(c, vec3(1.0, 0.985, 0.96), clamp(uHit.x, 0.0, 1.0)); c *= 1.0 - clamp(uHit.y, 0.0, 1.0);
+  float n = hash(gl_FragCoord.xy + fract(uTime * 7.13) * 611.0) - 0.5; c += n * (uFilm.y * 0.075 * (1.0 - 0.6 * luma(min(c, 1.0))) + 0.004);
+  c = max(c, 0.0); gl_FragColor = vec4(uHdr > 0.5 ? pow(c, vec3(2.2)) * uWhite : min(c, 1.0), 1.0);
+}
+"""
+}

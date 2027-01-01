@@ -50,7 +50,7 @@ object TimelineOps {
 
     /** What an edit leaves behind as a template: timing, look, moves, transitions, titles and music, without the footage's own extras. */
     fun asTemplate(p: Project): Project = p.copy(
-        clips = p.clips.map { it.copy(stab = null, maskTracks = emptyList(), denoise = 0f, match = null, powers = null, nest = null, cam3d = null) },
+        clips = p.clips.map { it.copy(stab = null, maskTracks = emptyList(), denoise = 0f, match = null, powers = null, nest = null, cam3d = null, memories = null) },
         overlays = p.overlays.filter { it.clip.name != "Caption" && it.clip.nest == null }.map { it.copy(follow = null, plane = null, gradeLike = null) },
         audio = p.audio.filter { it.link == null && it.kind != AudioClip.KIND_VOICE && it.kind != AudioClip.KIND_VIDEO },
         nested = emptyList(), multicam = emptyList(), trackLock = emptyList(), trackSolo = emptyList(), script = "",
@@ -579,8 +579,10 @@ object TimelineOps {
 
     /** Main clip [id] split at source time [cut]; its detached sound too. Null when that leaves a piece too short. */
     fun splitMain(p: Project, id: String, cut: Long): Pair<Project, String>? {
-        val c = p.clips.firstOrNull { it.id == id } ?: return null
-        if (cut - c.startMs < 30 || c.endMs - cut < 30) return null
+        val whole = p.clips.firstOrNull { it.id == id } ?: return null
+        if (cut - whole.startMs < 30 || whole.endMs - cut < 30) return null
+        // Memories go on over the cut as one story.
+        val c = whole.memories?.takeIf { it.runTo <= 0L }?.let { whole.copy(memories = it.copy(runFrom = whole.startMs, runTo = whole.endMs)) } ?: whole
         val b = c.copy(id = newId(), startMs = cut)
         val audio = p.audio.flatMap { s ->
             if (s.link != id || cut <= s.startMs + 1 || cut >= s.endMs - 1) listOf(s)

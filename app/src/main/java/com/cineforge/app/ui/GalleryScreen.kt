@@ -68,7 +68,7 @@ import kotlinx.coroutines.withContext
  * multi-select in the order you tap.
  */
 @Composable
-fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPicked: (List<Uri>) -> Unit, onSystemPicker: () -> Unit) {
+fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPicked: (List<Uri>) -> Unit, onSystemPicker: () -> Unit, most: Int = Int.MAX_VALUE, hint: String = "Tap clips in the order you want them") {
     val context = LocalContext.current
     var access by remember { mutableStateOf(MediaLibrary.visualAccess(context)) }
     var items by remember { mutableStateOf<List<LibraryItem>?>(null) }
@@ -163,7 +163,7 @@ fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPi
                     items(shown, key = { it.uri.toString() }) { item ->
                         val order = selected.indexOf(item.uri)
                         GalleryCell(item, order) {
-                            if (order >= 0) selected.remove(item.uri) else selected.add(item.uri)
+                            if (order >= 0) selected.remove(item.uri) else { if (most == 1) selected.clear(); if (selected.size < most) selected.add(item.uri) }
                         }
                     }
                 }
@@ -174,7 +174,7 @@ fun GalleryScreen(title: String, confirmLabel: String, onClose: () -> Unit, onPi
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    if (selected.isEmpty()) "Tap clips in the order you want them" else "${selected.size} selected",
+                    if (selected.isEmpty()) hint else "${selected.size} selected",
                     fontSize = 13.sp, color = if (selected.isEmpty()) Muted else White, modifier = Modifier.weight(1f),
                 )
                 Box(

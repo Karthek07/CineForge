@@ -99,6 +99,9 @@ private val GRADE_TOOLS = setOf(
 fun EditorScreen(vm: EditorViewModel) {
     val context = LocalContext.current
     var tool by remember { mutableStateOf<Tool?>(null) }
+    var memoryStyle by remember { mutableStateOf(0) }
+    val memoryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(com.cineforge.app.engine.Memories.MAX)) { u -> if (u.isNotEmpty()) vm.addMemories(u, memoryStyle) }
+    LaunchedEffect(vm.wantTool) { vm.wantTool?.let { n -> tool = Tool.entries.firstOrNull { it.name == n }; vm.wantTool = null } }
     LaunchedEffect(vm.testTool) { vm.testTool?.let { n -> tool = Tool.entries.firstOrNull { it.name == n } } }
     var showExport by remember { mutableStateOf(false) }
     LaunchedEffect(vm.testTool) { vm.testTool?.let { showExport = it == "EXPORT" } }
@@ -346,6 +349,11 @@ fun EditorScreen(vm: EditorViewModel) {
                     overlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                 },
             )
+        }
+        vm.pickMemories?.let { style ->
+            GalleryScreen("Your memories", "Add", { vm.pickMemories = null }, { uris -> vm.pickMemories = null; vm.addMemories(uris, style) },
+                { memoryStyle = style; vm.pickMemories = null; memoryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                most = com.cineforge.app.engine.Memories.MAX, hint = "Photos and videos, up to ${com.cineforge.app.engine.Memories.MAX}")
         }
         if (showGallery) {
             GalleryScreen(
@@ -823,6 +831,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         ToolItem("Paste grade", Glyph.PASTE, enabled = vm.gradeClipboard != null) { vm.pasteGrade() },
                     )),
                     Sec("VFX", Glyph.AI, listOf(
+                        ToolItem("Memories", Glyph.LAYERS) { onTool(Tool.MEMORIES) },
                         ToolItem("New background", Glyph.PERSON) { onTool(Tool.PLACE) },
                         ToolItem("3D photo", Glyph.CUBE, enabled = clip.isImage) { onTool(Tool.PHOTO3D) },
                         ToolItem("Sky", Glyph.FILTERS, enabled = v) { onTool(Tool.SKY) },
@@ -934,6 +943,7 @@ private fun ContextToolbar(vm: EditorViewModel, onTool: (Tool) -> Unit, onAddCli
                         )),
                         Sec("Story", Glyph.CINEMA, listOf(
                             ToolItem("Make it a movie", Glyph.AI, enabled = hasClips) { vm.clearSelection(); onTool(Tool.MOVIE) },
+                            ToolItem("Memories", Glyph.LAYERS, enabled = hasClips) { onTool(Tool.MEMORIES) },
                             ToolItem("Templates", Glyph.EFFECTS, enabled = hasClips) { onTool(Tool.TEMPLATES) },
                             ToolItem("Captions", Glyph.CAPTION, enabled = hasClips) { vm.clearSelection(); onTool(Tool.CAPTIONS) },
                             ToolItem("Edit by text", Glyph.TEXT, enabled = hasClips) { vm.clearSelection(); onTool(Tool.SCRIPT) },
@@ -1173,6 +1183,7 @@ private fun ToolContent(vm: EditorViewModel, t: Tool, onDone: () -> Unit, onNeed
         Tool.CAPTIONS -> PanelShell(title, reset, onDone) { CaptionsPanel(vm) }
         Tool.SCRIPT -> PanelShell(title, reset, onDone) { ScriptPanel(vm) }
         Tool.PLACE -> PanelShell(title, reset, onDone) { PlacePanel(vm) }
+        Tool.MEMORIES -> PanelShell(title, reset, onDone) { MemoriesPanel(vm) }
         Tool.PHOTO3D -> PanelShell(title, reset, onDone) { Photo3DPanel(vm) }
         Tool.MOVIESOUND -> PanelShell(title, reset, onDone) { MovieSoundPanel(vm) }
         Tool.UPSCALE -> PanelShell(title, reset, onDone) { UpscalePanel(vm) }

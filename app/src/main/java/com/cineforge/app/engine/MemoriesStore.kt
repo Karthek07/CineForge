@@ -1,0 +1,403 @@
+package com.cineforge.app.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.net.Uri
+import android.opengl.GLES20
+import android.opengl.GLUtils
+import android.util.LruCache
+import com.cineforge.app.CrashLog
+import com.cineforge.app.model.VideoClip
+import org.opencv.android.OpenCVLoader
+import org.opencv.android.Utils
+import org.opencv.core.Core
+import org.opencv.core.CvType
+import org.opencv.core.Mat
+import org.opencv.core.MatOfByte
+import org.opencv.core.MatOfInt
+import org.opencv.core.Size
+import org.opencv.imgcodecs.Imgcodecs
+import org.opencv.imgproc.Imgproc
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.Deflater
+import java.util.zip.Inflater
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * Small files the Memories styles draw from, made once: a few seconds of every picked video as single pictures (any of them
+ * can be shown at once, twenty at a time, without twenty video decoders), and the person's cut-out for every frame of the
+ * main clip. Everything here can be made again from the originals, so it isn't part of a backup.
+ */
+object MemoriesStore {
+    const val FPS = 24f
+    /** Seconds kept of a video; it plays there and back. */
+    const val SECONDS = 3.2f
+    /** Every picture is kept twice: large for when it fills the frame, small for the many little ones. */
+    private const val LONG = 1280
+    private const val SMALL = 480
+    private const val VERSION = 2
+
+    fun dir(ctx: Context) = File(ctx.filesDir, "memories").apply { mkdirs() }
+    private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(9).joinToString("") { "%02x".format(it) }
+    fun itemFile(ctx: Context, i: MemoryItem) = File(dir(ctx), "i_${hash("$VERSION|${i.uri}|${i.image}|${i.startMs}")}.flip")
+    fun has(ctx: Context, i: MemoryItem) = itemFile(ctx, i).length() > 32
+
+    /** Cut-outs are named after the file and the stretch of it they cover. */
+    private fun matteStart(c: VideoClip) = "m_${hash("$VERSION|${c.uri}")}_"
+    private fun matteFile(ctx: Context, c: VideoClip) = File(dir(ctx), matteStart(c) + (if (c.isImage) "0_0" else "${c.startMs}_${c.endMs}") + ".matte")
+    /** The cut-out that covers what clip [c] shows, or null when there is none yet. */
+    fun matteFor(ctx: Context, c: VideoClip): File? {
+        val s = matteStart(c); val a = dir(ctx).list { _, n -> n.startsWith(s) && n.endsWith(".matte") } ?: return null
+        return a.filter { n -> val p = n.removePrefix(s).removeSuffix(".matte").split('_'); c.isImage || p.size == 2 && (p[0].toLongOrNull() ?: Long.MAX_VALUE) <= c.startMs + 40 && (p[1].toLongOrNull() ?: 0L) >= c.endMs - 40 }.minOrNull()?.let { File(dir(ctx), it) }
+    }
+
+    private val books = object : LruCache<String, FlipBook>(160) { override fun entryRemoved(evicted: Boolean, key: String, old: FlipBook, new: FlipBook?) {} }
+    private val mattes = LruCache<String, MatteBook>(8)
+    fun book(f: File): FlipBook? = synchronized(books) { books.get(f.path) ?: (if (f.length() > 32) runCatching { FlipBook(f) }.onFailure { f.delete() }.getOrNull() else null)?.also { books.put(f.path, it) } }
+    fun matte(f: File): MatteBook? = synchronized(mattes) { mattes.get(f.path) ?: (if (f.length() > 32) runCatching { MatteBook(f) }.onFailure { f.delete() }.getOrNull() else null)?.also { mattes.put(f.path, it) } }
+
+    /** Makes the pictures of one memory. False when the file can't be read. */
+    fun makeItem(ctx: Context, item: MemoryItem, stop: () -> Boolean): Boolean {
+        if (has(ctx, item)) return true
+        val out = itemFile(ctx, item)
+        val tmp = File(out.path + "." + Thread.currentThread().id + ".part")
+        return try {
+            check(OpenCVLoader.initLocal()) { "OpenCV failed to load" }
+            val frames = if (item.image) listOf(photo(ctx, item)) else video(ctx, item, stop)
+            if (frames.isEmpty()) return false
+            DataOutputStream(tmp.outputStream().buffered(1 shl 16)).use { o ->
+                val f = frames[0]; for (v in intArrayOf(MAGIC, f.w, f.h, f.sw, f.sh, frames.size)) o.writeInt(v)
+                frames.forEach { o.writeInt(it.data.size) }; frames.forEach { o.writeInt(it.small.size) }; frames.forEach { o.write(it.data) }; frames.forEach { o.write(it.small) }
+            }
+            tmp.renameTo(out)
+        } catch (e: VideoFrames.Cancelled) { false } catch (e: Throwable) { CrashLog.error("memories-item", e); false } finally { tmp.delete() }
+    }
+
+    private class Shot(val w: Int, val h: Int, val data: ByteArray, val sw: Int, val sh: Int, val small: ByteArray)
+    private fun side(w: Int, h: Int): Pair<Int, Int> { val k = min(1f, SMALL.toFloat() / max(w, h)); return (w * k).roundToInt().coerceAtLeast(2) to (h * k).roundToInt().coerceAtLeast(2) }
+
+    private fun photo(ctx: Context, item: MemoryItem): Shot {
+        val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(item.uri))) { d, i, _ ->
+            val k = min(1f, 2048f / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(2), (i.size.height * k).roundToInt().coerceAtLeast(2))
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE; d.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)); d.setOnPartialImageListener { true }
+        }
+        val m = Mat(); Utils.bitmapToMat(b, m); b.recycle(); val c = Mat(); Imgproc.cvtColor(m, c, Imgproc.COLOR_RGBA2BGR); m.release()
+        return shot(c, 92) ?: error("the photo couldn't be stored")
+    }
+
+    /** [m] (BGR) in both sizes; gives [m] back. */
+    private fun shot(m: Mat, quality: Int): Shot? {
+        val q = MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, quality); val buf = MatOfByte(); val small = Mat(); val (sw, sh) = side(m.cols(), m.rows())
+        try {
+            if (!Imgcodecs.imencode(".jpg", m, buf, q)) return null
+            val large = buf.toArray(); Imgproc.resize(m, small, Size(sw.toDouble(), sh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+            return if (Imgcodecs.imencode(".jpg", small, buf, q)) Shot(m.cols(), m.rows(), large, sw, sh, buf.toArray()) else null
+        } finally { q.release(); buf.release(); small.release(); m.release() }
+    }
+
+    private fun video(ctx: Context, item: MemoryItem, stop: () -> Boolean): List<Shot> {
+        val uri = Uri.parse(item.uri); val from = item.startMs * 1000L; val to = from + (SECONDS * 1_000_000).toLong(); val step = (1_000_000 / FPS).toLong()
+        val colour = Colour.of(ctx, uri)
+        // The frame nearest to every 1/24 s; a slower clip just has fewer pictures.
+        var next = from; val got = ArrayList<Pair<Long, Shot>>()
+        VideoFrames.decode(ctx, uri, from, to, LONG, color = true, isCancelled = stop, want = { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m ->
+            shot(colour.fix(m), 84)?.let { got += t to it }
+        }
+        return got.sortedBy { it.first }.map { it.second }
+    }
+
+    private const val MAGIC = 0x414D4631
+    private const val MATTE = 0x414D4D31
+
+    /**
+     * Cuts the person out of every frame of [c] (30 a second are enough). The file also remembers where they are, so titles and
+     * the sun find a free place. [progress] 0..1.
+     */
+    fun makeMatte(ctx: Context, c: VideoClip, stop: () -> Boolean, progress: (Float) -> Unit): Boolean {
+        if (matteFor(ctx, c) != null) return true
+        val out = matteFile(ctx, c)
+        val tmp = File(out.path + ".part"); val body = File(out.path + ".body"); val pts = ArrayList<Long>(); val sizes = ArrayList<Int>(); var w = 0; var h = 0
+        val grid = FloatArray(GW * GH); val defl = Deflater(Deflater.BEST_SPEED, true); val matting = Matting(ctx)
+        try {
+            check(OpenCVLoader.initLocal()) { "OpenCV failed to load" }; check(Matting.available(ctx)) { "no cut-out model" }
+            body.outputStream().buffered(1 shl 16).use { o ->
+                fun add(t: Long, b: Bitmap) {
+                    val a = matting.alpha(b, Matting.ratioFor(b), passes = if (pts.isEmpty()) 4 else 1); w = b.width; h = b.height
+                    val raw = ByteArray(w * h) { k -> (a[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte() }
+                    for (y in 0 until GH) for (x in 0 until GW) grid[y * GW + x] += a[((y + 0.5f) / GH * h).toInt() * w + ((x + 0.5f) / GW * w).toInt()]
+                    defl.reset(); defl.setInput(raw); defl.finish(); val z = ByteArray(raw.size + raw.size / 100 + 64); var n = 0; while (!defl.finished()) n += defl.deflate(z, n, z.size - n)
+                    o.write(z, 0, n); pts += t; sizes += n
+                }
+                if (c.isImage) {
+                    val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(c.uri))) { d, i, _ -> val k = min(1f, 1280f / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(16), (i.size.height * k).roundToInt().coerceAtLeast(16)); d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+                    add(0L, b); b.recycle(); progress(1f)
+                } else {
+                    val from = c.startMs * 1000L; val to = c.endMs * 1000L; var next = Long.MIN_VALUE
+                    VideoFrames.decode(ctx, Uri.parse(c.uri), from, to, 960, color = true, isCancelled = stop, want = { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + 33_000; true } else false }) { t, m ->
+                        val rgba = Mat(); Imgproc.cvtColor(m, rgba, Imgproc.COLOR_BGR2RGBA); m.release()
+                        val b = Bitmap.createBitmap(rgba.cols(), rgba.rows(), Bitmap.Config.ARGB_8888); Utils.matToBitmap(rgba, b); rgba.release()
+                        add(t, b); b.recycle(); progress(((t - from).toFloat() / max(1L, to - from)).coerceIn(0f, 1f))
+                    }
+                }
+            }
+            if (pts.isEmpty()) return false
+            DataOutputStream(tmp.outputStream().buffered(1 shl 16)).use { o ->
+                o.writeInt(MATTE); o.writeInt(w); o.writeInt(h); o.writeInt(pts.size); for (g in grid) o.writeFloat(g / pts.size); pts.forEach { o.writeLong(it) }; sizes.forEach { o.writeInt(it) }
+                body.inputStream().use { it.copyTo(o) }
+            }
+            return tmp.renameTo(out)
+        } finally { defl.end(); matting.reset(); tmp.delete(); body.delete() }
+    }
+
+    const val GW = 64; const val GH = 36
+
+    /** The pictures of one memory, read one at a time from its file. */
+    class FlipBook(f: File) {
+        val w: Int; val h: Int; private val sw: Int; private val sh: Int; val count: Int
+        /** For the textures: every book has its own number. */
+        val id: Int = ids.incrementAndGet()
+        private val at: LongArray; private val size: IntArray; private val ch = RandomAccessFile(f, "r").channel
+        init {
+            DataInputStream(f.inputStream().buffered()).use { i -> check(i.readInt() == MAGIC); w = i.readInt(); h = i.readInt(); sw = i.readInt(); sh = i.readInt(); count = i.readInt(); check(count in 1..2000 && w in 1..9000 && h in 1..9000); size = IntArray(count * 2) { i.readInt() } }
+            at = LongArray(count * 2); var p = 24L + 8L * count; for (k in size.indices) { at[k] = p; p += size[k] }; check(f.length() >= p) { "cut short" }
+        }
+        /** Sizes it can be had in: 0 = half the small one … 3 = the large one. The smallest that is at least [height] high. */
+        fun level(height: Float): Int = if (sh / 2 >= height) 0 else if (sh >= height || sh >= h) 1 else if (h / 2 >= height) 2 else 3
+        fun width(level: Int) = when (level) { 0 -> sw / 2; 1 -> sw; 2 -> w / 2; else -> w }
+        fun height(level: Int) = when (level) { 0 -> sh / 2; 1 -> sh; 2 -> h / 2; else -> h }
+        fun bytes(frame: Int, level: Int): ByteArray { val i = if (level < 2) count + frame else frame; val b = ByteBuffer.allocate(size[i]); var p = at[i]; while (b.hasRemaining()) { val n = ch.read(b, p); if (n < 0) break; p += n }; return b.array() }
+        /** There and back again. */
+        fun index(t: Float): Int { if (count < 2) return 0; val p = 2 * count - 2; var i = (t * FPS).roundToInt() % p; if (i < 0) i += p; return if (i >= count) p - i else i }
+        protected fun finalize() { runCatching { ch.close() } }
+        private companion object { val ids = AtomicInteger() }
+    }
+
+    /** The person's cut-out at any moment of the clip. */
+    class MatteBook(f: File) {
+        val w: Int; val h: Int; val count: Int
+        /** How much of the person is where, over the whole clip ([GW] × [GH]). */
+        val grid: FloatArray
+        /** Share of the picture the person takes. */
+        val cover: Float
+        private val pts: LongArray; private val at: LongArray; private val size: IntArray; private val ch = RandomAccessFile(f, "r").channel
+        init {
+            DataInputStream(f.inputStream().buffered()).use { i -> check(i.readInt() == MATTE); w = i.readInt(); h = i.readInt(); count = i.readInt(); check(count in 1..200_000 && w in 1..4000 && h in 1..4000); grid = FloatArray(GW * GH) { i.readFloat() }; pts = LongArray(count) { i.readLong() }; size = IntArray(count) { i.readInt() } }
+            at = LongArray(count); var p = 16L + 4L * GW * GH + 12L * count; for (k in 0 until count) { at[k] = p; p += size[k] }; check(f.length() >= p) { "cut short" }; cover = grid.average().toFloat()
+        }
+        fun index(us: Long): Int { val k = java.util.Arrays.binarySearch(pts, us); if (k >= 0) return k; val j = -k - 1; return if (j <= 0) 0 else if (j >= count) count - 1 else if (us - pts[j - 1] <= pts[j] - us) j - 1 else j }
+        fun read(i: Int, into: ByteBuffer) {
+            val b = ByteBuffer.allocate(size[i]); var p = at[i]; while (b.hasRemaining()) { val n = ch.read(b, p); if (n < 0) break; p += n }
+            val inf = Inflater(true); val raw = ByteArray(w * h); try { inf.setInput(b.array()); var n = 0; while (n < raw.size) { val k = inf.inflate(raw, n, raw.size - n); if (k <= 0) break; n += k } } finally { inf.end() }
+            into.clear(); into.put(raw); into.flip()
+        }
+        protected fun finalize() { runCatching { ch.close() } }
+    }
+
+    /**
+     * [VideoFrames] turns every video into RGB the old way (BT.601), good enough for finding things. Pictures people look at need
+     * the video's real colours: HD is BT.709, HDR is BT.2020 with its own brightness curve.
+     */
+    private class Colour(private val m: Mat?, private val curve: Mat?, private val back: Mat?, private val toSdr: Mat?) {
+        fun fix(b: Mat): Mat {
+            if (m == null) return b
+            val o = Mat(); Core.transform(b, o, m); b.release()
+            if (curve == null || toSdr == null || back == null) return o
+            // HDR: code values → light (0..1 = normal white, more above), BT.2020 → BT.709, highlights rolled off, back to code values.
+            val lin = Mat(); Core.LUT(o, curve, lin); o.release(); val s = Mat(); Core.transform(lin, s, toSdr); lin.release()
+            val code = Mat(); s.convertTo(code, CvType.CV_8UC3, 255.0 / 4.0); s.release(); val out = Mat(); Core.LUT(code, back, out); code.release(); return out
+        }
+
+        companion object {
+            private fun inv(k: DoubleArray): DoubleArray { val d = k[0] * (k[4] * k[8] - k[5] * k[7]) - k[1] * (k[3] * k[8] - k[5] * k[6]) + k[2] * (k[3] * k[7] - k[4] * k[6]); return doubleArrayOf(k[4] * k[8] - k[5] * k[7], k[2] * k[7] - k[1] * k[8], k[1] * k[5] - k[2] * k[4], k[5] * k[6] - k[3] * k[8], k[0] * k[8] - k[2] * k[6], k[2] * k[3] - k[0] * k[5], k[3] * k[7] - k[4] * k[6], k[1] * k[6] - k[0] * k[7], k[0] * k[4] - k[1] * k[3]).map { it / d }.toDoubleArray() }
+            private fun mul(a: DoubleArray, b: DoubleArray) = DoubleArray(9) { i -> (0..2).sumOf { a[i / 3 * 3 + it] * b[it * 3 + i % 3] } }
+            /** Y, Cb, Cr → R, G, B. */
+            private fun yuv(kr: Double, kb: Double): DoubleArray { val kg = 1 - kr - kb; return doubleArrayOf(1.0, 0.0, 2 * (1 - kr), 1.0, -2 * (1 - kb) * kb / kg, -2 * (1 - kr) * kr / kg, 1.0, 2 * (1 - kb), 0.0) }
+            /** As an OpenCV matrix for B, G, R. */
+            private fun bgr(k: DoubleArray) = Mat(3, 3, CvType.CV_32FC1).apply { put(0, 0, FloatArray(9) { i -> k[(2 - i / 3) * 3 + (2 - i % 3)].toFloat() }) }
+
+            fun of(ctx: Context, uri: Uri): Colour {
+                val ex = android.media.MediaExtractor()
+                val f = try { ex.setDataSource(ctx, uri, null); (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } } catch (e: Exception) { null } finally { ex.release() } ?: return Colour(null, null, null, null)
+                fun key(n: String) = if (f.containsKey(n)) runCatching { f.getInteger(n) }.getOrDefault(0) else 0
+                val tr = key(android.media.MediaFormat.KEY_COLOR_TRANSFER); val st = key(android.media.MediaFormat.KEY_COLOR_STANDARD); val tall = min(key(android.media.MediaFormat.KEY_WIDTH), key(android.media.MediaFormat.KEY_HEIGHT))
+                val hdr = tr == android.media.MediaFormat.COLOR_TRANSFER_HLG || tr == android.media.MediaFormat.COLOR_TRANSFER_ST2084
+                val wide = hdr || st == android.media.MediaFormat.COLOR_STANDARD_BT2020
+                val old = st == android.media.MediaFormat.COLOR_STANDARD_BT601_PAL || st == android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC || (st == 0 && tall in 1..576)
+                if (old && !wide) return Colour(null, null, null, null)
+                val m = bgr(mul(if (wide) yuv(0.2627, 0.0593) else yuv(0.2126, 0.0722), inv(yuv(0.299, 0.114))))
+                if (!hdr) return Colour(m, null, null, null)
+                val curve = Mat(1, 256, CvType.CV_32FC1); curve.put(0, 0, FloatArray(256) { i -> val v = i / 255.0; (if (tr == android.media.MediaFormat.COLOR_TRANSFER_HLG) { val e = if (v <= 0.5) v * v / 3 else (Math.exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12; (e.pow(1.2) * 1000 / 203) } else { val p = v.pow(1 / 78.84375); (max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p)).pow(1 / 0.1593017578125) * 10000 / 203 }).toFloat() })
+                val back = Mat(1, 256, CvType.CV_8UC1); back.put(0, 0, ByteArray(256) { i -> val l = i / 255.0 * 4.0; val s = if (l <= 0.7) l else 0.7 + 0.3 * (1 - Math.exp(-(l - 0.7) / 0.55)); (s.coerceIn(0.0, 1.0).pow(1 / 2.2) * 255 + 0.5).toInt().toByte() })
+                val to = bgr(doubleArrayOf(1.6605, -0.5876, -0.0728, -0.1246, 1.1329, -0.0083, -0.0182, -0.1006, 1.1187))
+                return Colour(m, curve, back, to)
+            }
+        }
+    }
+}
+
+/** What one clip's memories need while they're drawn. */
+class MemoriesRuntime(
+    val m: Memories, val files: List<File>, val matteFile: File?,
+    /** Where this piece starts in its whole run, and how long that run is (seconds). */
+    val fromS: Float, val totalS: Float,
+    /** Beats inside the run (seconds). */
+    val beats: FloatArray,
+) {
+}
+
+/** The written lines as pictures. */
+class MemoryLetters(private val ctx: Context, m: Memories) {
+    private val lines = listOf(m.line1, m.line2, "++", "rec", m.line1.ifBlank { m.line2 }, m.line2)
+    private val info = arrayOfNulls<MemText>(6); private val tex = IntArray(6); private val bmp = arrayOfNulls<Bitmap>(6)
+    init { for (i in lines.indices) runCatching { make(i, lines[i].trim().take(40)) }.onFailure { CrashLog.error("memories-text", it) } }
+    fun text(i: Int): MemText? = info.getOrNull(i)
+
+    private fun make(i: Int, s: String) {
+        if (s.isBlank()) return
+        val letters = s.any { it.isLetter() }; val hand = i == 4; val small = i == 2 || i == 3
+        val face = Typeface.createFromAsset(ctx.assets, "memories/" + if (hand) "hand.ttf" else if (small) "small.ttf" else if (!letters && i != 0) "numbers.ttf" else "title.ttf")
+        // Scripts that join their letters are written word by word, others letter by letter.
+        val joined = s.any { it.code in 0x0590..0x109F || it.code in 0x1780..0x18AF }
+        val parts = ArrayList<String>()
+        if (joined) s.split(' ').filter { it.isNotEmpty() }.forEachIndexed { k, w -> if (k > 0) parts += " "; parts += w }
+        else { val b = android.icu.text.BreakIterator.getCharacterInstance(); b.setText(s); var a = b.first(); var e = b.next(); while (e != android.icu.text.BreakIterator.DONE) { parts += s.substring(a, e); a = e; e = b.next() } }
+        val space = if (joined) 0f else if (i == 0) 0.14f else if (i == 1) 0.2f else if (i == 5) 0.03f else 0f
+        var hh = if (i == 5) 512f else 200f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { typeface = face; color = -1 }
+        val r = Rect(); p.textSize = 100f; if (joined) { p.getTextBounds(s, 0, s.length, r) } else p.getTextBounds("H", 0, 1, r)
+        val cap = r.height().coerceAtLeast(10) / 100f; val k = if (hand || small) 0.8f else 1f
+        fun measure(): Float { p.textSize = hh * k / cap; return parts.sumOf { p.measureText(it).toDouble() }.toFloat() + space * hh * (parts.size - 1) }
+        var w = measure(); if (w > 3600f) { hh *= 3600f / w; w = measure() }
+        val pad = PAD * hh; val b = Bitmap.createBitmap((w + 2 * pad).roundToInt().coerceAtLeast(2), (hh + 2 * pad).roundToInt().coerceAtLeast(2), Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        val base = pad + if (joined) hh - (r.bottom * (p.textSize / 100f)) else if (hand || small) hh * 0.9f else hh
+        val cells = FloatArray(parts.size * 2); var x = 0f
+        parts.forEachIndexed { q, t -> val a = p.measureText(t); c.drawText(t, pad + x, base, p); if (t.isNotBlank()) { cells[q * 2] = (x - space * hh / 2) / w; cells[q * 2 + 1] = (x + a + space * hh / 2) / w }; x += a + space * hh }
+        info[i] = MemText(w / hh, cells, parts.indexOfFirst { it in HOLES }); bmp[i] = b
+    }
+
+    /** On the GL thread. */
+    fun texture(i: Int): Int {
+        if (tex[i] == 0) bmp[i]?.let { b -> tex[i] = newTexture(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); b.recycle(); bmp[i] = null }
+        return tex[i]
+    }
+    fun release() { for (i in tex.indices) if (tex[i] != 0) { GLES20.glDeleteTextures(1, tex, i); tex[i] = 0 } }
+
+    companion object {
+        const val PAD = 0.35f
+        private val HOLES = setOf("0", "O", "o", "Q", "D", "Ø", "Ö")
+        fun newTexture(): Int { val i = IntArray(1); GLES20.glGenTextures(1, i, 0); GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, i[0]); MemoryGl.nice(); return i[0] }
+    }
+}
+
+/**
+ * Hands the pictures to [MemoryGl]. Playing: whatever is ready is shown, the next ones are loaded ahead on other threads.
+ * Export ([live] false): every picture of every frame is waited for.
+ */
+class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) : MemPictures {
+    private class Tex(val id: Int, val bytes: Int)
+    private class Made(val b: Bitmap)
+    /** What is shown now; can change while playing, loaded pictures stay. */
+    var rt: MemoriesRuntime? = null
+        set(v) { if (v?.matteFile != field?.matteFile) { matteBook = null; matteAt = -1 }; field = v }
+    var letters: MemoryLetters? = null
+        set(v) { if (v !== field) field?.release(); field = v }
+    private val tex = LinkedHashMap<Long, Tex>(128, 0.75f, true); private var bytes = 0L
+    private val jobs = ConcurrentHashMap<Long, FutureTask<Unit>>(); private val done = ConcurrentHashMap<Long, Made>()
+    private val last = HashMap<Int, Long>(); private val asked = LinkedHashSet<Long>()
+    private val budget = if (live) 110_000_000L else 260_000_000L
+    private val waiting = AtomicInteger(); @Volatile private var closed = false
+    /** After a jump the first picture waits a moment, so nothing pops in. */
+    var patience = 0L
+    private var matteTex = 0; private var matteAt = -1; private var matteBuf: ByteBuffer? = null; private var matteBook: MemoriesStore.MatteBook? = null
+
+    private fun book(mem: Int) = rt?.files?.getOrNull(mem)?.let { MemoriesStore.book(it) }
+    private fun keyFor(b: MemoriesStore.FlipBook, t: Float, need: Float) = (b.id.toLong() shl 32) or (b.index(t).toLong() shl 8) or b.level(need * (if (live) 0.8f else 1f)).toLong()
+
+    override fun want(mem: Int, t: Float, big: Boolean, need: Float) {
+        val b = book(mem) ?: return; val k = keyFor(b, t, need)
+        asked += k; if (tex.containsKey(k) || done.containsKey(k) || jobs.containsKey(k)) return
+        // Too much to do: keep to what is shown now.
+        if (live && waiting.get() > 90) return
+        waiting.incrementAndGet()
+        val job = FutureTask<Unit> {
+            try { if (!closed) decode(b, k)?.let { done[k] = Made(it) } } catch (e: Throwable) { CrashLog.error("memories-picture", e) }
+            jobs.remove(k); if (waiting.decrementAndGet() == 0 && live && !closed) onReady()
+        }
+        jobs[k] = job; POOL.execute(job)
+    }
+
+    private fun decode(b: MemoriesStore.FlipBook, k: Long): Bitmap? {
+        val level = (k and 0xFF).toInt(); val d = b.bytes(((k shr 8) and 0xFFFFFF).toInt(), level); val w = b.width(level); val h = b.height(level)
+        val o = BitmapFactory.Options().apply { inSampleSize = if (level == 0 || level == 2) 2 else 1; inMutable = true; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        o.inBitmap = synchronized(SPARE) { val i = SPARE.indexOfFirst { it.width == w && it.height == h }; if (i >= 0) SPARE.removeAt(i) else null }
+        return try { BitmapFactory.decodeByteArray(d, 0, d.size, o) } catch (e: IllegalArgumentException) { o.inBitmap = null; BitmapFactory.decodeByteArray(d, 0, d.size, o) }
+    }
+
+    override fun ready() {
+        val end = System.nanoTime() + (if (live) patience else 60_000L) * 1_000_000L
+        for (k in asked) { val j = jobs[k] ?: continue; val left = end - System.nanoTime(); if (left <= 0) break; runCatching { j.get(left, TimeUnit.NANOSECONDS) } }
+        asked.clear(); take()
+    }
+
+    /** Loaded pictures become textures (GL thread). */
+    private fun take() {
+        for (k in done.keys.toList()) {
+            val b = done.remove(k)?.b ?: continue
+            if (!tex.containsKey(k)) { val id = MemoryLetters.newTexture(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0); tex[k] = Tex(id, b.width * b.height * 4); bytes += b.width * b.height * 4 }
+            synchronized(SPARE) { if (SPARE.size < 24 && b.isMutable) SPARE += b else b.recycle() }
+        }
+        val e = tex.entries.iterator()
+        while (bytes > budget && tex.size > 30 && e.hasNext()) { val (k, t) = e.next(); if (last[(k shr 32).toInt()] == k) continue; GLES20.glDeleteTextures(1, intArrayOf(t.id), 0); bytes -= t.bytes; e.remove() }
+    }
+
+    override fun picture(mem: Int, t: Float, big: Boolean, need: Float): Int {
+        val b = book(mem) ?: return 0; val k = keyFor(b, t, need)
+        tex[k]?.let { last[b.id] = k; return it.id }
+        // Not there in time: the last one of this memory stays a moment longer.
+        return last[b.id]?.let { tex[it]?.id } ?: 0
+    }
+
+    override fun aspect(mem: Int): Float = if (mem < -50) letters?.text(LINE - mem)?.aspect ?: 1f else book(mem)?.let { it.w.toFloat() / it.h } ?: 1.78f
+    override fun letters(line: Int): Int = letters?.texture(line) ?: 0
+    override fun pad(line: Int): Float = MemoryLetters.PAD
+
+    /** The cut-out, when somebody was found in the clip. */
+    val person: MemoriesStore.MatteBook? get() = (matteBook ?: rt?.matteFile?.let { MemoriesStore.matte(it) }?.also { matteBook = it })?.takeIf { it.cover > 0.004f }
+
+    /** Loads the cut-out for source time [us]. */
+    fun matteFor(us: Long) {
+        val b = person ?: return; val i = b.index(us); if (i == matteAt && matteTex != 0) return
+        val buf = matteBuf?.takeIf { it.capacity() == b.w * b.h } ?: ByteBuffer.allocateDirect(b.w * b.h).also { matteBuf = it }
+        b.read(i, buf); if (matteTex == 0) matteTex = MemoryLetters.newTexture() else { GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, matteTex) }
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1); GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, b.w, b.h, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf); GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4); matteAt = i
+    }
+    override fun matte(): Int = if (person == null) 0 else matteTex
+
+    fun release() {
+        closed = true; jobs.values.forEach { it.cancel(false) }; jobs.clear(); tex.values.forEach { GLES20.glDeleteTextures(1, intArrayOf(it.id), 0) }; tex.clear(); bytes = 0; done.clear()
+        if (matteTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(matteTex), 0); matteTex = 0 }; letters = null
+    }
+
+    companion object {
+        private val POOL = Executors.newFixedThreadPool(min(4, max(2, Runtime.getRuntime().availableProcessors() - 2))) { r -> Thread(r, "memories").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 } }
+        private val SPARE = ArrayList<Bitmap>()
+    }
+}

@@ -461,4 +461,6 @@ class ClipAnim(
     val maskTracks: List<Pair<MaskTrackLink, BoxTrack>> = emptyList(),
     /** Superpowers (loaded tracks), or null. */
     val powers: PowerRuntime? = null,
+    /** Memories around the person, or null. */
+    val memories: MemoriesRuntime? = null,
 )

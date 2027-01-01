@@ -61,6 +61,8 @@ data class VideoClip(
     val nest: String? = null,
     /** 3D camera move (photos). */
     val cam3d: Cam3D? = null,
+    /** Memories (photos and videos) around, behind or inside the person of this clip. */
+    val memories: com.cineforge.app.engine.Memories? = null,
     /** How the clip was before a template or shot changed it (Reset in Templates goes back to it). */
     val before: ClipBefore? = null,
 ) {
