@@ -5,6 +5,7 @@ import kotlin.math.max
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
@@ -238,6 +239,21 @@ class MemoriesTest {
             val f = try { TestKit.export(comp!!, "mem_4k", sec = 1500, stuckSec = 600) } finally { TestKit.main { vm.testRestorePreview() } }
             val i = com.cineforge.app.model.MediaProbe.probe(TestKit.ctx, Uri.fromFile(f)); check(i?.width == 3840 && i.height == 2160, "the file is ${i?.width}x${i?.height}, ${i?.durationMs} ms"); TestKit.show(TestKit.frame(Uri.fromFile(f), 400_000, 1280, 720), "mem_4k", 1000)
         } catch (e: Throwable) { check(false, "4K export: $e") }
+        done()
+    }
+
+    /** Somebody crossing a bright green room quickly: wherever the cut-out is late or early, green shows at the edge. Also in slow motion (new pictures in between) and as a 60p film. */
+    @Test
+    fun o_trace() {
+        TestKit.log("== Memories: the cut-out follows the person =="); open(TestKit.asset("green30.mp4")); TestKit.main { vm.addMemories(uris("coffee.jpg", "scene.png"), 3); vm.updateMemories { it.copy(back = 5, punch = 0f, many = 0f) } }
+        check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); ready()
+        for ((name, speed, smooth) in listOf(Triple("normal", 1f, true), Triple("slow", 0.3f, true), Triple("slow_plain", 0.3f, false))) {
+            TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.map { it.copy(speed = speed, smoothSlowMo = smooth) })) }; ready(); val f = export("trace_$name") ?: continue
+            val len = TestKit.durationMs(f); val n = 14; var all = 0f; var worst = 0f; val pics = ArrayList<Bitmap>()
+            for (k in 1..n) { val b = TestKit.frame(Uri.fromFile(f), len * 1000L * k / (n + 2), 640, 360); var g = 0; for (y in 0 until 345) for (x in 0 until 640) { val c = b.getPixel(x, y); val r = Color.red(c); val gr = Color.green(c); val bl = Color.blue(c); if (gr > 60 && gr > r * 1.4f && gr > bl * 1.4f) g++ }; all += g; worst = max(worst, g.toFloat()); if (k % 3 == 1) pics += b }
+            check(all / n < 60f && worst < 140f, "$name: green at the edge ${all / n} points a picture, at most $worst ($len ms)")
+            val s = Bitmap.createBitmap(1280, 720 + 360, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(s); pics.take(6).forEachIndexed { i, b -> c.drawBitmap(b, (i % 2 * 640).toFloat(), (i / 2 * 360).toFloat(), null) }; TestKit.show(s, "trace_$name", 1000)
+        }
         done()
     }
 }
