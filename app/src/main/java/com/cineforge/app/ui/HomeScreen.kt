@@ -147,7 +147,7 @@ fun HomeScreen(vm: EditorViewModel) {
                     }
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Text("Memories", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = White)
-                        Text("You in front, your photos and videos around you", fontSize = 11.sp, color = Muted, maxLines = 1)
+                        Text("Your photos and videos around you", fontSize = 11.sp, color = Muted, maxLines = 1)
                     }
                     GlyphIcon(Glyph.RIGHT, Modifier.size(16.dp), color = Muted)
                 }

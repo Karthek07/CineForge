@@ -37,9 +37,6 @@ data class Memories(
     val seed: Int = 1,
     /** New memories come on the beat of the music. */
     val beat: Boolean = false,
-    /** After a split both pieces go on with the same story: the stretch of the file (ms) it runs over, [runTo] 0 = the clip as it is. */
-    val runFrom: Long = 0L,
-    val runTo: Long = 0L,
 ) {
     val look get() = MemoryStyle.of(style)
     /** Something in this look needs the person cut out of the shot. */
@@ -233,7 +230,7 @@ class MemoryDirector(
         val hh = min(h, maxW / q.aspect); val w = hh * q.aspect
         if (t <= 0f || alpha <= 0f) return w
         // White letters get a soft shade behind them, dark ones a soft glow, so they're readable on anything.
-        out += MemSprite(MemSprite.NONE, 0f, x, y + hh * 0.05f, z, w, hh).apply { kind = MemSprite.TEXT; this.line = line; gain = if (grey > 0.5f) 0f else 1f; blur = hh * 0.3f; this.alpha = (if (grey > 0.5f) 0.5f else 0.85f) * alpha * smooth((t - 0.1f) / (len + step * q.count)) }
+        out += MemSprite(MemSprite.NONE, 0f, x, y + hh * 0.05f, z, w, hh).apply { kind = MemSprite.TEXT; this.line = line; gain = if (grey > 0.5f) 0f else 1f; blur = hh * 0.3f; this.alpha = (if (grey > 0.5f) 0.64f else 0.85f) * alpha * smooth((t - 0.1f) / (len + step * q.count)) }
         for (i in 0 until q.count) {
             val u0 = q.cells[i * 2]; val u1 = q.cells[i * 2 + 1]
             if (u1 - u0 < 1e-5f) continue

@@ -1215,7 +1215,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 canvasH = ch.toFloat(),
                 maskTracks = c.maskTracks.mapNotNull { l -> synchronized(trackCache) { trackCache[l.data] }?.let { l to it } },
                 powers = if (c.isImage) null else powerRuntime(c.powers),
-                memories = memoryRuntime(c, timing),
+                memories = memoryRuntime(p, c, timing),
             )
         }.toMap() + p.overlays.associate { o ->
             val c = o.clip
@@ -4453,14 +4453,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun cutKey(c: VideoClip) = "${c.uri}|${c.startMs}|${c.endMs}"
     private fun wantsCut(c: VideoClip) = c.memories?.needsCut == true && c.cam3d == null
 
-    private fun memoryRuntime(c: VideoClip, timing: ClipTiming): com.cineforge.app.engine.MemoriesRuntime? {
+    private fun memoryRuntime(p: Project, c: VideoClip, timing: ClipTiming): com.cineforge.app.engine.MemoriesRuntime? {
         val m = c.memories ?: return null; val store = com.cineforge.app.engine.MemoriesStore
         val items = m.items.filter { it.uri !in memoryBad }; if (items.isEmpty()) { memoryCache.remove(c.id); return null }
         val files = items.map { store.itemFile(ctx, it) }; val cut = if (wantsCut(c)) store.matteFor(ctx, c) else null
-        val sp = (if (c.isImage) 1f else c.speed).coerceAtLeast(0.01f); val len = timing.clipLengthUs / 1e6f
         // A piece of a split clip goes on with the story of the whole.
-        val split = m.runTo > m.runFrom; val a = if (split) minOf(m.runFrom, c.startMs) else c.startMs; val b = if (split) maxOf(m.runTo, c.endMs) else c.endMs
-        val from = if (split) (c.startMs - a) / 1000f / sp else 0f; val total = if (split) maxOf((b - a) / 1000f / sp, from + len) else len
+        val run = TimelineOps.memoryRun(p, c.id); val from = run.takeWhile { it.id != c.id }.sumOf { it.lengthMs } / 1000f; val total = maxOf(run.sumOf { it.lengthMs } / 1000f, from + timing.clipLengthUs / 1e6f)
         val zero = timing.clipStartUs / 1e6f - from
         val beats = if (m.beat) beatMarks.map { it / 1000f - zero }.filter { it > 0.05f && it < total }.toFloatArray() else FloatArray(0)
         val key = listOf(m, files, cut, from, total, beats.toList())
@@ -4541,7 +4539,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun styled(m: com.cineforge.app.engine.Memories?, style: Int): com.cineforge.app.engine.Memories {
         val s = com.cineforge.app.engine.MemoryStyle.of(style); val y = memoryYear()
         if (m == null) return com.cineforge.app.engine.Memories(style = style, line1 = s.line1, line2 = y, front = s.front)
-        return m.copy(style = style, front = s.front, line1 = if (m.line1 == m.look.line1) s.line1 else m.line1, runFrom = 0L, runTo = 0L)
+        return m.copy(style = style, front = s.front, line1 = if (m.line1 == m.look.line1) s.line1 else m.line1)
     }
 
     fun addMemories(uris: List<Uri>, style: Int) {
@@ -4554,7 +4552,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val p = still(filmId) ?: return@launch; val c = p.clips.firstOrNull { it.id == id } ?: return@launch
             val m = c.memories ?: styled(null, style); val max = com.cineforge.app.engine.Memories.MAX
             val items = (m.items + new).distinctBy { it.uri to it.startMs }.take(max); memoryBad.removeAll(items.map { it.uri }.toSet())
-            commit(p.mapClip(id) { it.copy(memories = m.copy(items = items)) }, rebuild = m.items.isEmpty()); project?.let { syncHolder(playable(it)) }; redraw()
+            val run = TimelineOps.memoryRun(p, id).map { it.id }.toSet()
+            commit(p.copy(clips = p.clips.map { if (it.id in run) it.copy(memories = m.copy(items = items)) else it }), rebuild = m.items.isEmpty()); project?.let { syncHolder(playable(it)) }; redraw()
             if (m.items.size + new.size > max) message = "$max memories are the most one clip can hold."
             else if (new.size < uris.size) message = "${uris.size - new.size} file${if (uris.size - new.size == 1) "" else "s"} couldn't be opened."
         }
@@ -4563,19 +4562,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun setMemoryStyle(style: Int) { updateMemories(undo = true) { styled(it, style) }; restartMemory() }
 
     /** Shows the new look from its start. */
-    private fun restartMemory() { val p = project ?: return; val at = p.startMsOf(memoryClip?.id ?: return) ?: return; seek(at); if (!going()) togglePlay() }
+    private fun restartMemory() { val p = project ?: return; val at = p.startMsOf(TimelineOps.memoryRun(p, memoryClip?.id ?: return).firstOrNull()?.id ?: return) ?: return; seek(at); if (!going()) togglePlay() }
 
     fun updateMemories(undo: Boolean = false, f: (com.cineforge.app.engine.Memories) -> com.cineforge.app.engine.Memories) {
         val p = project ?: return; val c = memoryClip ?: return; val m = c.memories ?: return
         val now = System.currentTimeMillis(); val push = undo || now - lastGradeUndoAt > 1500; lastGradeUndoAt = now
         val n = f(m); if (n == m) return
-        commit(p.mapClip(c.id) { it.copy(memories = n) }, rebuild = n.items.isEmpty() != m.items.isEmpty(), undoable = push); project?.let { syncHolder(playable(it)) }; redraw()
+        // All pieces of a split clip change together, so they stay one story.
+        val run = TimelineOps.memoryRun(p, c.id).map { it.id }.toSet()
+        commit(p.copy(clips = p.clips.map { if (it.id in run) it.copy(memories = n) else it }), rebuild = n.items.isEmpty() != m.items.isEmpty(), undoable = push); project?.let { syncHolder(playable(it)) }; redraw()
     }
 
     /** The sliders, background and words go back to how the style comes; pictures stay. */
-    fun resetMemories() = updateMemories(undo = true) { m -> styled(null, m.style).copy(items = m.items, seed = m.seed, runFrom = m.runFrom, runTo = m.runTo) }
+    fun resetMemories() = updateMemories(undo = true) { m -> styled(null, m.style).copy(items = m.items, seed = m.seed) }
 
-    fun removeMemories() { val p = project ?: return; val c = memoryClip ?: return; if (c.memories == null) return; commit(p.mapClip(c.id) { it.copy(memories = null) }) }
+    fun removeMemories() { val p = project ?: return; val c = memoryClip ?: return; if (c.memories == null) return; val run = TimelineOps.memoryRun(p, c.id).map { it.id }.toSet(); commit(p.copy(clips = p.clips.map { if (it.id in run) it.copy(memories = null) else it })) }
 
     /** Another moment of a video memory. */
     fun otherMoment(i: Int) = updateMemories(undo = true) { m ->

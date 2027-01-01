@@ -579,16 +579,22 @@ object TimelineOps {
 
     /** Main clip [id] split at source time [cut]; its detached sound too. Null when that leaves a piece too short. */
     fun splitMain(p: Project, id: String, cut: Long): Pair<Project, String>? {
-        val whole = p.clips.firstOrNull { it.id == id } ?: return null
-        if (cut - whole.startMs < 30 || whole.endMs - cut < 30) return null
-        // Memories go on over the cut as one story.
-        val c = whole.memories?.takeIf { it.runTo <= 0L }?.let { whole.copy(memories = it.copy(runFrom = whole.startMs, runTo = whole.endMs)) } ?: whole
+        val c = p.clips.firstOrNull { it.id == id } ?: return null
+        if (cut - c.startMs < 30 || c.endMs - cut < 30) return null
         val b = c.copy(id = newId(), startMs = cut)
         val audio = p.audio.flatMap { s ->
             if (s.link != id || cut <= s.startMs + 1 || cut >= s.endMs - 1) listOf(s)
             else listOf(s.copy(endMs = cut, fadeOutMs = 0L), s.copy(id = newId(), startMs = cut, fadeInMs = 0L, link = b.id))
         }
         return p.copy(clips = p.clips.flatMap { if (it.id == id) listOf(c.copy(endMs = cut), b) else listOf(it) }, audio = audio) to b.id
+    }
+
+    /** The pieces of a split clip that still follow each other and have the same memories: those tell one story over all of them. */
+    fun memoryRun(p: Project, id: String): List<VideoClip> {
+        val l = p.clips; val i = l.indexOfFirst { it.id == id }; if (i < 0) return emptyList()
+        fun joined(a: VideoClip, b: VideoClip) = a.memories != null && a.memories == b.memories && a.uri == b.uri && !a.isImage && kotlin.math.abs(a.endMs - b.startMs) <= 40
+        var from = i; var to = i; while (from > 0 && joined(l[from - 1], l[from])) from--; while (to < l.lastIndex && joined(l[to], l[to + 1])) to++
+        return l.subList(from, to + 1)
     }
 
     /** Takes the source stretches [cuts] (ms) out of main clip [id]; the film closes up over them, layers move along. */

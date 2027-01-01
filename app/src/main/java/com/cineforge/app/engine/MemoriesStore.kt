@@ -53,7 +53,7 @@ object MemoriesStore {
     /** Every picture is kept twice: large for when it fills the frame, small for the many little ones. */
     private const val LONG = 1280
     private const val SMALL = 480
-    private const val VERSION = 2
+    private const val VERSION = 3
 
     fun dir(ctx: Context) = File(ctx.filesDir, "memories").apply { mkdirs() }
     private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(9).joinToString("") { "%02x".format(it) }
@@ -85,13 +85,14 @@ object MemoriesStore {
             if (frames.isEmpty()) return false
             DataOutputStream(tmp.outputStream().buffered(1 shl 16)).use { o ->
                 val f = frames[0]; for (v in intArrayOf(MAGIC, f.w, f.h, f.sw, f.sh, frames.size)) o.writeInt(v)
+                o.writeFloat(if (frames.size < 2) FPS else ((frames.size - 1) * 1e6f / (frames.last().at - f.at).coerceAtLeast(1L)).coerceIn(1f, 60f))
                 frames.forEach { o.writeInt(it.data.size) }; frames.forEach { o.writeInt(it.small.size) }; frames.forEach { o.write(it.data) }; frames.forEach { o.write(it.small) }
             }
             tmp.renameTo(out)
         } catch (e: VideoFrames.Cancelled) { false } catch (e: Throwable) { CrashLog.error("memories-item", e); false } finally { tmp.delete() }
     }
 
-    private class Shot(val w: Int, val h: Int, val data: ByteArray, val sw: Int, val sh: Int, val small: ByteArray)
+    private class Shot(val at: Long, val w: Int, val h: Int, val data: ByteArray, val sw: Int, val sh: Int, val small: ByteArray)
     private fun side(w: Int, h: Int): Pair<Int, Int> { val k = min(1f, SMALL.toFloat() / max(w, h)); return (w * k).roundToInt().coerceAtLeast(2) to (h * k).roundToInt().coerceAtLeast(2) }
 
     private fun photo(ctx: Context, item: MemoryItem): Shot {
@@ -100,16 +101,16 @@ object MemoriesStore {
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE; d.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)); d.setOnPartialImageListener { true }
         }
         val m = Mat(); Utils.bitmapToMat(b, m); b.recycle(); val c = Mat(); Imgproc.cvtColor(m, c, Imgproc.COLOR_RGBA2BGR); m.release()
-        return shot(c, 92) ?: error("the photo couldn't be stored")
+        return shot(0L, c, 92) ?: error("the photo couldn't be stored")
     }
 
     /** [m] (BGR) in both sizes; gives [m] back. */
-    private fun shot(m: Mat, quality: Int): Shot? {
+    private fun shot(at: Long, m: Mat, quality: Int): Shot? {
         val q = MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, quality); val buf = MatOfByte(); val small = Mat(); val (sw, sh) = side(m.cols(), m.rows())
         try {
             if (!Imgcodecs.imencode(".jpg", m, buf, q)) return null
             val large = buf.toArray(); Imgproc.resize(m, small, Size(sw.toDouble(), sh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-            return if (Imgcodecs.imencode(".jpg", small, buf, q)) Shot(m.cols(), m.rows(), large, sw, sh, buf.toArray()) else null
+            return if (Imgcodecs.imencode(".jpg", small, buf, q)) Shot(at, m.cols(), m.rows(), large, sw, sh, buf.toArray()) else null
         } finally { q.release(); buf.release(); small.release(); m.release() }
     }
 
@@ -117,11 +118,30 @@ object MemoriesStore {
         val uri = Uri.parse(item.uri); val from = item.startMs * 1000L; val to = from + (SECONDS * 1_000_000).toLong(); val step = (1_000_000 / FPS).toLong()
         val colour = Colour.of(ctx, uri)
         // The frame nearest to every 1/24 s; a slower clip just has fewer pictures.
-        var next = from; val got = ArrayList<Pair<Long, Shot>>()
-        VideoFrames.decode(ctx, uri, from, to, LONG, color = true, isCancelled = stop, want = { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m ->
-            shot(colour.fix(m), 84)?.let { got += t to it }
-        }
-        return got.sortedBy { it.first }.map { it.second }
+        var next = from; val got = ArrayList<Shot>()
+        frames(ctx, uri, from, to, 2 * step, LONG, stop, { t -> if (t >= next - step / 3) { next = max(next + step, t + step / 2); true } else false }) { t, m, raw -> shot(t, if (raw) colour.fix(m) else m, 84)?.let { got += it } }
+        return got.sortedBy { it.at }
+    }
+
+    /**
+     * Pictures of a video for [each] (time, BGR, straight from the decoder or already in normal colours). When the phone's decoder
+     * breaks on a file, the phone's own thumbnail reader gives them instead, one every [slowStep].
+     */
+    private fun frames(ctx: Context, uri: Uri, from: Long, to: Long, slowStep: Long, long: Int, stop: () -> Boolean, want: (Long) -> Boolean, each: (Long, Mat, Boolean) -> Unit) {
+        var n = 0; var last = from - slowStep
+        try { VideoFrames.decode(ctx, uri, from, to, long, color = true, isCancelled = stop, want = want) { t, m -> n++; last = max(last, t); each(t, m, true) }; if (n > 0) return }
+        catch (e: VideoFrames.Cancelled) { throw e } catch (e: Exception) { CrashLog.log("memories", "the decoder gave up (${e.message}), reading it the slow way") }
+        val r = SafeRetriever()
+        try {
+            r.setDataSource(ctx, uri); val len = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.times(1000L) ?: to; var t = last + slowStep
+            while (t <= min(to, len - 1)) {
+                if (stop()) throw VideoFrames.Cancelled()
+                r.getScaledFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST, long, long)?.let { b0 ->
+                    val b = if (b0.config == Bitmap.Config.ARGB_8888) b0 else b0.copy(Bitmap.Config.ARGB_8888, false); val m = Mat(); Utils.bitmapToMat(b, m); val c = Mat(); Imgproc.cvtColor(m, c, Imgproc.COLOR_RGBA2BGR); m.release(); b.recycle(); each(t, c, false)
+                }
+                t += slowStep
+            }
+        } finally { runCatching { r.release() } }
     }
 
     private const val MAGIC = 0x414D4631
@@ -151,7 +171,7 @@ object MemoriesStore {
                     add(0L, b); b.recycle(); progress(1f)
                 } else {
                     val from = c.startMs * 1000L; val to = c.endMs * 1000L; var next = Long.MIN_VALUE
-                    VideoFrames.decode(ctx, Uri.parse(c.uri), from, to, 960, color = true, isCancelled = stop, want = { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + 33_000; true } else false }) { t, m ->
+                    frames(ctx, Uri.parse(c.uri), from, to, 33_333L, 960, stop, { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + 33_000; true } else false }) { t, m, _ ->
                         val rgba = Mat(); Imgproc.cvtColor(m, rgba, Imgproc.COLOR_BGR2RGBA); m.release()
                         val b = Bitmap.createBitmap(rgba.cols(), rgba.rows(), Bitmap.Config.ARGB_8888); Utils.matToBitmap(rgba, b); rgba.release()
                         add(t, b); b.recycle(); progress(((t - from).toFloat() / max(1L, to - from)).coerceIn(0f, 1f))
@@ -171,13 +191,13 @@ object MemoriesStore {
 
     /** The pictures of one memory, read one at a time from its file. */
     class FlipBook(f: File) {
-        val w: Int; val h: Int; private val sw: Int; private val sh: Int; val count: Int
+        val w: Int; val h: Int; private val sw: Int; private val sh: Int; val count: Int; private val fps: Float
         /** For the textures: every book has its own number. */
-        val id: Int = ids.incrementAndGet()
+        val number: Int = ids.incrementAndGet()
         private val at: LongArray; private val size: IntArray; private val ch = RandomAccessFile(f, "r").channel
         init {
-            DataInputStream(f.inputStream().buffered()).use { i -> check(i.readInt() == MAGIC); w = i.readInt(); h = i.readInt(); sw = i.readInt(); sh = i.readInt(); count = i.readInt(); check(count in 1..2000 && w in 1..9000 && h in 1..9000); size = IntArray(count * 2) { i.readInt() } }
-            at = LongArray(count * 2); var p = 24L + 8L * count; for (k in size.indices) { at[k] = p; p += size[k] }; check(f.length() >= p) { "cut short" }
+            DataInputStream(f.inputStream().buffered()).use { i -> check(i.readInt() == MAGIC); w = i.readInt(); h = i.readInt(); sw = i.readInt(); sh = i.readInt(); count = i.readInt(); fps = i.readFloat(); check(count in 1..2000 && w in 1..9000 && h in 1..9000); size = IntArray(count * 2) { i.readInt() } }
+            at = LongArray(count * 2); var p = 28L + 8L * count; for (k in size.indices) { at[k] = p; p += size[k] }; check(f.length() >= p) { "cut short" }
         }
         /** Sizes it can be had in: 0 = half the small one … 3 = the large one. The smallest that is at least [height] high. */
         fun level(height: Float): Int = if (sh / 2 >= height) 0 else if (sh >= height || sh >= h) 1 else if (h / 2 >= height) 2 else 3
@@ -185,7 +205,7 @@ object MemoriesStore {
         fun height(level: Int) = when (level) { 0 -> sh / 2; 1 -> sh; 2 -> h / 2; else -> h }
         fun bytes(frame: Int, level: Int): ByteArray { val i = if (level < 2) count + frame else frame; val b = ByteBuffer.allocate(size[i]); var p = at[i]; while (b.hasRemaining()) { val n = ch.read(b, p); if (n < 0) break; p += n }; return b.array() }
         /** There and back again. */
-        fun index(t: Float): Int { if (count < 2) return 0; val p = 2 * count - 2; var i = (t * FPS).roundToInt() % p; if (i < 0) i += p; return if (i >= count) p - i else i }
+        fun index(t: Float): Int { if (count < 2) return 0; val p = 2 * count - 2; var i = (t * fps).roundToInt() % p; if (i < 0) i += p; return if (i >= count) p - i else i }
         protected fun finalize() { runCatching { ch.close() } }
         private companion object { val ids = AtomicInteger() }
     }
@@ -329,7 +349,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     private var matteTex = 0; private var matteAt = -1; private var matteBuf: ByteBuffer? = null; private var matteBook: MemoriesStore.MatteBook? = null
 
     private fun book(mem: Int) = rt?.files?.getOrNull(mem)?.let { MemoriesStore.book(it) }
-    private fun keyFor(b: MemoriesStore.FlipBook, t: Float, need: Float) = (b.id.toLong() shl 32) or (b.index(t).toLong() shl 8) or b.level(need * (if (live) 0.8f else 1f)).toLong()
+    private fun keyFor(b: MemoriesStore.FlipBook, t: Float, need: Float) = (b.number.toLong() shl 32) or (b.index(t).toLong() shl 8) or b.level(need * (if (live) 0.8f else 1f)).toLong()
 
     override fun want(mem: Int, t: Float, big: Boolean, need: Float) {
         val b = book(mem) ?: return; val k = keyFor(b, t, need)
@@ -370,9 +390,9 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
 
     override fun picture(mem: Int, t: Float, big: Boolean, need: Float): Int {
         val b = book(mem) ?: return 0; val k = keyFor(b, t, need)
-        tex[k]?.let { last[b.id] = k; return it.id }
+        tex[k]?.let { last[b.number] = k; return it.id }
         // Not there in time: the last one of this memory stays a moment longer.
-        return last[b.id]?.let { tex[it]?.id } ?: 0
+        return last[b.number]?.let { tex[it]?.id } ?: 0
     }
 
     override fun aspect(mem: Int): Float = if (mem < -50) letters?.text(LINE - mem)?.aspect ?: 1f else book(mem)?.let { it.w.toFloat() / it.h } ?: 1.78f
