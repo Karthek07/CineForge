@@ -868,3 +868,5 @@ The owner sent a reel (silhouette before a sunset, small clips of memories aroun
 
 ## v9.15.1 (versionCode 129): Memories without words
 The owner: "i didnt ask for the year 2026. just the photos or videos thats it." All words are gone from Memories: title lines, "++ rec", handwriting, the Words button and the fonts. **Don't add words, years or titles to a style unless he asks.** The style "Big year" is gone too (11 styles left; `MemoryStyle.id` is what films save, 9 stays empty and opens as Memory wall). Small clips of the Memory wall keep off the face (`MemoryDirector.place` reads the head from the cut-out); Floating behind has more and larger pictures.
+
+Sharper in the same version: "are these high quality?" Memory videos are now kept in Full HD (`LONG` 1920; 1280 when less than 4 GB is free), photos up to 3200 px (`PHOTO`); before 1280 / 2048. Texture budget 150 MB live / 300 MB export, spare pictures are limited by size. VERSION 5 (older files are swept). Tests m7 + m8 passed on the emulator (one export ended with DECODER_INIT_FAILED in the emulator's own decoder, "Failed to find ColorBuffer"; the same style exported fine in the other runs).
