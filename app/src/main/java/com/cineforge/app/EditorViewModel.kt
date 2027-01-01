@@ -4458,9 +4458,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val run = TimelineOps.memoryRun(p, c.id); val from = run.takeWhile { it.id != c.id }.sumOf { it.lengthMs } / 1000f; val total = maxOf(run.sumOf { it.lengthMs } / 1000f, from + timing.clipLengthUs / 1e6f)
         val zero = timing.clipStartUs / 1e6f - from
         val beats = if (m.beat) beatMarks.map { it / 1000f - zero }.filter { it > 0.05f && it < total }.toFloatArray() else FloatArray(0)
-        val key = listOf(m, files, cut, from, total, beats.toList())
+        // Frozen in another piece of a split clip: every piece shows that one still.
+        var stillUs = -1L; var stillCut: java.io.File? = null
+        if (m.freeze != 0 && run.size > 1) { var s = 0f; val at = (m.freezeAt * total).coerceAtMost(total - 0.05f); for (k in run) { val l = k.lengthMs / 1000f; if (at < s + l || k.id == run.last().id) { if (k.id != c.id) { stillUs = k.startMs * 1000L + ((at - s).coerceIn(0f, l) * 1e6f * k.speed).toLong(); stillCut = if (wantsCut(k)) store.matteFor(ctx, k) else null }; break }; s += l } }
+        val key = listOf(m, files, cut, from, total, beats.toList(), stillUs, stillCut)
         memoryCache[c.id]?.let { if (it.first == key) return it.second }
-        return com.cineforge.app.engine.MemoriesRuntime(m, files, cut, from, total, beats).also { memoryCache[c.id] = key to it }
+        return com.cineforge.app.engine.MemoriesRuntime(m, files, cut, from, total, beats, if (c.isImage) "" else c.uri, c.fps, stillUs, stillCut).also { memoryCache[c.id] = key to it }
     }
 
     /** What still has to be made: a memory's pictures, or (null) the cut-out of the person. */
@@ -4590,6 +4593,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** New memories come on the beat of the music, as soon as the beat is known. */
+    /** Where the playhead is in the whole run of the memories (0..1), for "freeze here". */
+    fun memoryMoment(): Float {
+        val p = project ?: return 0f; val c = memoryClip ?: return 0f; val run = TimelineOps.memoryRun(p, c.id); val first = p.clips.indexOfFirst { it.id == run.firstOrNull()?.id }; if (first < 0) return 0f
+        return ((positionMs - p.clipStartMs(first)).toFloat() / run.sumOf { it.lengthMs }.coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
+    fun memorySeconds(): Float { val p = project ?: return 0f; val c = memoryClip ?: return 0f; return TimelineOps.memoryRun(p, c.id).sumOf { it.lengthMs } / 1000f }
+
     fun toggleMemoryBeat() {
         val p = project ?: return; val m = memoryClip?.memories ?: return
         if (m.beat) { updateMemories(undo = true) { it.copy(beat = false) }; return }

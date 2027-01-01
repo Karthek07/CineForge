@@ -40,6 +40,9 @@ data class Memories(
     val focus: Int = 0,
     val soft: Float = 0.5f,
     val pull: Float = 0.5f,
+    /** The person stands still while the memories go on: 0 = moves, 1 = from the moment [freezeAt] (share of the whole run), 2 = all the time, in the pose of that moment. */
+    val freeze: Int = 0,
+    val freezeAt: Float = 0.3f,
 ) {
     val look get() = MemoryStyle.of(style)
     /** Something in this look needs the person cut out of the shot. */
@@ -48,6 +51,7 @@ data class Memories(
     companion object {
         val BACKS = listOf("Style's own", "My video", "Sunset", "Night", "Black & white", "Dark", "White")
         const val MAX = 40
+        val FREEZE = listOf("I move", "I freeze", "Still all the time")
         val FOCUS = listOf("All sharp", "On you", "On memories", "Moving")
     }
 }

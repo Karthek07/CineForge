@@ -221,6 +221,13 @@ fun MemoriesPanel(vm: EditorViewModel) {
             if (m.focus != 0) { Spacer(Modifier.height(8.dp)); s("Softness", m.soft, 0.5f) { a, v -> a.copy(soft = v) } }
             if (m.focus == 3) s("How fast it changes", m.pull, 0.5f) { a, v -> a.copy(pull = v) }
         }
+        if (!c.isImage) {
+            Name("Freeze")
+            SwipeRow { Memories.FREEZE.forEachIndexed { i, n -> Pill(n, m.freeze == i) { vm.updateMemories(undo = true) { it.copy(freeze = i) } } }
+                if (m.freeze != 0) Pill("At the playhead", false) { val x = vm.memoryMoment(); vm.updateMemories(undo = true) { it.copy(freezeAt = x) } } }
+            if (m.freeze != 0) { Spacer(Modifier.height(8.dp)); ValueSlider(if (m.freeze == 1) "Freezes at" else "Pose from", "%.1f s".format(m.freezeAt * vm.memorySeconds()), m.freezeAt, 0f..1f, default = 0.3f) { x -> vm.updateMemories { it.copy(freezeAt = x) } } }
+            Small("Your memories keep playing while you stand still.")
+        }
         Spacer(Modifier.height(8.dp))
         s("How many", m.many, 0.6f) { a, v -> a.copy(many = v) }
         s("Size", m.size, 0.5f) { a, v -> a.copy(size = v) }

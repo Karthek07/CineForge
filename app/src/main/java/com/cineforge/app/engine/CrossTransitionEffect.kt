@@ -48,7 +48,7 @@ fun crossEase(p: Float, easing: Int): Float {
     }
 }
 
-private class CrossTransitionProgram(
+internal class CrossTransitionProgram(
     private val context: Context,
     private val useHdr: Boolean,
     private val plan: CrossPlan,

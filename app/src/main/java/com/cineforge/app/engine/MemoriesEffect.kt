@@ -50,7 +50,7 @@ private class MemoriesProgram(ctx: Context, hdr: Boolean, private val holder: Pa
 
 /** Draws clip [clipId] with its memories into the frame that is bound. Made and used on the GL thread. */
 /** [deep]: 16 bits a colour on the way, also in a standard film (exports), so nothing is lost between the steps. */
-class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, private val holder: ParamsHolder, private val clipId: String, deep: Boolean = false) {
+class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, private val holder: ParamsHolder, private val clipId: String, private val deep: Boolean = false) {
     private val gl = MemoryGl { w, h -> GlUtil.createTexture(w, h, hdr || deep) }
     private var w = 1; private var h = 1
     private var rt: MemoriesRuntime? = null; private var player: MemoryPlayer? = null
@@ -72,11 +72,29 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         val m = map(us, a); val person = p.person; val key = "$w $h ${person != null}"
         if (director == null || directorFor != key) { directorFor = key; val at = place(person, m); director = MemoryDirector(now.m, now.files.size, w.toFloat() / h, now.totalS, person != null, now.beats, at[0], at[1], at[2], at[3]) }
         val d = director ?: return false; val t = now.fromS + (us - a.timing.clipStartUs).coerceAtLeast(0L) / 1e6f
-        if (person != null) p.matteFor(if (srcUs >= 0L) srcUs else a.timing.sourceUs(us))
-        gl.draw(d.at(t), p, inputTexId, w, h, m, hdr, holder.hdrWhite)
+        val own = if (srcUs >= 0L) srcUs else a.timing.sourceUs(us); val still = frozen(now, a, p, inputTexId, us, t, own, m, jumped)
+        if (person != null) if (still != null) p.matteFor(still.srcUs, now.stillMatte) else p.matteFor(own)
+        gl.draw(d.at(t), p, still?.tex ?: inputTexId, w, h, still?.map ?: m, hdr, holder.hdrWhite); lastT = t
         if (holder.realtime) for (ahead in AHEAD) gl.announce(d.at(t + ahead), p, w, h)
         val e = GLES20.glGetError(); if (e != GLES20.GL_NO_ERROR) CrashLog.log("memories", "GL error $e in style ${now.m.style}")
         return true
+    }
+
+    private var shot: FreezeShot? = null; private var lastT = -1f
+    /** The still to draw instead of the video, or null while the person moves. */
+    private fun frozen(now: MemoriesRuntime, a: ClipAnim, p: MemoryPlayer, input: Int, us: Long, t: Float, own: Long, m: FloatArray, jumped: Boolean): FreezeShot? {
+        if (now.m.freeze == 0 || now.uri.isEmpty()) return null
+        val at = (now.m.freezeAt.coerceIn(0f, 1f) * now.totalS).coerceAtMost(now.totalS - 0.05f); val from = a.timing.clipStartUs
+        val film = (from + ((at - now.fromS) * 1e6f).toLong()).coerceIn(from, from + a.timing.clipLengthUs - 20_000L); val f = shot ?: FreezeShot(ctx, hdr, deep, holder, clipId).also { shot = it }
+        val key = "$film ${now.stillUs} $w $h ${now.uri} ${holder.transformAt(clipId, film)}"; val whole = now.m.freeze == 2; val other = now.stillUs >= 0L; val on = whole || if (other) at < now.fromS else us >= film
+        if (f.key != key) {
+            // Playing into it: the very picture that is here now stays. Otherwise it comes from the file, ahead of time so nothing waits at the moment itself.
+            if (!whole && !other && us >= film && us - film < 60_000L && (!jumped || us - film < 9_000L)) f.keep(key, input, w, h, own, m)
+            else if (on) {
+                val book = now.stillMatte?.let { MemoriesStore.matte(it) } ?: p.person; val src = (if (other) now.stillUs else a.timing.sourceUs(film)).let { s -> book?.moment(s) ?: s }; f.read(key, now.uri, now.fps, src, film, w, h, map(film, a))
+            }
+        }
+        return if (f.key == key && on) f else null
     }
 
     /** Film frame (0..1, y down) → the clip's own picture (0..1, y down) at this moment: framing, keyframes and stabilising included. */
@@ -97,7 +115,7 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         return MemoryDirector.place(c, gw, gh)
     }
 
-    fun release() { runCatching { player?.release() }; player = null; rt = null; director = null; runCatching { gl.release() } }
+    fun release() { runCatching { player?.release() }; runCatching { shot?.release() }; shot = null; player = null; rt = null; director = null; runCatching { gl.release() } }
 
     private companion object { val AHEAD = floatArrayOf(0.05f, 0.1f, 0.16f) }
 }

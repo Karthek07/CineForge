@@ -396,6 +396,13 @@ internal object OverlaySources {
         return src
     }
 
+    /** Closes one again that isn't needed any more (its decoder is free for others). */
+    @Synchronized
+    fun close(id: String) {
+        val ctx = owner(); val it = map.entries.iterator()
+        while (it.hasNext()) { val e = it.next(); if (e.key.startsWith("$ctx|$id|")) { e.value.release(true); it.remove() } }
+    }
+
     @Synchronized
     fun releaseContext() {
         val ctx = owner()

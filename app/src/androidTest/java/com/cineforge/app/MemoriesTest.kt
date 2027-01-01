@@ -245,8 +245,8 @@ class MemoriesTest {
     /** Somebody crossing a bright green room quickly: wherever the cut-out is late or early, green shows at the edge. Also in slow motion (new pictures in between) and as a 60p film. */
     @Test
     fun o_trace() {
-        TestKit.log("== Memories: the cut-out follows the person =="); open(TestKit.asset("green30.mp4")); TestKit.main { vm.addMemories(uris("coffee.jpg", "scene.png"), 3); vm.updateMemories { it.copy(back = 5, punch = 0f, many = 0f) } }
-        check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); ready()
+        TestKit.log("== Memories: the cut-out follows the person =="); open(TestKit.asset("green30.mp4")); TestKit.main { vm.addMemories(uris("coffee.jpg"), 3) }
+        check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); TestKit.main { vm.updateMemories { it.copy(back = 5, punch = 0f, many = 0f) } }; ready()
         for ((name, speed, smooth) in listOf(Triple("normal", 1f, true), Triple("slow", 0.3f, true), Triple("slow_plain", 0.3f, false))) {
             TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.map { it.copy(speed = speed, smoothSlowMo = smooth) })) }; ready(); val f = export("trace_$name") ?: continue
             val len = TestKit.durationMs(f); val n = 14; var all = 0f; var worst = 0f; val pics = ArrayList<Bitmap>()
@@ -254,6 +254,26 @@ class MemoriesTest {
             check(all / n < 60f && worst < 140f, "$name: green at the edge ${all / n} points a picture, at most $worst ($len ms)")
             val s = Bitmap.createBitmap(1280, 720 + 360, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(s); pics.take(6).forEachIndexed { i, b -> c.drawBitmap(b, (i % 2 * 640).toFloat(), (i / 2 * 360).toFloat(), null) }; TestKit.show(s, "trace_$name", 1000)
         }
+        done()
+    }
+
+    /** The person stands still from a moment on (or all the time) while everything else goes on; also in a split clip, and in the preview after a jump. */
+    @Test
+    fun p_freeze() {
+        TestKit.log("== Memories: freeze =="); open(TestKit.asset("green30.mp4")); TestKit.main { vm.addMemories(uris("coffee.jpg", "take1.mp4"), 3) }
+        check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); TestKit.main { vm.updateMemories { it.copy(back = 5, punch = 0f, many = 0f, freeze = 1, freezeAt = 0.4f) } }; ready()
+        /** Where the face is (its skin), in points of 640. */
+        fun face(b: Bitmap): Float { var n = 0; var x0 = 0L; for (y in 120 until 300 step 2) for (x in 0 until 640 step 2) { val c = b.getPixel(x, y); val r = Color.red(c); val g = Color.green(c); val bl = Color.blue(c); if (r > 130 && r > g + 18 && r < g + 75 && g > bl && bl > 70) { n++; x0 += x } }; return if (n < 60) -1f else x0.toFloat() / n }
+        fun at(f: File) = listOf(100L, 400L, 700L, 1000L, 1400L).map { face(TestKit.frame(Uri.fromFile(f), it * 1000, 640, 360)) }
+        export("freeze1")?.let { f -> val a = at(f); strip(f, "freeze1", listOf(100, 400, 700, 1000, 1400)); check(a[1] - a[0] > 40 && a[2] - a[1] > 15 && kotlin.math.abs(a[3] - a[2]) < 3 && kotlin.math.abs(a[4] - a[2]) < 3, "moves, then stands still: $a") }
+        TestKit.main { vm.updateMemories { it.copy(freeze = 2, freezeAt = 0.7f) } }; ready(); var whole = -1f
+        export("freeze2")?.let { f -> val a = at(f); whole = a[0]; strip(f, "freeze2", listOf(100, 400, 700, 1000, 1400)); check(a.max() - a.min() < 3 && a[0] > 250, "still all the time: $a") }
+        // Split in two: both pieces show the same still.
+        TestKit.main { vm.seekTo(700); vm.splitAtPlayhead() }; check(TestKit.waitFor(20) { vm.project!!.clips.size == 2 }, "split"); ready()
+        export("freeze3")?.let { f -> val a = at(f); strip(f, "freeze3", listOf(100, 400, 700, 1000, 1400)); check(a.max() - a.min() < 3 && kotlin.math.abs(a[0] - whole) < 3, "the same in both pieces: $a") }
+        TestKit.main { vm.undo(); vm.updateMemories { it.copy(freeze = 1, freezeAt = 0.3f) } }; ready(); TestKit.main { vm.seekTo(1300) }; SystemClock.sleep(2500); val errors = CrashLog.snapshot().lines().filter { it.contains("still:") }; check(errors.isEmpty(), "the preview has its still after a jump $errors")
+        // Focus goes together with it.
+        TestKit.main { vm.updateMemories { it.copy(focus = 3, pull = 1f) } }; ready(); export("freeze4")?.let { f -> strip(f, "freeze4", listOf(100, 400, 700, 1000, 1400)) }
         done()
     }
 }

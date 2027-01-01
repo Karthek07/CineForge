@@ -275,6 +275,8 @@ object MemoriesStore {
             val b = ByteBuffer.allocate(4 + flowW * flowH * 2); var p = flowAt + i * b.capacity().toLong(); while (b.hasRemaining()) { val n = ch.read(b, p); if (n < 0) break; p += n }
             b.flip(); val s = b.float; into.clear(); into.put(b); into.flip(); return s
         }
+        /** The time of the stored picture nearest to [us]. */
+        fun moment(us: Long): Long = pts[index(us)]
         /** The cut-out before [us] and how far it is to the next one (0 when there's nothing to go between). */
         fun between(us: Long): Pair<Int, Float> {
             val k = java.util.Arrays.binarySearch(pts, us); if (k >= 0) return k to 0f; val j = -k - 1; if (j <= 0) return 0 to 0f; if (j >= count) return count - 1 to 0f
@@ -352,8 +354,11 @@ class MemoriesRuntime(
     val fromS: Float, val totalS: Float,
     /** Beats inside the run (seconds). */
     val beats: FloatArray,
-) {
-}
+    /** The clip itself, for the still when the person freezes ("" = a photo, which stands still anyway). */
+    val uri: String = "", val fps: Float = 30f,
+    /** When the clip was split and the freeze falls into another piece: that moment of the file, and that piece's cut-outs. */
+    val stillUs: Long = -1L, val stillMatte: File? = null,
+)
 
 /** Textures for the pictures. */
 private object MemTex {
@@ -452,8 +457,8 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     private fun dropCuts() { if (cuts.isNotEmpty()) GLES20.glDeleteTextures(cuts.size, cuts.values.toIntArray(), 0); cuts.clear(); flowOf = -1; mix = null; matteTex = 0 }
 
     /** Loads the cut-out for source time [us]; between two pictures (slow motion, a film with another speed) both, and the way between them. */
-    fun matteFor(us: Long) {
-        val b = person ?: return; if (cutsOf !== b) { dropCuts(); cutsOf = b }
+    fun matteFor(us: Long, from: File? = null) {
+        val b = from?.let { MemoriesStore.matte(it) } ?: person ?: return; if (cutsOf !== b) { dropCuts(); cutsOf = b }
         val (i, f) = b.between(us); matteTex = cutOut(b, i); mix = null; if (f <= 0f || i + 1 >= b.count) return
         val next = cutOut(b, i + 1); matteTex = cutOut(b, i)
         if (flowOf != i) {
