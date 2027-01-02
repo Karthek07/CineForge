@@ -80,6 +80,7 @@ import kotlin.math.sin
  */
 private class Sketch(style: MemoryStyle) {
     val dur = 7f
+    private val flight = style == MemoryStyle.EYE
     private val director = MemoryDirector(Memories(style = style.id, front = style.front, seed = 3), 9, 16f / 9f, dur, true, FloatArray(0), 0.76f, 0.43f, 0.2f, 0.14f)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val m = Matrix(); private val path = android.graphics.Path(); private val src = FloatArray(8); private val dst = FloatArray(8)
     private fun grey(v: Float, a: Float = 1f): Int { val g = (v.coerceIn(0f, 1f) * 255).toInt(); return android.graphics.Color.argb((a.coerceIn(0f, 1f) * 255).toInt(), g, g, g) }
@@ -132,7 +133,21 @@ private class Sketch(style: MemoryStyle) {
         c.drawPath(path, p)
     }
 
+    /** A face, an eye, its iris with the fibres, and the photo in the pupil that fills the card. */
+    private fun eye(c: android.graphics.Canvas, w: Float, h: Float, t: Float) {
+        val q = (t % dur) / dur; val x = if (q < 0.55f) (q / 0.55f) else if (q < 0.8f) 1f else 1f - (q - 0.8f) / 0.2f; val e = x * x * (3f - 2f * x); val k = Math.pow(150.0, e.toDouble()).toFloat(); val r = h * 0.016f * k; val cx = w * (0.47f + 0.03f * min(1f, e * 3f)); val cy = h * (0.41f + 0.09f * min(1f, e * 3f))
+        c.drawColor(grey(0.16f)); c.save(); c.clipRect(0f, 0f, w, h); p.style = Paint.Style.FILL
+        fun lid(mx: Float, s: Float, color: Int) { path.rewind(); path.moveTo(mx - 2.5f * s, cy + 0.25f * s); path.quadTo(mx, cy - 2.1f * s, mx + 2.5f * s, cy + 0.1f * s); path.quadTo(mx, cy + 1.9f * s, mx - 2.5f * s, cy + 0.25f * s); path.close(); p.color = color; c.drawPath(path, p) }
+        if (k < 40f) { val f = h * 0.3f * k; p.color = grey(0.62f); c.drawOval(cx - f * 0.56f, cy - f * 0.62f, cx + f * 0.8f, cy + f * 1.02f, p); p.color = grey(0.3f); c.drawOval(cx - f * 0.08f, cy + f * 0.62f, cx + f * 0.32f, cy + f * 0.68f, p); val other = cx + 15f * r; lid(other, r, grey(0.92f)); p.color = grey(0.25f); c.drawCircle(other, cy, r, p) }
+        lid(cx, r, grey(0.93f)); c.save(); if (r < h * 1.2f) c.clipPath(path); p.color = grey(0.30f); c.drawCircle(cx, cy, r, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = max(0.6f, r * 0.018f); if (r > h * 0.06f) for (i in 0 until 54) { val a = i * 0.11636f; val o = 0.72f + 0.2f * tones[i % 9]; p.color = grey(0.35f + 0.6f * tones[(i * 5) % 9]); c.drawLine(cx + cos(a) * r * 0.4f, cy + sin(a) * r * 0.4f, cx + cos(a + 0.03f) * r * o, cy + sin(a + 0.03f) * r * o, p) }
+        p.style = Paint.Style.FILL; val hole = r * 0.42f; p.color = grey(0.02f); c.drawCircle(cx, cy, hole, p)
+        if (hole > h * 0.05f) { path.rewind(); path.addCircle(cx, cy, hole, android.graphics.Path.Direction.CW); c.clipPath(path); val z = min(1f, hole * 2f / h); photo(c, if (q < 0.66f) 0 else 4, cx - w * z / 2f, cy - h * z / 2f, cx + w * z / 2f, cy + h * z / 2f, 1f) }
+        c.restore(); c.restore()
+    }
+
     fun draw(c: android.graphics.Canvas, w: Float, h: Float, t: Float) {
+        if (flight) { eye(c, w, h, t); return }
         val s = director.at(t); c.save(); c.clipRect(0f, 0f, w, h); val z = s.zoom.coerceIn(0.5f, 3f); c.scale(z, z, w / 2f, h / 2f); c.translate(s.dx * h, s.dy * h)
         val light = s.bg == MemScene.SUNSET || s.bg == MemScene.WHITE; val me = w * 0.43f
         p.style = Paint.Style.FILL
@@ -189,7 +204,7 @@ fun MemoriesPanel(vm: EditorViewModel) {
             Pill(if (m == null) "Choose photos & videos" else "Add more", m == null) { vm.pickMemories = m?.style ?: first }
             if (m != null) {
                 Pill("Shuffle", false) { vm.updateMemories(undo = true) { it.copy(seed = it.seed % 997 + 1) } }
-                if (!m.look.needsPerson) Pill("Me in front", m.front) { vm.updateMemories(undo = true) { it.copy(front = !it.front) } }
+                if (!m.look.needsPerson && m.look != MemoryStyle.EYE) Pill("Me in front", m.front) { vm.updateMemories(undo = true) { it.copy(front = !it.front) } }
                 if (vm.memoryOffShape(c)) { val full = c.transform.scale > 1.05f || c.transform.y != 0f; Pill("Fill the frame", full) { vm.setMemoryFill(!full) } }
                 Pill("On the beat", m.beat) { vm.toggleMemoryBeat() }
             }
@@ -200,7 +215,7 @@ fun MemoriesPanel(vm: EditorViewModel) {
         val row = rememberScrollState(); val px = with(androidx.compose.ui.platform.LocalDensity.current) { 148.dp.toPx() }
         LaunchedEffect(now) { row.animateScrollTo(((now.ordinal - 0.7f) * px).roundToInt().coerceAtLeast(0)) }
         Row(Modifier.horizontalScroll(row).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { MemoryStyle.entries.forEach { s -> StyleCard(s, now == s, Modifier.width(140.dp)) { if (m == null) first = s.id else if (m.look != s) vm.setMemoryStyle(s.id) } } }
-        Small(vm.memoryBusy ?: now.about + ".", 8)
+        Small(vm.memoryBusy ?: (if (m?.look == MemoryStyle.EYE) vm.eyeNote(c) else null) ?: now.about + ".", 8)
         if (m == null) { Small("Pick a style, then your photos and videos. This clip is you; they play around you."); return@Column }
         Name("Your memories · ${m.items.size}")
         SwipeRow { m.items.forEachIndexed { i, it -> MemoryThumb(it, vm.memoryTick, sel == i) { sel = if (sel == i) -1 else i } } }
@@ -213,8 +228,17 @@ fun MemoriesPanel(vm: EditorViewModel) {
                 Pill("Remove", false) { vm.dropMemory(sel); sel = -1 }
             }
         }
-        Name("Behind you")
-        SwipeRow { Memories.BACKS.forEachIndexed { i, n -> Pill(n, m.back == i) { vm.updateMemories(undo = true) { it.copy(back = i) } } } }
+        val fly = m.look == MemoryStyle.EYE
+        if (fly) {
+            Name("The eye")
+            SwipeRow { Memories.EYES.forEachIndexed { i, n -> Pill(n, m.eye == i) { vm.updateMemories(undo = true) { it.copy(eye = i) } } }
+                Pill("Fly in at the playhead", false) { val x = vm.memoryMoment(); vm.updateMemories(undo = true) { it.copy(eyeAt = x) } }
+                if (m.eyeAt >= 0f) Pill("Soon after the start", false) { vm.updateMemories(undo = true) { it.copy(eyeAt = -1f) } } }
+            Small("Left and right as you see them in the picture.")
+        } else {
+            Name("Behind you")
+            SwipeRow { Memories.BACKS.forEachIndexed { i, n -> Pill(n, m.back == i) { vm.updateMemories(undo = true) { it.copy(back = i) } } } }
+        }
         @Composable fun s(label: String, v: Float, d: Float, set: (Memories, Float) -> Memories) = ValueSlider(label, "${(v * 100).roundToInt()}", v, 0f..1f, default = d) { x -> vm.updateMemories { set(it, x) } }
         if (m.needsCut && m.look != MemoryStyle.INSIDE && m.look != MemoryStyle.POLAROID) {
             Name("Focus")
@@ -230,9 +254,9 @@ fun MemoriesPanel(vm: EditorViewModel) {
             Small("Your memories keep playing while you stand still.")
         }
         Spacer(Modifier.height(8.dp))
-        s("How many", m.many, 0.6f) { a, v -> a.copy(many = v) }
-        s("Size", m.size, 0.5f) { a, v -> a.copy(size = v) }
-        s("Speed", m.speed, 0.5f) { a, v -> a.copy(speed = v) }
+        s(if (fly) "Time for each memory" else "How many", m.many, 0.6f) { a, v -> a.copy(many = v) }
+        if (!fly) s("Size", m.size, 0.5f) { a, v -> a.copy(size = v) }
+        s(if (fly) "Speed of the flight" else "Speed", m.speed, 0.5f) { a, v -> a.copy(speed = v) }
         s("Punch", m.punch, 0.6f) { a, v -> a.copy(punch = v) }
         Small("Punch is how strong the flashes, shakes and film dust are.")
     }

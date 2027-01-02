@@ -29,6 +29,8 @@ interface MemPictures {
     fun matteWidth(): Int = 0
     /** When the film shows a moment between two stored cut-outs. */
     fun between(): MatteMix? = null
+    /** The still an eye is flown into. */
+    fun eye(shot: EyeShot): EyeTex? = null
 }
 
 /**
@@ -36,7 +38,7 @@ interface MemPictures {
  * tests and previews. Everything happens in display colours; HDR frames are converted on the way in and out.
  */
 class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
-    private class Prog(vs: String, fs: String) {
+    internal class Prog(vs: String, fs: String) {
         val id: Int = GLES20.glCreateProgram()
         private val loc = HashMap<String, Int>()
         init {
@@ -60,15 +62,15 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         fun f(n: String, a: Float, b: Float, c: Float, d: Float) { val l = at(n); if (l >= 0) GLES20.glUniform4f(l, a, b, c, d) }
         fun tex(n: String, unit: Int, t: Int) { val l = at(n); if (l < 0) return; GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t); GLES20.glUniform1i(l, unit) }
     }
-    private class Fbo(val tex: Int, val id: Int, val w: Int, val h: Int)
+    internal class Fbo(val tex: Int, val id: Int, val w: Int, val h: Int)
 
     private val progs = HashMap<String, Prog>()
-    private fun prog(n: String, fs: String) = progs.getOrPut(n) { Prog(MemShaders.VS, fs) }
+    internal fun prog(n: String, fs: String) = progs.getOrPut(n) { Prog(MemShaders.VS, fs) }
     private val fbos = HashMap<String, Fbo>()
     private var blank = 0
     private val verts: FloatBuffer = ByteBuffer.allocateDirect(4 * 6 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
-    private fun fbo(n: String, w: Int, h: Int): Fbo {
+    internal fun fbo(n: String, w: Int, h: Int): Fbo {
         fbos[n]?.let { if (it.w == w && it.h == h) return it; drop(it) }
         val t = makeTex(w, h); val id = IntArray(1); GLES20.glGenFramebuffers(1, id, 0)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, id[0])
@@ -77,10 +79,10 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         return Fbo(t, id[0], w, h).also { fbos[n] = it }
     }
     private fun drop(f: Fbo) { GLES20.glDeleteFramebuffers(1, intArrayOf(f.id), 0); GLES20.glDeleteTextures(1, intArrayOf(f.tex), 0) }
-    private fun into(f: Fbo) { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f.id); GLES20.glViewport(0, 0, f.w, f.h) }
+    internal fun into(f: Fbo) { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f.id); GLES20.glViewport(0, 0, f.w, f.h) }
 
     /** The whole frame; uv 0..1 with y down. */
-    private fun full(p: Prog) {
+    internal fun full(p: Prog) {
         verts.clear(); verts.put(FULL).flip(); draw(p)
     }
     private fun draw(p: Prog) {
@@ -91,7 +93,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         if (p.aUv >= 0) GLES20.glDisableVertexAttribArray(p.aUv)
     }
 
-    private fun blur(src: Int, a: Fbo, b: Fbo, r: Float): Fbo {
+    internal fun blur(src: Int, a: Fbo, b: Fbo, r: Float): Fbo {
         val p = prog("blur", MemShaders.BLUR)
         p.use(); into(a); p.tex("uTex", 0, src); p.f("uStep", r / a.w, 0f); full(p)
         into(b); p.tex("uTex", 0, a.tex); p.f("uStep", 0f, r / b.h); full(p)
@@ -103,6 +105,9 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
     private lateinit var pics: MemPictures
     private var input = 0
     private var hdr = false; private var white = 1f
+    /** The clip's own colours (see [HdrColor.from]), for its stills. */
+    var clipFrom = 0f
+    private val eyeGl by lazy { EyeGl(this) }; private var eyeUsed = false
 
     /**
      * Draws into the frame buffer that is bound now. [map] takes a place in the film's frame (0..1, y down) to the same place in
@@ -147,7 +152,13 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
             part(2f, n0, farF, farB); nearF = blur(n0.tex, n1, fbo("nF", hw, hh), k).tex; part(3f, n0, farF, farB); nearB = blur(n0.tex, n1, fbo("nB", hw, hh), k).tex
             who = mean("mp", farF)
         }
-        val s0 = fbo("s0", w, h); into(s0)
+        val s0 = fbo("s0", w, h)
+        val shot = scene.eye; if (shot != null) {
+            // Into the eye: first what is seen through the pupil, then the eye around it.
+            var mem = 0; if (shot.see > 0.001f && scene.back.isNotEmpty()) { val m = fbo("em", w, h); into(m); GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); for (s in scene.back) sprite(s, 0, map); GLES20.glDisable(GLES20.GL_BLEND); mem = m.tex }
+            eyeUsed = true; eyeGl.draw(shot, pics.eye(shot), input, mem, blank, s0, w, h, clipFrom, if (hdr) 1f else 0f, white)
+        } else {
+        into(s0)
         // 1. What's behind.
         prog("back", MemShaders.BACK).let { p ->
             p.use(); head(p); p.tex("uTex", 0, input); p.tex("uSoft", 1, soft); p.tex("uSofter", 2, softer); p.tex("uMatte", 3, if (matte != 0) matte else blank); p.tex("uFar", 4, far); p.tex("uAll", 5, all); map(p, map)
@@ -181,6 +192,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
             val o = fbo("me", w, h); into(o); GLES20.glClearColor(0f, 0f, 0f, 0f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); for (s in scene.front) sprite(s, matte, map); GLES20.glDisable(GLES20.GL_BLEND)
             val t = lens(o.tex, softBack, "M"); into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); layer(t, softBack, o.tex); GLES20.glDisable(GLES20.GL_BLEND)
         } else if (scene.front.isNotEmpty()) { into(s0); GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA); for (s in scene.front) sprite(s, matte, map); GLES20.glDisable(GLES20.GL_BLEND) }
+        }
         val glow = if (scene.glow > 0.001f) blur(blur(s0.tex, fbo("d0", ew, eh), fbo("d1", ew, eh), 1.8f).tex, fbo("d0", ew, eh), fbo("d2", ew, eh), 3.6f).tex else blank
         // 4. The lens and the film.
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, out[0]); GLES20.glViewport(vp[0], vp[1], vp[2], vp[3])
@@ -210,10 +222,10 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
     }
 
     /** One colour for a whole picture (weighted by its alpha), and how dark its darkest parts are. */
-    private fun mean(n: String, src: Int, low: Float = 0f): Int { val p = prog("mean", MemShaders.MEAN); val o = fbo(n, 1, 1); into(o); p.use(); p.tex("uTex", 0, src); p.f("uLow", low); full(p); return o.tex }
-    private fun head(p: Prog) { p.f("uHdr", if (hdr) 1f else 0f); p.f("uWhite", white) }
+    internal fun mean(n: String, src: Int, low: Float = 0f): Int { val p = prog("mean", MemShaders.MEAN); val o = fbo(n, 1, 1); into(o); p.use(); p.tex("uTex", 0, src); p.f("uLow", low); full(p); return o.tex }
+    internal fun head(p: Prog) { p.f("uHdr", if (hdr) 1f else 0f); p.f("uWhite", white) }
     /** The clip's picture doesn't reach all corners of the frame. */
-    private fun offFrame(m: FloatArray): Boolean {
+    fun offFrame(m: FloatArray): Boolean {
         for (i in 0 until 4) { val x = (i % 2).toFloat(); val y = (i / 2).toFloat(); val z = m[6] * x + m[7] * y + m[8]; val u = (m[0] * x + m[1] * y + m[2]) / z; val v = (m[3] * x + m[4] * y + m[5]) / z; if (u < -0.004f || u > 1.004f || v < -0.004f || v > 1.004f) return true }
         return false
     }
@@ -304,7 +316,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
         return true
     }
 
-    fun release() { fbos.values.forEach { drop(it) }; fbos.clear(); progs.values.forEach { GLES20.glDeleteProgram(it.id) }; progs.clear(); if (blank != 0) { GLES20.glDeleteTextures(1, intArrayOf(blank), 0); blank = 0 } }
+    fun release() { if (eyeUsed) eyeGl.release(); eyeUsed = false; fbos.values.forEach { drop(it) }; fbos.clear(); progs.values.forEach { GLES20.glDeleteProgram(it.id) }; progs.clear(); if (blank != 0) { GLES20.glDeleteTextures(1, intArrayOf(blank), 0); blank = 0 } }
 
     companion object {
         val IDENTITY = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
@@ -323,7 +335,7 @@ attribute vec2 aUv;
 varying vec2 vP;
 void main() { gl_Position = vec4(aPos.xy, 0.0, aPos.w); vP = aUv; }
 """
-    private const val HEAD = """
+    internal const val HEAD = """
 precision highp float;
 varying vec2 vP;
 uniform float uHdr; uniform float uWhite;

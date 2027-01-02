@@ -56,13 +56,13 @@ object Ort {
         setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 6))
     }
 
-    /** A session for assets/models/[name] (copied to app storage the first time). */
-    @Synchronized fun asset(ctx: Context, name: String): OrtSession = sessions.getOrPut(name) {
+    /** A session for assets/models/[name] (copied to app storage the first time); [from] = another folder of the assets. */
+    @Synchronized fun asset(ctx: Context, name: String, from: String = "models"): OrtSession = sessions.getOrPut(name) {
         val f = File(ctx.filesDir, "models/$name")
         if (!f.exists() || f.length() == 0L) {
             f.parentFile?.mkdirs()
             val tmp = File(f.path + ".tmp")
-            ctx.assets.open("models/$name").use { i -> tmp.outputStream().use { i.copyTo(it) } }
+            ctx.assets.open("$from/$name").use { i -> tmp.outputStream().use { i.copyTo(it) } }
             tmp.renameTo(f)
         }
         env.createSession(f.absolutePath, opts(name))

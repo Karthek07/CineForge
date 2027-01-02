@@ -167,7 +167,8 @@ object Bake {
         if (shots.isNotEmpty()) {
             val mem = films.flatMap { p -> (listOf(p) + p.nested).flatMap { it.clips } }.filter { it.memories != null }
             val keep = mem.flatMap { c -> c.memories!!.items.map { MemoriesStore.itemFile(ctx, it).name } + listOfNotNull(MemoriesStore.matteFor(ctx, c)?.name) }.toSet()
-            shots.forEach { if (it.name !in keep) go(it) }
+            val eyes = mem.filter { it.memories?.look == MemoryStyle.EYE }.map { it.uri }.distinct().flatMap { EyeStore.names(it) }
+            shots.forEach { f -> if (f.name !in keep && eyes.none { f.name.startsWith(it) }) go(f) }
         }
         if (n > 0) CrashLog.log("files", "removed $n unused files, ${bytes / 1_000_000} MB")
     }

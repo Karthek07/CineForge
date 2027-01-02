@@ -69,15 +69,38 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         }
         val p = player ?: return false
         val jumped = lastUs == Long.MIN_VALUE || us < lastUs || us - lastUs > 250_000L; val moved = us != lastUs; lastUs = us; p.patience = if (jumped) 260 else 0; p.hurry = !jumped && moved
-        val m = map(us, a); val person = p.person; val key = "$w $h ${person != null}"
-        if (director == null || directorFor != key) { directorFor = key; val at = place(person, m); director = MemoryDirector(now.m, now.files.size, w.toFloat() / h, now.totalS, person != null, now.beats, at[0], at[1], at[2], at[3]) }
-        val d = director ?: return false; val t = now.fromS + (us - a.timing.clipStartUs).coerceAtLeast(0L) / 1e6f
+        val m = map(us, a); val person = p.person; val run = now.eye; val flight = run?.inPlate != null && run.outPlate != null; val key = "$w $h ${person != null} $flight"
+        if (director == null || directorFor != key) { directorFor = key; val at = place(person, m); director = MemoryDirector(now.m, now.files.size, w.toFloat() / h, now.totalS, person != null, now.beats, at[0], at[1], at[2], at[3], flight) }
+        // The shot before and after the flight is left exactly as it is.
+        if (now.m.look == MemoryStyle.EYE && !away(now, run, flight, a, p, us)) return false
+        lastMap = m; val d = director ?: return false; val t = now.fromS + (us - a.timing.clipStartUs).coerceAtLeast(0L) / 1e6f
         val own = if (srcUs >= 0L) srcUs else a.timing.sourceUs(us); val still = frozen(now, a, p, inputTexId, us, t, own, m, jumped)
         if (person != null) if (still != null) p.matteFor(still.srcUs, now.stillMatte) else p.matteFor(own)
-        gl.draw(d.at(t), p, still?.tex ?: inputTexId, w, h, still?.map ?: m, hdr, holder.hdrWhite); lastT = t
+        val scene = d.at(t); if (run != null && flight) scene.eye = eye(run, now, a, p, t, still?.srcUs ?: own, still?.map ?: m, us)
+        gl.draw(scene, p, still?.tex ?: inputTexId, w, h, still?.map ?: m, hdr, holder.hdrWhite); lastT = t
         if (holder.realtime) for (ahead in AHEAD) gl.announce(d.at(t + ahead), p, w, h)
         val e = GLES20.glGetError(); if (e != GLES20.GL_NO_ERROR) CrashLog.log("memories", "GL error $e in style ${now.m.style}")
         return true
+    }
+
+    /** The camera on its way into the eye or out of it at [t], or null when it stands still. */
+    private fun eye(r: EyeRun, now: MemoriesRuntime, a: ClipAnim, p: MemoryPlayer, t: Float, own: Long, m: FloatArray, us: Long): EyeShot? {
+        val w0 = r.times; val back = t > (w0.t1 + w0.t2) / 2f; val f = (if (back) r.outPlate else r.inPlate) ?: return null
+        // Everything is at hand a moment before the camera moves.
+        if (t > w0.t0 - 1.5f && !back || t > w0.t2 - 1.5f && t < w0.t3) p.eyeSoon(f)
+        if (!(t > w0.t0 && t < w0.t1 || t > w0.t2 && t < w0.t3)) return null
+        val plate = EyeStore.head(f) ?: return null; gl.clipFrom = if (EyeStore.isCode(f)) HdrColor.from(holder.clipTransfer[clipId] ?: 3) else 0f
+        val asp = w.toFloat() / h; val shape = a.srcW / a.srcH.coerceAtLeast(1f); val src = if (back) r.outUs else r.inUs; val from = a.timing.clipStartUs
+        val film = (from + (((if (back) r.outCut else r.inCut) - now.fromS) * 1e6f).toLong()).coerceIn(from, from + a.timing.clipLengthUs - 1_000L)
+        // (A still that stands for the running film is framed as it was at its own moment.)
+        val frozen = m !== lastMap; val held = r.track.at(src, r.eye)?.let { EyeAt.of(it, shape, if (frozen) m else map(film, a), asp) }; val here = r.track.at(own, r.eye)?.let { EyeAt.of(it, shape, m, asp) }
+        return EyeCamera.shot(w0, t, here, held, plate, f.path, asp, now.m.seed, if (back) r.outCut else r.inCut)
+    }
+    private var lastMap: FloatArray? = null
+    /** Something of the eye or the memories is in the picture at [us] (or the picture needs the rest: it stands still, or has empty sides). */
+    private fun away(now: MemoriesRuntime, r: EyeRun?, flight: Boolean, a: ClipAnim, p: MemoryPlayer, us: Long): Boolean {
+        val w0 = r?.times ?: return false; val t = now.fromS + (us - a.timing.clipStartUs).coerceAtLeast(0L) / 1e6f; if (t > w0.t0 && t < w0.t3 + (if (flight) 0f else 0.5f) || now.m.freeze != 0) return true
+        (if (t <= w0.t0 && t > w0.t0 - 1.5f) r.inPlate else null)?.let { p.eyeSoon(it) }; return gl.offFrame(map(us, a))
     }
 
     private var shot: FreezeShot? = null; private var lastT = -1f
