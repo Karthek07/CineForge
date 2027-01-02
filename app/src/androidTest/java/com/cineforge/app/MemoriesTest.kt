@@ -297,7 +297,8 @@ class MemoriesTest {
     private fun flight(w: com.cineforge.app.engine.EyeTimes) = listOf(w.t0 - 0.1f, w.t0 + (w.t1 - w.t0) * 0.25f, w.t0 + (w.t1 - w.t0) * 0.36f, w.t0 + (w.t1 - w.t0) * 0.5f, w.t0 + (w.t1 - w.t0) * 0.62f, w.t0 + (w.t1 - w.t0) * 0.76f, w.t0 + (w.t1 - w.t0) * 0.9f, w.t1 + 0.1f, (w.t1 + w.t2) / 2f, w.t2 + (w.t3 - w.t2) * 0.15f, w.t2 + (w.t3 - w.t2) * 0.4f, w.t2 + (w.t3 - w.t2) * 0.6f, w.t2 + (w.t3 - w.t2) * 0.75f, w.t3 - 0.1f, w.t3 + 0.15f)
     private fun lum(c: Int) = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
     /** The pupil in the middle of the frame is dark, the iris around it has light fibres. */
-    private fun iris(f: File, t: Float, what: String) { val b = TestKit.frame(Uri.fromFile(f), (t * 1e6f).toLong(), 640, 360); val x = b.width / 2; val y = b.height / 2; val hole = lum(b.getPixel(x, y)); var top = 0; for (a in 0 until 72) for (r in 26..42 step 4) { val q = a * 0.0873; top = maxOf(top, lum(b.getPixel(x + (r * Math.cos(q)).toInt(), y + (r * Math.sin(q)).toInt()))) }; check(hole < 40 && top > 70, "$what: pupil $hole, fibres $top") }
+    private fun iris(f: File, t: Float, what: String) { val b = TestKit.frame(Uri.fromFile(f), (t * 1e6f).toLong(), 640, 360); val x = b.width / 2; val y = b.height / 2; var hole = 255; for (dx in -9..9 step 3) for (dy in -9..9 step 3) hole = minOf(hole, lum(b.getPixel(x + dx, y + dy)))   // (a reflection may lie right on the pupil)
+        var top = 0; for (a in 0 until 72) for (r in 26..42 step 4) { val q = a * 0.0873; top = maxOf(top, lum(b.getPixel(x + (r * Math.cos(q)).toInt(), y + (r * Math.sin(q)).toInt()))) }; check(hole < 40 && top > 70, "$what: pupil $hole, fibres $top") }
 
     /** v9.19: the flight into the eye. */
     @Test
