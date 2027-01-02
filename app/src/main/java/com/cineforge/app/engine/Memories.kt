@@ -45,16 +45,20 @@ data class Memories(
     /** The person stands still while the memories go on: 0 = moves, 1 = from the moment [freezeAt] (share of the whole run), 2 = all the time, in the pose of that moment. */
     val freeze: Int = 0,
     val freezeAt: Float = 0.3f,
+    /** Into the eye: which one (0 = the one that is seen best, 1 = on the left of the picture, 2 = on the right), and when the camera sets off (share of the whole run; below 0 = soon after the start). */
+    val eye: Int = 0,
+    val eyeAt: Float = -1f,
 ) {
     val look get() = MemoryStyle.of(style)
     /** Something in this look needs the person cut out of the shot. */
-    val needsCut get() = front || look.needsPerson || look == MemoryStyle.WALL || back == 2 || back == 3
+    val needsCut get() = look != MemoryStyle.EYE && (front || look.needsPerson || look == MemoryStyle.WALL || back == 2 || back == 3)
 
     companion object {
         val BACKS = listOf("Style's own", "My video", "Sunset", "Night", "Black & white", "Dark", "White")
         const val MAX = 40
         val FREEZE = listOf("I move", "I freeze", "Still all the time")
         val FOCUS = listOf("All sharp", "On you", "On memories", "Moving")
+        val EYES = listOf("Best eye", "Left eye", "Right eye")
     }
 }
 
@@ -76,7 +80,8 @@ enum class MemoryStyle(
     SHARDS(11, "Broken glass", "Memories float around you in pieces of glass", false, true, false),
     GLASS(14, "Cinematic glass", "The picture breaks, your memories turn in the air among glass", false, true, false),
     JOIN(12, "Back together", "Pieces of glass join into a memory, then it breaks", true, true, true),
-    GALLERY(13, "Glass gallery", "Glass panels around you shatter one by one", false, true, false);
+    GALLERY(13, "Glass gallery", "Glass panels around you shatter one by one", false, true, false),
+    EYE(15, "Into the eye", "The camera flies into your eye, your memories play inside", true, false, false);
 
     companion object { fun of(i: Int) = entries.firstOrNull { it.id == i } ?: WALL }
 }
@@ -151,6 +156,8 @@ class MemScene {
     var zoom = 1f; var dx = 0f; var dy = 0f; var rot = 0f
     var flash = 0f; var black = 0f; var radial = 0f; var chroma = 0f; var vignette = 0.25f; var grain = 0.25f; var glow = 0f
     var leak = 0f; var leakT = 0f; var flicker = 1f; var scratch = 0f; var time = 0f
+    /** The camera is on its way into an eye or out of it: [back] is what is seen through the pupil then. */
+    var eye: EyeShot? = null
     /** Edge glow of the light the person walks into. */
     val sunsetLike get() = bg == SUNSET || bg == NIGHT
 
@@ -189,9 +196,9 @@ class MemoryDirector(
             MemoryStyle.FLOAT -> float(s, t); MemoryStyle.INSIDE -> inside(s, t); MemoryStyle.RING -> ring(s, t)
             MemoryStyle.TUNNEL -> tunnel(s, t); MemoryStyle.FILM -> film(s, t); MemoryStyle.POLAROID -> polaroid(s, t)
             MemoryStyle.PROJECTOR -> projector(s, t); MemoryStyle.GLASS -> glass(s, t); MemoryStyle.SHARDS -> shards(s, t)
-            MemoryStyle.JOIN -> join(s, t); MemoryStyle.GALLERY -> gallery(s, t)
+            MemoryStyle.JOIN -> join(s, t); MemoryStyle.GALLERY -> gallery(s, t); MemoryStyle.EYE -> eye(s, t)
         }
-        if (m.back != 0) background(s, m.back)
+        if (m.back != 0 && style != MemoryStyle.EYE) background(s, m.back)
         s.grain *= 0.4f + punch; s.scratch *= 0.3f + punch * 1.1f
         if (m.focus != 0 && s.person > 0f) {
             val x = when (m.focus) { 1 -> 0f; 2 -> 1f; else -> rack(t) }; val r = 0.004f + 0.02f * m.soft
@@ -778,6 +785,31 @@ class MemoryDirector(
         for (q in all) if (front && q.z > 0.1f && abs(q.x - (headX - 0.5f) * a) > 0.3f * min(1f, a) + q.w * 0.3f) s.front += q else if (front) s.back += q else s.front += q
         val j = lastAt(c, t); val e = if (j >= 0) exp(-(t - c[j]) * 11f) * punch else 0f
         s.flash = 0.10f * e; s.chroma = 0.25f * e; s.dx = 0.007f * e * sin(t * 71f); s.dy = 0.006f * e * cos(t * 59f); s.zoom += 0.012f * e; if (t < 0.25f) { val q = t / 0.25f; s.fall = q; s.speck *= q; s.bgGain = mix(1f, s.bgGain, q); s.bgBlur *= q; s.bgSat = mix(1f, s.bgSat, q) }
+    }
+
+    private val times by lazy { EyeTimes(m, n, dur) }
+    /** When each memory inside the eye begins. The first can already be seen in the pupil, the last one until the eye closes around it. */
+    private val inEye: FloatArray by lazy {
+        val from = times.t1 - min(0.9f, (times.t1 - times.t0) * 0.34f); val to = times.t2; val per = 0.85f + 2.2f * many
+        val want = ((to - times.t1) / per).roundToInt().coerceIn(1, 200); val r = ArrayList<Float>(); r += from
+        if (m.beat && beats.size > 2) { val gap = per * 0.8f; for (b in beats) if (b > times.t1 + gap * 0.5f && b < to - 0.3f && b - (if (r.size == 1) times.t1 else r.last()) >= gap) r += b }
+        if (r.size == 1) for (i in 1 until want) r += times.t1 + (to - times.t1) * i / want
+        r.toFloatArray()
+    }
+
+    /** Inside the eye: one memory after another, whole and sharp, each coming out of a soft light. How the camera gets in and out: [EyeCamera]. */
+    private fun eye(s: MemScene, t: Float) {
+        val w = times; s.vignette = 0.16f; s.grain = 0.10f
+        if (t <= inEye[0] || t >= w.t3) return
+        val j = max(0, lastAt(inEye, t)); val d = t - inEye[j]; val len = (if (j + 1 < inEye.size) inEye[j + 1] else w.t3) - inEye[j]
+        fun shot(i: Int, al: Float) {
+            val q = t - inEye[i]; val l = max(0.6f, (if (i + 1 < inEye.size) inEye[i + 1] else w.t3) - inEye[i]); val p = q / l; val dir = if (i % 2 == 0) 1f else -1f
+            s.back += MemSprite(if (m.seed <= 1) mem(i) else shuffled(i), q, 0f, 0f, 0f, a * 1.002f, 1.002f).apply { big = true; zoom = 1.02f + 0.045f * (if (i % 3 == 1) 1f - p else p); panX = dir * 0.008f * (p - 0.5f); alpha = al; gain = 1f }
+        }
+        val fade = 0.22f; if (j > 0 && d < fade) shot(j - 1, 1f); shot(j, if (j > 0) smooth(d / fade) else 1f)
+        val inside = t in w.t1..w.t2; val hit = if (j > 0) exp(-d * 9f) else 0f; val pass = if (t >= w.t1) exp(-(t - w.t1) * 5f) else exp(-(w.t1 - t) * 11f); val leave = if (t <= w.t2) exp(-(w.t2 - t) * 9f) else exp(-(t - w.t2) * 9f)
+        s.flash = (0.34f * hit + 0.30f * pass + 0.16f * leave) * punch; s.chroma = (0.30f * hit + 0.5f * pass) * punch; s.radial = 0.16f * hit * punch; s.glow = if (inside) 0.10f + 0.22f * max(hit, pass) * punch else 0.14f
+        s.vignette = 0.24f; s.zoom = 1f + 0.012f * hit * punch + (if (len > 0f && inside) 0.0f else 0f)
     }
 
     /** A splinter: three corners, mostly long and thin. */
