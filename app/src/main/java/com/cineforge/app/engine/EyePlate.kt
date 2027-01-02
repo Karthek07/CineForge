@@ -40,13 +40,13 @@ class EyePlate(
 
         /**
          * Makes the plate from a still [p] and the eye [e] found in it. [up] makes a 256 × 256 picture (planar RGB, 0..1) four times as large.
-         * Null when this isn't an eye one can fly into.
+         * [most] = the largest radius of the iris in the close-up. Null when this isn't an eye one can fly into.
          */
-        fun make(p: EyePic, e0: EyeSpot, up: ((FloatArray) -> FloatArray)?): EyePlate? {
+        fun make(p: EyePic, e0: EyeSpot, up: ((FloatArray) -> FloatArray)?, most: Float = 160f): EyePlate? {
             if (e0.r < 1.6f || e0.wide < 6f) return null
             val e = fit(p, e0); val noise = noise(p, e)
             // 1. The close-up, as large as makes sense.
-            val rOut = (if (e.r >= 64f) e.r else e.r * 4f).coerceIn(48f, 160f); val n = (rOut * 2f * REACH / 16f).roundToInt() * 16
+            val rOut = (if (e.r >= 64f) e.r else e.r * 4f).coerceIn(48f, most); val n = (rOut * 2f * REACH / 16f).roundToInt() * 16
             var c = sample(p, e, n, REACH); if (noise > 0.012f) c = calm(c, n, n, noise, rOut / e.r)
             if (up != null && e.r < 64f) {
                 // The part around the eye is worked out finer; further out the picture is out of focus anyway.

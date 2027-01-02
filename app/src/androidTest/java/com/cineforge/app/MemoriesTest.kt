@@ -177,7 +177,7 @@ class MemoriesTest {
         TestKit.main { vm.createMemories(TestKit.asset("person.mp4"), mix.map { TestKit.asset(it) }, 4, Project.ASPECT_16_9) }
         check(TestKit.waitFor(90) { vm.project?.clips?.size == 1 && vm.busy == null }, "film made from the home screen"); TestKit.main { check(vm.project!!.name.startsWith("Memories") && vm.project!!.clips[0].memories?.items?.size == mix.size, "with its memories: ${vm.project!!.name}") }
         slow(); SystemClock.sleep(1500); TestKit.show(screen(), "ms_busy", 420); ready()
-        for (i in listOf(4, 0, 3, 5)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(1200); settle(3200); TestKit.show(screen(), "ms_panel$i", 420) }
+        for (i in listOf(4, 0, 3, 5, 15)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(1200); if (i == 15) ready(); settle(if (i == 15) 1700 else 3200); TestKit.show(screen(), "ms_panel$i", 420) }
         swipeUp(); TestKit.show(screen(), "ms_down1", 420); swipeUp(); TestKit.show(screen(), "ms_down2", 420); swipeUp(); TestKit.show(screen(), "ms_down3", 420)
         val mem = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }; TestKit.log("     memory ${mem.totalPss / 1024} MB")
         done()

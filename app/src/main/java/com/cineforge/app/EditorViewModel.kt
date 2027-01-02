@@ -4547,11 +4547,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         ensureActive(); if (ok == false) memoryBad += eyeKey(c)
                     }
                 } else {
-                    // At most two: where the camera flies in and where it comes out.
-                    tell("Getting close to your eye…"); coroutineScope { jobs.take(2).map { j -> async(Dispatchers.Default) {
+                    // One by one (each needs a few hundred MB for a moment): where the camera flies in, then where it comes out.
+                    tell(if (jobs.size > 1) "Getting close to your eye…" else "Almost there, getting close to your eye…"); withContext(Dispatchers.Default) { jobs.first().let { j ->
                         val t = store.trackFor(ctx, j.clip); val ok = try { t != null && store.makePlate(ctx, j.clip, t, j.us, j.eye) { !isActive } } catch (e: com.cineforge.app.engine.VideoFrames.Cancelled) { null } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { CrashLog.error("memories-eye", e); false }
                         ensureActive(); if (ok == false) j.file?.let { memoryBad += it.name }
-                    } }.awaitAll() }
+                    } }
                 }
                 made++
             } else {

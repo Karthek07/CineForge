@@ -118,7 +118,7 @@ object EyeStore {
             fun fits(f: EyeFace?): EyeSpot? { val e = f?.let { if (eye == 0) it.left else it.right } ?: return null; return if (s == null || hypot(e.cx - s.x * p.w, e.cy - s.y * p.w) < 1.2f * e.wide) e else null }
             val e = fits(finder.look(p)) ?: run { finder.forget(); fits(finder.look(p)) } ?: return@busy false
             val up = if (Ort.has(ctx, "realesr_x4v3.onnx")) { x: FloatArray -> val q = Ort.asset(ctx, "realesr_x4v3.onnx"); Ort.tensor(x, 1, 3, 256, 256).use { t -> q.run(mapOf(q.inputNames.first() to t)).use { r -> val b = (r.get(0) as ai.onnxruntime.OnnxTensor).floatBuffer; FloatArray(b.remaining()).also { b.get(it) } } } } else null
-            val pl = EyePlate.make(p, e, up) ?: return@busy false; if (stop()) throw VideoFrames.Cancelled()
+            val pl = (try { EyePlate.make(p, e, up) } catch (x: OutOfMemoryError) { CrashLog.log("memories", "little memory: a smaller close-up"); System.gc(); EyePlate.make(p, e, up, 90f) }) ?: return@busy false; if (stop()) throw VideoFrames.Cancelled()
             val tmp = File(out.path + "." + Thread.currentThread().id + ".part")
             try {
                 DataOutputStream(tmp.outputStream().buffered(1 shl 16)).use { o ->
