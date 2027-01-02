@@ -13,8 +13,8 @@ import kotlin.math.sin
 class EyeShot {
     /** The camera: looks at ([tx], [ty]), this much closer, turned. */
     @JvmField var tx = 0f; @JvmField var ty = 0f; @JvmField var s = 1f; @JvmField var roll = 0f
-    /** The eye in the picture of now: its middle, radius of the iris, how it's turned. */
-    @JvmField var ex = 0f; @JvmField var ey = 0f; @JvmField var er = 0.03f; @JvmField var ea = 0f
+    /** The eye in the picture of now, as in [EyeAt]. */
+    @JvmField var ex = 0f; @JvmField var ey = 0f; @JvmField var ax = 0.03f; @JvmField var ay = 0f; @JvmField var bx = 0f; @JvmField var by = 0.03f
     /** How much of the still is seen (0 = the film as it runs), and which still. */
     @JvmField var still = 0f; @JvmField var plate: EyePlate? = null; @JvmField var key = ""
     /** The pupil (share of the iris) and how much of the memory can be seen in it. */
@@ -24,7 +24,7 @@ class EyeShot {
     /** Different for every film. */
     @JvmField var seed = 1f
     /** Radius of the iris on the screen. */
-    val size get() = er * s
+    val size get() = kotlin.math.sqrt(kotlin.math.abs(ax * by - ay * bx)) * s
 }
 
 /** The textures of one still: the whole picture, the close-up, where the lids are, the colours of the iris. */
@@ -70,17 +70,18 @@ internal class EyeGl(private val gl: MemoryGl) {
         p.tex("uFine", 7, f[lod]); p.tex("uFine2", 8, f[next]); p.f("uLod", k)
         if (on) {
             // Screen → eye units: from the middle of the iris, along the line of the corners.
-            val ca = cos(-e.ea); val sa = sin(-e.ea); val dx = e.tx - e.ex; val dy = e.ty - e.ey; p.f("uL", (dx * ca - dy * sa) / e.er, (dx * sa + dy * ca) / e.er); val q = e.roll - e.ea; p.f("uN", cos(q) / size, sin(q) / size)
+            val det = (e.ax * e.by - e.ay * e.bx).let { if (kotlin.math.abs(it) < 1e-12f) 1e-12f else it }; val i0 = e.by / det; val i1 = -e.bx / det; val i2 = -e.ay / det; val i3 = e.ax / det; val dx = e.tx - e.ex; val dy = e.ty - e.ey
+            p.f("uL", i0 * dx + i1 * dy, i2 * dx + i3 * dy); p.f("uN", i0 * cr + i1 * sr, -i0 * sr + i1 * cr, i2 * cr + i3 * sr, -i2 * sr + i3 * cr)
             // Eye units → the whole still (its width = 1).
             val pa = plate!!; p.f("uW", pa.cx, pa.cy); p.f("uV", cos(pa.angle) * pa.r, sin(pa.angle) * pa.r); p.f("uShape", t!!.w.toFloat() / t.h)
             fun ss(a: Float, b: Float, x: Float): Float { val v = ((x - a) / (b - a)).coerceIn(0f, 1f); return v * v * (3 - 2 * v) }
-            val px = size * h; val native = pa.r * t.w; val near = ss(0.10f, 0.42f, size); p.f("uRound", 1f + (pa.rx - 1f) * (1f - ss(0.16f, 0.5f, size)), 1f + (pa.ry - 1f) * (1f - ss(0.16f, 0.5f, size))); p.f("uEll", pa.rx, pa.ry)
+            val px = size * h; val native = pa.r * t.w; val near = ss(0.06f, 0.36f, size); p.f("uRound", 1f + (pa.rx - 1f) * (1f - ss(0.16f, 0.5f, size)), 1f + (pa.ry - 1f) * (1f - ss(0.16f, 0.5f, size))); p.f("uEll", pa.rx, pa.ry)
             // The close-up comes in where the whole picture runs out of detail.
-            p.f("uNear", ss(native * 0.75f, native * 1.5f, px)); p.f("uOwn", ss(native * 1.1f, native * 2.4f, max(px, native * 2.4f * ss(0.03f, 0.10f, size)))); p.f("uTexel", 2f * EyePlate.REACH / pa.n)
+            p.f("uNear", ss(native * 0.75f, native * 1.5f, px)); p.f("uOwn", ss(native * 1.1f, native * 2.4f, max(px, native * 2.4f * ss(0.05f, 0.13f, size)))); p.f("uTexel", 2f * EyePlate.REACH / pa.n)
             // Dark pictures get more light the closer we come; a dark iris even more, so its fibres can be seen.
-            val all = (0.40f / pa.around.coerceIn(0.02f, 1f)).coerceIn(1f, 4f); val lit = 1f + (all - 1f) * near; val iris = (0.30f / (pa.light * all).coerceIn(0.01f, 1f)).coerceIn(0.9f, 3.4f); p.f("uLight", lit, 1f + (iris - 1f) * near)
-            val dark = ss(0.50f, 0.22f, pa.light / pa.around.coerceAtLeast(0.03f)) * ss(0.03f, 0.09f, pa.colour); p.f("uBrown", dark * 0.75f * near)
-            p.f("uPupil", e.pupil); p.f("uSee", e.see); p.f("uSize", size); p.f("uSoft", ss(0.10f, 0.45f, size)); p.f("uGlint", 1f - ss(0.55f, 1.3f, size))
+            val all = (0.40f / pa.around.coerceIn(0.02f, 1f)).coerceIn(1f, 4f); val lit = 1f + (all - 1f) * near; val dark = ss(0.50f, 0.22f, pa.light / pa.around.coerceAtLeast(0.03f)) * ss(0.10f, 0.30f, pa.warm) * ss(0.03f, 0.09f, pa.colour); val iris = ((0.27f - 0.11f * dark) / (pa.light * all).coerceIn(0.01f, 1f)).coerceIn(0.9f, 3.4f); p.f("uLight", lit, 1f + (iris - 1f) * near)
+            p.f("uBrown", dark * near); p.f("uWarm", ss(0.02f, 0.08f, pa.colour))
+            p.f("uPupil", e.pupil); p.f("uSee", e.see); p.f("uSize", size); p.f("uSoft", ss(0.10f, 0.45f, size)); p.f("uGlint", 1f - ss(0.32f, 0.56f, size))
         } else { p.f("uNear", 0f); p.f("uOwn", 0f) }
         p.f("uFrom", from); p.f("uTo", into); p.f("uFilmWhite", white); gl.full(p)
         if (blur) {
@@ -127,14 +128,16 @@ void main() {
   float s1 = strand(a, q * 1.5, 150.0, 6.0); float s2 = strand(b, q * 1.9 + 3.0, 190.0, 7.0); float s3 = strand(a, q * 3.1, 410.0, 8.0); float s4 = strand(b, q * 4.0, 760.0, 9.0); float big = nz(a, q * 1.2, 44.0, 10.0); float big2 = nz(b, q * 1.6, 17.0, 11.0);
   s1 = pow(s1, 2.2); s2 = pow(s2, 2.6); s3 = pow(s3, 1.6);
   float fib = 0.40 * max(s1, s2 * 0.85) + 0.24 * s3 + 0.12 * s4 + 0.26 * (big - 0.5) + 0.22 * (big2 - 0.5);
-  // Gaps: long dark holes between the strands, most of them near the zigzag.
-  float gx = a * 34.0; float gi = floor(gx); float gap = 0.0; float rim = 0.0;
-  for (int k = -1; k <= 1; k++) { float id = mod(gi + float(k), 34.0); float r1 = h1(vec2(id, 3.0 + uSeed)); float r2 = h1(vec2(id, 8.0 + uSeed)); float r3 = h1(vec2(id, 13.0 + uSeed)); float cy = ring + 0.07 + 0.30 * r2 * r2; vec2 d = vec2((gx - (gi + float(k) + 0.2 + 0.6 * r1)) / (0.16 + 0.26 * r3), (q - cy) / (0.05 + 0.13 * r1)); d.x += 0.25 * d.y * (r2 - 0.5); float l = length(d) + 0.35 * (nz(u, q * 9.0, 130.0, 12.0) - 0.5); float on = step(0.42, r3); gap = max(gap, on * smoothstep(1.0, 0.55, l)); rim = max(rim, on * exp(-pow((l - 1.08) / 0.17, 2.0))); }
+  // Gaps: where the strands part, long and uneven, most of them near the zigzag.
+  float gap = 0.0; float rim = 0.0;
+  for (int j = 0; j < 2; j++) { float n = j == 0 ? 27.0 : 41.0; float jf = float(j) * 40.0 + uSeed; float gx = (j == 0 ? a : b) * n; float gi = floor(gx);
+    for (int k = -1; k <= 1; k++) { float id = mod(gi + float(k), n); float r1 = h1(vec2(id, 3.0 + jf)); float r2 = h1(vec2(id, 8.0 + jf)); float r3 = h1(vec2(id, 13.0 + jf)); float cy = ring + 0.09 + 0.36 * r2 * r2; vec2 d = vec2((gx - (gi + float(k) + 0.15 + 0.7 * r1)) / (0.10 + 0.20 * r3), (q - cy) / (0.07 + 0.15 * r1)); d.x += 0.5 * d.y * (r2 - 0.5) + 1.1 * (nz(u, q * 14.0, 90.0, 12.0) - 0.5);
+      float l = pow(abs(d.x), 1.35) + pow(abs(d.y), 1.35) + 0.45 * (nz(u, q * 22.0, 240.0, 13.0) - 0.5); float on = step(0.50, r3) * (0.45 + 0.55 * r2); gap = max(gap, on * smoothstep(1.0, 0.25, l)); rim = max(rim, on * exp(-pow((l - 1.05) / 0.28, 2.0))); } }
   // Inside the zigzag: finer, straighter, denser.
-  float in1 = pow(strand(u + w * 0.25, q * 2.5, 300.0, 14.0), 1.5); float in2 = strand(u, q * 4.0, 640.0, 15.0); float inner = 0.42 * in1 + 0.24 * in2 + 0.20 * (big - 0.5);
+  float in1 = pow(strand(u + w * 0.25, q * 2.5, 300.0, 14.0), 1.5); float in2 = strand(u, q * 4.0, 640.0, 15.0); float in3 = nz(u + w * 0.3, q * 7.0, 120.0, 17.0); float inner = 0.34 * in1 + 0.26 * in2 + 0.30 * (big - 0.5) + 0.34 * (in3 - 0.5);
   float v = mix(inner - 0.06, fib + 0.05, out_);
   v += 0.30 * exp(-pow((q - ring) / 0.024, 2.0)) * (0.35 + 0.9 * nz(u, 1.5, 90.0, 16.0));
-  v += rim * 0.16 - gap * 0.30;
+  v += rim * 0.09 - gap * 0.26 * (0.65 + 0.6 * (1.0 - s3));
   // Folds running round it.
   float fo = 0.0; for (int k = 0; k < 4; k++) { float f = float(k); float c = 0.50 + 0.125 * f + 0.03 * (nz(u, f, 9.0, 20.0) - 0.5); fo += exp(-pow((q - c) / 0.012, 2.0)) * smoothstep(0.42, 0.66, nz(u, f + 0.5, 6.0, 21.0)); } v -= 0.10 * fo;
   // The dark edge outside, soft and uneven.
@@ -142,7 +145,7 @@ void main() {
   // The frill of the pupil.
   float fr = smoothstep(0.030 + 0.018 * (nz(u, 0.5, 88.0, 24.0) - 0.5), 0.008, q); v = mix(v, 0.02 + 0.22 * nz(u, 0.5, 130.0, 25.0), fr * 0.85);
   float warm = (1.0 - smoothstep(ring * 0.55, ring + 0.10 + 0.10 * (nz(u, 0.5, 40.0, 26.0) - 0.5), q)) * (0.55 + 0.45 * big) + 0.35 * smoothstep(0.66, 0.80, nz(u, q * 2.0, 23.0, 27.0)) * out_ * (1.0 - ed);
-  gl_FragColor = vec4(clamp(0.5 + (v - 0.27) * 0.72, 0.0, 1.0), clamp(warm + fr * 0.6, 0.0, 1.0), clamp(gap * 0.85 + fr * 0.5, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(clamp(0.5 + (v - 0.27) * 0.72, 0.0, 1.0), clamp(warm + fr * 0.6, 0.0, 1.0), clamp(gap * 0.55 * (1.0 - 0.6 * s3) + fr * 0.5, 0.0, 1.0), 1.0);
 }
 """
     /** The same, smaller. */
@@ -161,8 +164,8 @@ void main() { vec2 q = vec2(vP.x, 1.0 - vP.y); vec2 d = q - 0.5; vec4 c = vec4(0
 """
     const val EYE = MemShaders.HEAD + HdrColor.GLSL + """
 uniform sampler2D uTex; uniform sampler2D uWhole; uniform sampler2D uClose; uniform sampler2D uMask; uniform sampler2D uIris; uniform sampler2D uMem; uniform sampler2D uGlow; uniform sampler2D uFine; uniform sampler2D uFine2;
-uniform float uAsp; uniform float uPx; uniform vec2 uP; uniform vec2 uM; uniform float uStill; uniform vec2 uL; uniform vec2 uN; uniform vec2 uW; uniform vec2 uV; uniform float uShape; uniform vec2 uRound; uniform vec2 uEll; uniform float uNear; uniform float uOwn; uniform float uTexel; uniform float uLod;
-uniform vec2 uLight; uniform float uBrown; uniform float uPupil; uniform float uSee; uniform float uSize; uniform float uSoft; uniform float uGlint;
+uniform float uAsp; uniform float uPx; uniform vec2 uP; uniform vec2 uM; uniform float uStill; uniform vec2 uL; uniform vec4 uN; uniform vec2 uW; uniform vec2 uV; uniform float uShape; uniform vec2 uRound; uniform vec2 uEll; uniform float uNear; uniform float uOwn; uniform float uTexel; uniform float uLod;
+uniform vec2 uLight; uniform float uBrown; uniform float uPupil; uniform float uSee; uniform float uSize; uniform float uSoft; uniform float uGlint; uniform float uWarm;
 const float REACH = 6.0;
 // The still's pictures hold what the decoder gave; the film gets them the same way as the running clip.
 vec3 conv(vec3 c) { return uFrom < 0.5 ? c : toD(intoFilm(c)); }
@@ -181,13 +184,13 @@ void main() {
   vec2 d = vec2((vP.x - 0.5) * uAsp, vP.y - 0.5); vec2 p = uP + vec2(uM.x * d.x - uM.y * d.y, uM.y * d.x + uM.x * d.y); vec2 q = vec2(p.x / uAsp, p.y) + 0.5;
   vec3 c = vec3(0.0); if (uStill < 0.999) c = up(uTex, clamp(q, vec2(0.0005), vec2(0.9995)));
   if (uStill < 0.001) { gl_FragColor = vec4(c, 1.0); return; }
-  vec2 l0 = uL + vec2(uN.x * d.x - uN.y * d.y, uN.y * d.x + uN.x * d.y); vec2 l = l0 * uRound; vec2 e = l / uEll; float r = length(e); float foot = uPx / uSize;
-  float far = length(l * vec2(0.72, 1.0)); vec3 s = vec3(0.0); float inClose = uNear * (1.0 - smoothstep(REACH * 0.80, REACH * 0.98, max(abs(l.x), abs(l.y))));
-  if (inClose < 0.999) s = whole(l);
+  vec2 l0 = uL + vec2(dot(uN.xy, d), dot(uN.zw, d)); vec2 l = l0 * uRound; vec2 e = l / uEll; float r = length(e); float foot = uPx / uSize;
+  float far = length(l * vec2(0.72, 1.0)); vec3 s = vec3(0.0); float inClose = uNear * (1.0 - smoothstep(REACH * 0.50, REACH * 0.97, max(length(l), max(abs(l.x), abs(l.y)))));
+  if (inClose < 0.999) { s = whole(l); vec2 wq = uW + vec2(uV.x * l.x - uV.y * l.y, (uV.y * l.x + uV.x * l.y) * uShape); vec2 in_ = smoothstep(vec2(-0.004), vec2(0.004), wq) * smoothstep(vec2(-0.004), vec2(0.004), 1.0 - wq); if (in_.x * in_.y < 0.999) s = mix(up(uTex, clamp(q, vec2(0.0005), vec2(0.9995))), s, in_.x * in_.y); }
   vec4 mk = mask(l); float eye = mk.r;
   if (inClose > 0.001) {
     // A lens this close is only sharp where the eye is.
-    float soft = uSoft * 0.34 * smoothstep(1.35, 4.2, far); vec3 k = closeUp(l, soft);
+    float soft = uSoft * 0.36 * smoothstep(1.12, 3.4, far); vec3 k = closeUp(l, soft);
     // What no camera saw any more: the grain of the skin.
     float g = (noise(l * 23.0) - 0.5) * 0.55 + (noise(l * 51.0 + 7.0) - 0.5) * 0.35 + (noise(l * 117.0 + 3.0) - 0.5) * 0.25; k *= 1.0 + g * 0.13 * uOwn * (1.0 - eye) * (1.0 - smoothstep(0.05, 0.22, soft)) * smoothstep(0.05, 0.16, luma(k)); s = mix(s, k, inClose);
   }
@@ -197,8 +200,8 @@ void main() {
   if (inIris > 0.002) {
     float an = atan(e.y, e.x) / 6.2831853; float v = clamp((r - uPupil) / (1.0 - uPupil), 0.0, 1.0); vec3 f = mix(texture2D(uFine2, vec2(an, 1.0 - v)).rgb, texture2D(uFine, vec2(an, 1.0 - v)).rgb, uLod);
     vec3 b = conv(texture2D(uIris, vec2(an, clamp((max(r, 0.40) - 0.36) / 0.60, 0.03, 0.97))).rgb) * uLight.x * uLight.y; float lb = luma(b);
-    b = mix(b, lb * vec3(1.62, 0.93, 0.50), uBrown); lb = luma(b); b = mix(vec3(lb), b, 1.0 + 0.22 * uSoft);
-    float k = (f.r - 0.5) * 2.0; vec3 i = b * (1.0 + 1.25 * k + 0.55 * max(k, 0.0) * k); vec3 wm = lb * mix(vec3(1.50, 0.98, 0.52), vec3(1.85, 0.95, 0.36), uBrown); i = mix(i, wm * (1.0 + 1.15 * k), f.g * mix(0.50, 0.62, uBrown)); i *= 1.0 - 0.62 * f.b; i = max(i, 0.0);
+    b = mix(b, lb * vec3(1.52, 0.92, 0.55), uBrown * 0.7); lb = luma(b); b = mix(vec3(lb), b, 1.0 + 0.16 * uSoft * uWarm);
+    float k = (f.r - 0.5) * 2.0; vec3 i = b * (1.0 + 1.15 * k + 0.35 * max(k, 0.0) * k); vec3 wm = lb * mix(vec3(1.50, 0.98, 0.52), vec3(1.75, 0.93, 0.42), uBrown); i = mix(i, wm * (1.0 + 1.15 * k), f.g * 0.52 * uWarm); i *= 1.0 - 0.62 * f.b; i = max(i, 0.0);
     // Hollow like a bowl: light from above lands on its lower half; the lid throws a shadow on top.
     i *= 1.0 + 0.16 * e.y * uSoft; float above = mask(l + vec2(0.0, -0.20)).r; i *= mix(0.70, 1.0, smoothstep(0.1, 0.95, above)); i *= 1.0 - 0.55 * smoothstep(0.90, 1.04, r);
     vec3 me = texture2D(uGlow, vec2(0.5)).rgb; float rim = exp(-max(r - uPupil, 0.0) / (uPupil * 0.42 + 0.03)); i += (me * 0.9 + 0.1) * (0.35 + 0.65 * f.r) * rim * uSee * 0.55;
@@ -211,7 +214,7 @@ void main() {
     }
     i = mix(i, deep, hole);
     // Wet: the window or lamp that stood in front of the eye, sharp again.
-    float wet = mk.g; float cut = mix(0.30, 0.10, uSoft); wet = smoothstep(0.42 - cut, 0.42 + cut, wet); i = mix(i, vec3(1.02, 1.0, 0.97) * max(0.80, min(1.0, uLight.x * 0.7)), wet * uGlint * 0.92);
+    float wet = mk.g; wet = smoothstep(0.26, 0.66, wet) * uGlint * 0.9; i = 1.0 - (1.0 - min(i, 1.0)) * (1.0 - vec3(0.98, 0.99, 1.0) * wet);
     vec2 bx = (e - vec2(-0.30, -0.36)) * mat2(0.985, 0.17, -0.17, 0.985); bx.y += 0.35 * bx.x * bx.x; vec2 bq = abs(bx) - vec2(0.105, 0.135) + 0.03; float bd = length(max(bq, 0.0)) + min(max(bq.x, bq.y), 0.0) - 0.03; float pane = smoothstep(0.012, -0.012, bd) * (1.0 - 0.75 * smoothstep(0.011, 0.005, min(abs(bx.x), abs(bx.y + 0.01)))); i += vec3(0.86, 0.93, 1.0) * pane * 0.30 * uSoft * uGlint * smoothstep(0.35, 0.95, above) * (1.0 - wet);
     s = mix(s, i, inIris);
   }

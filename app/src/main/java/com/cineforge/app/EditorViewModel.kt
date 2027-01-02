@@ -4467,18 +4467,60 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // Frozen in another piece of a split clip: every piece shows that one still.
         var stillUs = -1L; var stillCut: java.io.File? = null
         if (m.freeze != 0 && run.size > 1) { var s = 0f; val at = (m.freezeAt * total).coerceAtMost(total - 0.05f); for (k in run) { val l = k.lengthMs / 1000f; if (at < s + l || k.id == run.last().id) { if (k.id != c.id) { stillUs = k.startMs * 1000L + ((at - s).coerceIn(0f, l) * 1e6f * k.speed).toLong(); stillCut = if (wantsCut(k)) store.matteFor(ctx, k) else null }; break }; s += l } }
-        val key = listOf(m, files, cut, from, total, beats.toList(), stillUs, stillCut)
+        val fly = eyePlan(p, c)?.let { e -> com.cineforge.app.engine.EyeRun(e.times, e.track, e.eye, e.inPlate?.takeIf { com.cineforge.app.engine.EyeStore.hasPlate(it) }, e.outPlate?.takeIf { com.cineforge.app.engine.EyeStore.hasPlate(it) }, e.inUs, e.outUs) }
+        val key = listOf(m, files, cut, from, total, beats.toList(), stillUs, stillCut, fly?.track, fly?.eye, fly?.inPlate, fly?.outPlate, fly?.inUs, fly?.outUs)
         memoryCache[c.id]?.let { if (it.first == key) return it.second }
-        return com.cineforge.app.engine.MemoriesRuntime(m, files, cut, from, total, beats, if (c.isImage) "" else c.uri, c.fps, stillUs, stillCut).also { memoryCache[c.id] = key to it }
+        return com.cineforge.app.engine.MemoriesRuntime(m, files, cut, from, total, beats, if (c.isImage) "" else c.uri, c.fps, stillUs, stillCut, fly).also { memoryCache[c.id] = key to it }
     }
 
-    /** What still has to be made: a memory's pictures, or (null) the cut-out of the person. */
-    private fun memoriesMissing(p: Project): List<Pair<VideoClip, com.cineforge.app.engine.MemoryItem?>> {
+    /** "Into the eye" on [c]: when the camera flies, into which eye, and the stills it needs (made or not). */
+    private class EyePlan(val times: com.cineforge.app.engine.EyeTimes, val track: com.cineforge.app.engine.EyeTrack, val eye: Int, val inClip: VideoClip, val inAt: Long, val inPlate: java.io.File?, val inUs: Long, val outClip: VideoClip, val outAt: Long, val outPlate: java.io.File?, val outUs: Long)
+    private fun wantsEye(c: VideoClip) = c.memories?.look == com.cineforge.app.engine.MemoryStyle.EYE && c.cam3d == null && !c.gap
+    private fun eyeKey(c: VideoClip) = "eye|${c.uri}|${c.startMs}|${c.endMs}"
+    /** Null while nobody has looked for the eyes yet, or when none can be used. */
+    private fun eyePlan(p: Project, c: VideoClip): EyePlan? {
+        if (!wantsEye(c)) return null; val m = c.memories ?: return null; val store = com.cineforge.app.engine.EyeStore; val mine = store.trackFor(ctx, c) ?: return null
+        val n = m.items.count { it.uri !in memoryBad }; if (n == 0) return null; val run = TimelineOps.memoryRun(p, c.id); val total = run.sumOf { it.lengthMs } / 1000f; if (total < 0.3f) return null
+        val w = com.cineforge.app.engine.EyeTimes(m, n, total)
+        val plan by lazy { TransitionPlanner.plan(p) }
+        /** The piece that is shown at [q] seconds, and the moment of the file in it. */
+        fun source(q: Float): Pair<VideoClip, Long> {
+            var s = 0f; for (k in run) { val l = k.lengthMs / 1000f; if (q < s + l || k.id == run.last().id) { val d = (q - s).coerceIn(0f, l); if (k.isImage) return k to 0L
+                val i = p.clips.indexOfFirst { it.id == k.id }; val ct = plan.getOrNull(i); val ramp = ct?.let { TransitionPlanner.rampSegments(k, it) }
+                val t = if (ramp != null) ClipTiming.withRamp(0L, k.lengthMs * 1000L, k.startMs * 1000L, k.speed, ramp.first, ramp.second) else ClipTiming(0L, k.lengthMs * 1000L, k.startMs * 1000L, k.speed); return k to t.sourceUs((d * 1e6f).toLong()) }; s += l }
+            return c to c.startMs * 1000L
+        }
+        // Whoever stands still is flown into as they stand there.
+        val stop = (m.freezeAt * total).coerceAtMost(total - 0.05f); fun seen(q: Float) = source(if (m.freeze == 2 || m.freeze == 1 && q >= stop) stop else q)
+        val (a, au) = seen(w.in_); val (b, bu) = seen(w.out); val ta = store.trackFor(ctx, a) ?: mine; val tb = store.trackFor(ctx, b) ?: mine
+        val eye = when (m.eye) { 1 -> 0; 2 -> 1; else -> if (ta === tb) ta.better(au, bu) else ta.better(au) }
+        fun pick(t: com.cineforge.app.engine.EyeTrack, k: VideoClip, us: Long): Long { val at = t.best(us, eye); if (at < 0L) return at; return store.nearPlate(ctx, k.uri, us, eye)?.takeIf { kotlin.math.abs(at - us) < 430_000L } ?: at }
+        var pa = pick(ta, a, au); var pb = pick(tb, b, bu); if (pa < 0L) pa = pb; if (pb < 0L) pb = pa; if (pa < 0L) return EyePlan(w, mine, eye, a, -1L, null, au, b, -1L, null, bu)
+        fun file(k: VideoClip, us: Long) = store.plateFile(ctx, k.uri, us, eye).takeIf { it.name !in memoryBad }
+        val fa = file(a, pa); val fb = file(b, pb); return EyePlan(w, mine, eye, a, pa, fa ?: fb, au, b, pb, fb ?: fa, bu)
+    }
+
+    /** What to know about the eye in the clip, or null when all is well. */
+    fun eyeNote(c: VideoClip): String? {
+        if (!wantsEye(c) || memoryBusy != null) return null; val p = project ?: return null; if (eyeKey(c) in memoryBad) return "This clip couldn't be searched for an eye. The memories play without the flight."
+        val e = eyePlan(playable(p), c) ?: return null; val f = e.inPlate ?: return "No open eye found here. Use a clip where your face is close and well lit, with your eyes open. Without it the memories simply play."
+        val h = com.cineforge.app.engine.EyeStore.head(f) ?: return null; val px = h.r * (if (c.width > 0) c.width else 1920)
+        return if (px < 7f) "Your eye is small in this clip. A closer shot looks better." else if (h.around < 0.12f) "This clip is very dark. It works, more light looks better." else null
+    }
+
+    /** What still has to be made: a memory's pictures, (null) the cut-out of the person, or for the flight into an eye its path through the clip (-1) and the stills (their moment and eye). */
+    private class EyeJob(val clip: VideoClip, val us: Long, val eye: Int, val file: java.io.File?)
+    private fun eyeMissing(p: Project, c: VideoClip): List<EyeJob> {
+        if (!wantsEye(c) || c.memories?.items.isNullOrEmpty()) return emptyList(); val store = com.cineforge.app.engine.EyeStore
+        if (store.trackFor(ctx, c) == null) return if (eyeKey(c) in memoryBad) emptyList() else listOf(EyeJob(c, -1L, 0, null))
+        val e = eyePlan(p, c) ?: return emptyList(); return listOf(Triple(e.inClip, e.inAt, e.inPlate), Triple(e.outClip, e.outAt, e.outPlate)).filter { it.third != null && it.second >= 0L && !store.hasPlate(it.third!!) }.map { EyeJob(it.first, it.second, e.eye, it.third) }.distinctBy { it.file }
+    }
+    private fun memoriesMissing(p: Project): List<Pair<VideoClip, Any?>> {
         val store = com.cineforge.app.engine.MemoriesStore
         return p.clips.filter { it.memories != null && !it.gap }.flatMap { c ->
             c.memories!!.items.filter { it.uri !in memoryBad && !store.has(ctx, it) }.map { c to it } +
                 if (c.memories.items.isNotEmpty() && wantsCut(c) && cutKey(c) !in memoryBad && store.matteFor(ctx, c) == null) listOf(c to null) else emptyList()
-        }
+        } + p.clips.filter { wantsEye(it) }.flatMap { c -> eyeMissing(p, c).map { c to it } }.distinctBy { (it.second as EyeJob).let { j -> j.file?.name ?: eyeKey(j.clip) } }
     }
 
     /** Makes everything that is missing for [film] (asked again after every file, so edits meanwhile count). */
@@ -4486,7 +4528,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val store = com.cineforge.app.engine.MemoriesStore; var made = 0; val t0 = System.currentTimeMillis()
         while (true) {
             val need = film()?.let { memoriesMissing(it) }.orEmpty(); if (need.isEmpty()) break
-            val items = need.mapNotNull { it.second }.distinct()
+            val items = need.mapNotNull { it.second as? com.cineforge.app.engine.MemoryItem }.distinct()
             if (items.isNotEmpty()) {
                 val all = film()!!.clips.flatMap { it.memories?.items.orEmpty() }.distinct().size
                 tell("Preparing memories ${(all - items.size + 1).coerceAtLeast(1)} of $all…")
@@ -4495,6 +4537,23 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     items.take(2).map { i -> async(Dispatchers.Default) { if (!store.makeItem(ctx, i) { !isActive }) { ensureActive(); memoryBad += i.uri; CrashLog.log("memories", "can't read ${i.uri}"); withContext(Dispatchers.Main) { message = "One of your memories can't be opened (deleted or moved?), so it is left out." } } } }.awaitAll()
                 }
                 made += minOf(2, items.size)
+            } else if (need.any { it.second is EyeJob }) {
+                val jobs = need.mapNotNull { it.second as? EyeJob }; val store = com.cineforge.app.engine.EyeStore; val look = jobs.firstOrNull { it.us < 0L }
+                if (look != null) {
+                    val c = look.clip; tell("Finding your eye…"); withContext(Dispatchers.Default) {
+                        var said = -1
+                        val ok = try { store.makeTrack(ctx, c, { !isActive || film()?.clips?.none { it.uri == c.uri && it.startMs == c.startMs && it.endMs == c.endMs && wantsEye(it) } != false }) { f -> val q = (f * 100).toInt(); if (q != said) { said = q; viewModelScope.launch(Dispatchers.Main) { if (memoryLock.isLocked) tell("Finding your eye… $q%") } } } }
+                        catch (e: com.cineforge.app.engine.VideoFrames.Cancelled) { null } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { CrashLog.error("memories-eye", e); false }
+                        ensureActive(); if (ok == false) memoryBad += eyeKey(c)
+                    }
+                } else {
+                    // At most two: where the camera flies in and where it comes out.
+                    tell("Getting close to your eye…"); coroutineScope { jobs.take(2).map { j -> async(Dispatchers.Default) {
+                        val t = store.trackFor(ctx, j.clip); val ok = try { t != null && store.makePlate(ctx, j.clip, t, j.us, j.eye) { !isActive } } catch (e: com.cineforge.app.engine.VideoFrames.Cancelled) { null } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { CrashLog.error("memories-eye", e); false }
+                        ensureActive(); if (ok == false) j.file?.let { memoryBad += it.name }
+                    } }.awaitAll() }
+                }
+                made++
             } else {
                 val c = need.first().first; tell("Cutting you out…")
                 withContext(Dispatchers.Default) {
@@ -4522,16 +4581,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** [c] zoomed until it fills the frame; it slides so the person stays in it. */
     private fun filled(p: Project, c: VideoClip): VideoClip {
         val fa = frameAspect(p); val sa = c.width.toFloat() / c.height; val wide = sa > fa; val all = maxOf(sa / fa, fa / sa)
-        val store = com.cineforge.app.engine.MemoriesStore; val b = store.matteFor(ctx, c)?.let { store.matte(it) }?.takeIf { it.cover > 0.004f }
+        val store = com.cineforge.app.engine.MemoriesStore; val b = if (wantsEye(c)) null else store.matteFor(ctx, c)?.let { store.matte(it) }?.takeIf { it.cover > 0.004f }
+        val e = if (wantsEye(c)) com.cineforge.app.engine.EyeStore.trackFor(ctx, c)?.takeIf { it.seen > 0.1f } else null; fun middle(us: Long, about: Long) = if (b != null) b.middle(us, about) else e?.middle(us, about)
         // A close-up would hide every memory: then the person gets nine tenths of the width and stands at the bottom, so nothing is cut in mid-air.
         val close = wide && b != null && b.wide * all > 1f; val k = if (close) (0.9f / b!!.wide.coerceAtLeast(0.05f)).safeIn(1f, all) else all; val lim = (k - 1f) / 2f
         val base = c.copy(transform = c.transform.copy(x = 0f, y = if (close) (1f - k * fa / sa) / 2f else 0f, scale = k), keyframes = c.keyframes.filter { it.id !in moved })
-        if (b == null) return base
-        fun at(m: Pair<Float, Float>) = (-((if (wide) m.first else m.second - 0.1f) - 0.5f) * k).safeIn(-lim, lim)
+        if (b == null && e == null) return base
+        fun at(m: Pair<Float, Float>) = (-((if (wide) m.first else m.second - (if (e != null) -0.06f else 0.1f)) - 0.5f) * k).safeIn(-lim, lim)
         fun still(v: Float) = base.copy(transform = if (wide) base.transform.copy(x = v) else base.transform.copy(y = v))
-        if (c.isImage) return b.middle(0L, 1_000L)?.let { still(at(it)) } ?: base
+        if (c.isImage) return middle(0L, 1_000L)?.let { still(at(it)) } ?: base
         var last: Float? = null
-        val keys = (c.startMs..c.endMs step 250L).mapNotNull { t -> (b.middle(t * 1000L, 900_000L)?.let { at(it) } ?: last)?.let { last = it; Keyframe(t * 1000L, it, Ease.LINEAR) } }
+        val keys = (c.startMs..c.endMs step 250L).mapNotNull { t -> (middle(t * 1000L, 900_000L)?.let { at(it) } ?: last)?.let { last = it; Keyframe(t * 1000L, it, Ease.LINEAR) } }
         if (keys.isEmpty()) return base
         if (keys.maxOf { it.v } - keys.minOf { it.v } < 0.05f) return still(keys.map { it.v }.average().toFloat())
         return base.copy(keyframes = base.keyframes + KeyTrack(if (wide) "tx.x" else "tx.y", keys))
@@ -4541,7 +4601,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun fillMemories() {
         val p = project ?: return; if (p.isPhoto) return
         val store = com.cineforge.app.engine.MemoriesStore
-        fun open(c: VideoClip) = c.memories?.let { it.items.isNotEmpty() && !it.whole } == true && wantsCut(c) && c.transform.isIdentity && c.keyframes.none { it.id in moved } && memoryOffShape(c) && (store.matteFor(ctx, c)?.let { store.matte(it) }?.cover ?: 0f) > 0.004f
+        fun open(c: VideoClip) = c.memories?.let { it.items.isNotEmpty() && !it.whole } == true && (wantsCut(c) || wantsEye(c)) && c.transform.isIdentity && c.keyframes.none { it.id in moved } && memoryOffShape(c) && (if (wantsEye(c)) (com.cineforge.app.engine.EyeStore.trackFor(ctx, c)?.seen ?: 0f) > 0.1f else (store.matteFor(ctx, c)?.let { store.matte(it) }?.cover ?: 0f) > 0.004f)
         if (p.clips.none { open(it) }) return
         val n = p.copy(clips = p.clips.map { if (open(it)) filled(p, it) else it }); commit(n, rebuild = false, undoable = false); syncHolder(playable(n)); redraw()
     }

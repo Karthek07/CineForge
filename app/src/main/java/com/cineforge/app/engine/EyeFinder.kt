@@ -25,13 +25,15 @@ class EyeSpot(
     val open: Float,
     /** The edge of the lids, 16 points: 0 = one corner, 1–7 along the lower lid, 8 = the other corner, 9–15 along the upper lid. */
     val lid: FloatArray,
+    /** How sharp the picture is there (a moving head is blurred); only good for comparing pictures of the same eye. */
+    val crisp: Float = 0f,
 ) {
     val wide get() = hypot(bx - ax, by - ay)
     val angle get() = atan2(by - ay, bx - ax)
 }
 
 /** A face with both eyes: [left] is the one on the left of the picture. */
-class EyeFace(val left: EyeSpot, val right: EyeSpot, val size: Float, val cx: Float, val cy: Float, val sure: Float)
+class EyeFace(val left: EyeSpot, val right: EyeSpot, val size: Float, val cx: Float, val cy: Float, val sure: Float, val angle: Float)
 
 /**
  * Finds a face, its eyes, the edge of the lids and the iris. Nothing but arithmetic around four small models ([run]: name, input → outputs),
@@ -41,6 +43,8 @@ class EyeFinder(private val run: (String, FloatArray) -> Array<FloatArray>) {
     private class Box(val cx: Float, val cy: Float, val size: Float, val angle: Float, val score: Float)
     private var last: Box? = null; private var since = 0
     fun forget() { last = null; since = 0 }
+    /** The face is about here (pixels of the next picture). */
+    fun hint(cx: Float, cy: Float, size: Float, angle: Float) { last = Box(cx, cy, size * 1.5f, angle, 1f); since = 0 }
 
     /** The main face of [p], or null. */
     fun look(p: EyePic): EyeFace? {
@@ -109,7 +113,7 @@ class EyeFinder(private val run: (String, FloatArray) -> Array<FloatArray>) {
         val mx = (x0 + x1) / 2f; val my = (y0 + y1) / 2f; val side = max(x1 - x0, y1 - y0); val cc = cos(an); val ss = sin(an); val next = Box(mx * cc - my * ss, mx * ss + my * cc, side * 1.5f, an, sure)
         if (side < 12f || !side.isFinite()) return null to null
         val l = eye(p, x[33], y[33], x[133], y[133], false); val r = eye(p, x[362], y[362], x[263], y[263], true)
-        return EyeFace(l, r, side, next.cx, next.cy, sure) to next
+        return EyeFace(l, r, side, next.cx, next.cy, sure, an) to next
     }
 
     /** The eye between these corners. The model knows the eye on the left of the picture; the other one is shown to it in a mirror. */
@@ -118,16 +122,23 @@ class EyeFinder(private val run: (String, FloatArray) -> Array<FloatArray>) {
         // Twice: the second look is centred on what the first one found.
         repeat(2) {
             val cx = (x0 + x1) / 2f; val cy = (y0 + y1) / 2f; val an = atan2(y1 - y0, x1 - x0); val size = hypot(x1 - x0, y1 - y0) * 2.3f
-            val o = run("eye_iris.onnx", crop(p, cx, cy, size, an, 64, flip, 1f, 0f)); val e = o[0]; val i = o[1]; val ca = cos(an); val sa = sin(an)
+            val pic = crop(p, cx, cy, size, an, 64, flip, 1f, 0f); val o = run("eye_iris.onnx", pic); val e = o[0]; val i = o[1]; val ca = cos(an); val sa = sin(an)
             fun at(a: FloatArray, k: Int): FloatArray { var u = a[k * 3] / 64f - 0.5f; if (flip) u = -u; val v = a[k * 3 + 1] / 64f - 0.5f; return floatArrayOf(cx + (u * ca - v * sa) * size, cy + (u * sa + v * ca) * size) }
             val lid = FloatArray(32); for (k in 0 until 16) { val q = at(e, k); lid[k * 2] = q[0]; lid[k * 2 + 1] = q[1] }
             val c = at(i, 0); var r = 0f; for (k in 1..4) { val q = at(i, k); r += hypot(q[0] - c[0], q[1] - c[1]) / 4f }
             var gap = 0f; for (k in 3..5) { val lo = k; val up = k + 8; gap += hypot(lid[lo * 2] - lid[up * 2], lid[lo * 2 + 1] - lid[up * 2 + 1]) / 3f }
             val p0 = if (flip) 8 else 0; val p1 = if (flip) 0 else 8; val w = hypot(lid[16] - lid[0], lid[17] - lid[1])
-            out = EyeSpot(lid[p0 * 2], lid[p0 * 2 + 1], lid[p1 * 2], lid[p1 * 2 + 1], c[0], c[1], r, if (w > 1e-3f) gap / w else 0f, lid)
+            out = EyeSpot(lid[p0 * 2], lid[p0 * 2 + 1], lid[p1 * 2], lid[p1 * 2 + 1], c[0], c[1], r, if (w > 1e-3f) gap / w else 0f, lid, crisp(pic))
             val s = out!!; if (s.wide > 0.5f * hypot(bx - ax, by - ay) && s.wide < 1.6f * hypot(bx - ax, by - ay)) { x0 = s.ax; y0 = s.ay; x1 = s.bx; y1 = s.by }
         }
         return out!!
+    }
+
+    /** Fine steps against coarse ones, in the middle of an eye picture. */
+    private fun crisp(c: FloatArray): Float {
+        var a = 0f; var b = 0f; fun g(x: Int, y: Int): Float { val i = (y * 64 + x) * 3; return c[i] + c[i + 1] + c[i + 2] }
+        for (y in 20 until 44) for (x in 14 until 50) { val v = g(x, y); a += abs(v - g(x + 1, y)) + abs(v - g(x, y + 1)); b += abs(v - g(x + 5, y)) + abs(v - g(x, y + 5)) }
+        return if (b > 1e-4f) a / b else 0f
     }
 
     companion object {

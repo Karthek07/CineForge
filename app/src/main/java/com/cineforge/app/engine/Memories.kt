@@ -176,6 +176,8 @@ class MemoryDirector(
     private val freeX: Float = 0.3f,
     /** The head: its middle (0..1 of the width), its top (0..1 of the height), its width (0..1 of the width). Small clips keep off the face. */
     private val headX: Float = 0.5f, private val headTop: Float = 0.2f, private val headW: Float = 0.12f,
+    /** An eye was found to fly into; without one the memories simply come and go. */
+    private val flight: Boolean = true,
 ) {
     private val style = MemoryStyle.of(m.style)
     private val a = aspect
@@ -790,7 +792,7 @@ class MemoryDirector(
     private val times by lazy { EyeTimes(m, n, dur) }
     /** When each memory inside the eye begins. The first can already be seen in the pupil, the last one until the eye closes around it. */
     private val inEye: FloatArray by lazy {
-        val from = times.t1 - min(0.9f, (times.t1 - times.t0) * 0.34f); val to = times.t2; val per = 0.85f + 2.2f * many
+        val from = if (flight) times.t1 - min(0.9f, (times.t1 - times.t0) * 0.34f) else times.t1; val to = times.t2; val per = 0.85f + 2.2f * many
         val want = ((to - times.t1) / per).roundToInt().coerceIn(1, 200); val r = ArrayList<Float>(); r += from
         if (m.beat && beats.size > 2) { val gap = per * 0.8f; for (b in beats) if (b > times.t1 + gap * 0.5f && b < to - 0.3f && b - (if (r.size == 1) times.t1 else r.last()) >= gap) r += b }
         if (r.size == 1) for (i in 1 until want) r += times.t1 + (to - times.t1) * i / want
@@ -800,13 +802,14 @@ class MemoryDirector(
     /** Inside the eye: one memory after another, whole and sharp, each coming out of a soft light. How the camera gets in and out: [EyeCamera]. */
     private fun eye(s: MemScene, t: Float) {
         val w = times; s.vignette = 0.16f; s.grain = 0.10f
-        if (t <= inEye[0] || t >= w.t3) return
+        val end = if (flight) w.t3 else w.t2 + 0.45f; if (t <= inEye[0] || t >= end) return
         val j = max(0, lastAt(inEye, t)); val d = t - inEye[j]; val len = (if (j + 1 < inEye.size) inEye[j + 1] else w.t3) - inEye[j]
         fun shot(i: Int, al: Float) {
             val q = t - inEye[i]; val l = max(0.6f, (if (i + 1 < inEye.size) inEye[i + 1] else w.t3) - inEye[i]); val p = q / l; val dir = if (i % 2 == 0) 1f else -1f
             s.back += MemSprite(if (m.seed <= 1) mem(i) else shuffled(i), q, 0f, 0f, 0f, a * 1.002f, 1.002f).apply { big = true; zoom = 1.02f + 0.045f * (if (i % 3 == 1) 1f - p else p); panX = dir * 0.008f * (p - 0.5f); alpha = al; gain = 1f }
         }
-        val fade = 0.22f; if (j > 0 && d < fade) shot(j - 1, 1f); shot(j, if (j > 0) smooth(d / fade) else 1f)
+        val fade = 0.22f; if (j > 0 && d < fade) shot(j - 1, 1f); shot(j, if (j > 0) smooth(d / fade) else if (flight) 1f else smooth(d / 0.35f) )
+        if (!flight && t > w.t2) s.back.last().alpha = 1f - smooth((t - w.t2) / 0.45f)
         val inside = t in w.t1..w.t2; val hit = if (j > 0) exp(-d * 9f) else 0f; val pass = if (t >= w.t1) exp(-(t - w.t1) * 5f) else exp(-(w.t1 - t) * 11f); val leave = if (t <= w.t2) exp(-(w.t2 - t) * 9f) else exp(-(t - w.t2) * 9f)
         s.flash = (0.34f * hit + 0.30f * pass + 0.16f * leave) * punch; s.chroma = (0.30f * hit + 0.5f * pass) * punch; s.radial = 0.16f * hit * punch; s.glow = if (inside) 0.10f + 0.22f * max(hit, pass) * punch else 0.14f
         s.vignette = 0.24f; s.zoom = 1f + 0.012f * hit * punch + (if (len > 0f && inside) 0.0f else 0f)

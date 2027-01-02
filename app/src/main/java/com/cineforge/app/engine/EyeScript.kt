@@ -8,8 +8,25 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** The eye in the film's frame at one moment: its middle (heights of the frame, from the middle), radius of the iris, turn. */
-class EyeAt(val x: Float, val y: Float, val r: Float, val a: Float)
+/**
+ * The eye in the film's frame at one moment: its middle (heights of the frame, from the middle), and where one iris radius along the line of its
+ * corners ([ax], [ay]) and across it ([bx], [by]) ends up. A mirrored or stretched clip is in there too.
+ */
+class EyeAt(val x: Float, val y: Float, val ax: Float, val ay: Float, val bx: Float, val by: Float) {
+    val r get() = kotlin.math.sqrt(kotlin.math.abs(ax * by - ay * bx))
+    companion object {
+        fun of(x: Float, y: Float, r: Float, a: Float) = EyeAt(x, y, cos(a) * r, sin(a) * r, -sin(a) * r, cos(a) * r)
+
+        /** [s] (a place in the clip's own picture, which is [shape] wide for every 1 high) seen in the film through [map] (film → clip, see MemoryGl.draw). */
+        fun of(s: EyeTrack.Spot, shape: Float, map: FloatArray, asp: Float): EyeAt? {
+            val m = map; val d = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]); if (kotlin.math.abs(d) < 1e-12f) return null
+            val n = floatArrayOf(m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4], m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5], m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3])
+            fun go(x: Float, y: Float): FloatArray { val v = y * shape; val z = n[6] * x + n[7] * v + n[8]; return floatArrayOf(((n[0] * x + n[1] * v + n[2]) / z - 0.5f) * asp, (n[3] * x + n[4] * v + n[5]) / z - 0.5f) }
+            val c = go(s.x, s.y); val ca = cos(s.a) * s.r; val sa = sin(s.a) * s.r; val p = go(s.x + ca, s.y + sa); val q = go(s.x - sa, s.y + ca); val e = EyeAt(c[0], c[1], p[0] - c[0], p[1] - c[1], q[0] - c[0], q[1] - c[1])
+            return if (e.r.isFinite() && e.r > 1e-5f && c[0].isFinite() && c[1].isFinite()) e else null
+        }
+    }
+}
 
 /**
  * The story of "Into the eye": the shot runs, the camera flies into the eye ([t0]–[t1]), the memories fill the picture, it flies back out
@@ -69,8 +86,10 @@ object EyeCamera {
         val l = log(x); val s = exp(l); val o = EyeShot(); o.plate = plate; o.key = key; o.seed = seed.toFloat()
         // While the still comes in, the eye is where it is in the film; from then on it holds still.
         val still = ss(0.18f, 0.66f, l); val keep = ss(0.35f, 1f, still); val e = now ?: e0; fun mix(a: Float, b: Float) = a + (b - a) * keep
-        o.ex = mix(e.x, e0.x); o.ey = mix(e.y, e0.y); o.er = mix(e.r, e0.r); var d = (e0.a - e.a) % EyeFinder.TURN; if (d > EyeFinder.TURN / 2) d -= EyeFinder.TURN; if (d < -EyeFinder.TURN / 2) d += EyeFinder.TURN; o.ea = e.a + d * keep
-        o.s = s; o.still = still; o.tx = o.ex * (1f - 1f / s); o.ty = o.ey * (1f - 1f / s)
+        o.ex = mix(e.x, e0.x); o.ey = mix(e.y, e0.y); o.ax = mix(e.ax, e0.ax); o.ay = mix(e.ay, e0.ay); o.bx = mix(e.bx, e0.bx); o.by = mix(e.by, e0.by); o.s = s; o.still = still
+        // The eye moves to the middle of the frame while it grows, only as far as the picture reaches around it.
+        fun place(v: Float, half: Float): Float { val k = (kotlin.math.abs(v) / half).coerceIn(0f, 0.999f); val most = if (k < 1e-4f) 1f else 1f - (1f - s * (1f - k)) / k; return v - v * (1f - min(ss(0.05f, 1.5f, l), most).coerceIn(0f, 1f)) / s }
+        o.tx = place(o.ex, asp / 2f); o.ty = place(o.ey, 0.5f)
         val size = o.size; val far = ss(0.05f, 1f, size); o.roll = (if (into) 0.16f else -0.13f) * far * min(1f, l / 1.2f)
         // The pupil closes a little as the light falls in, then opens and lets us through.
         val p0 = plate.pupil; o.pupil = p0 + (0.33f - p0) * ss(0.08f, 0.30f, size) + (OPEN - 0.33f) * ss(0.34f, 1.15f * min(1f, max(asp, 0.56f)), size)

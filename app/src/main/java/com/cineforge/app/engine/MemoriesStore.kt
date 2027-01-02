@@ -55,12 +55,12 @@ object MemoriesStore {
     private const val VERSION = 7
 
     fun dir(ctx: Context) = File(ctx.filesDir, "memories").apply { mkdirs() }
-    private fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(9).joinToString("") { "%02x".format(it) }
+    internal fun hash(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).take(9).joinToString("") { "%02x".format(it) }
     fun itemFile(ctx: Context, i: MemoryItem) = File(dir(ctx), "i_${hash("$VERSION|${i.uri}|${i.image}|${i.startMs}")}.flip")
     fun has(ctx: Context, i: MemoryItem) = itemFile(ctx, i).length() > 32
 
     /** Enough memory for the most careful cut-out. */
-    private fun roomy(ctx: Context): Boolean { val m = android.app.ActivityManager.MemoryInfo(); (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(m); return m.totalMem > 7_000_000_000L && ctx.filesDir.usableSpace > 4_000_000_000L }
+    internal fun roomy(ctx: Context): Boolean { val m = android.app.ActivityManager.MemoryInfo(); (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(m); return m.totalMem > 7_000_000_000L && ctx.filesDir.usableSpace > 4_000_000_000L }
 
     /** Cut-outs are named after the file and the stretch of it they cover. */
     private fun matteStart(c: VideoClip) = "m_${hash("M5|${c.uri}")}_"
@@ -149,7 +149,7 @@ object MemoriesStore {
      * Pictures of a video for [each] (time, BGR, straight from the decoder or already in normal colours). When the phone's decoder
      * breaks on a file, the phone's own thumbnail reader gives them instead, one every [slowStep].
      */
-    private fun frames(ctx: Context, uri: Uri, from: Long, to: Long, slowStep: Long, long: Int, stop: () -> Boolean, want: (Long) -> Boolean, each: (Long, Mat, Boolean) -> Unit) {
+    internal fun frames(ctx: Context, uri: Uri, from: Long, to: Long, slowStep: Long, long: Int, stop: () -> Boolean, want: (Long) -> Boolean, each: (Long, Mat, Boolean) -> Unit) {
         var n = 0; var last = from - slowStep
         try { VideoFrames.decode(ctx, uri, from, to, long, color = true, isCancelled = stop, want = want) { t, m -> n++; last = max(last, t); each(t, m, true) }; if (n > 0) return }
         catch (e: VideoFrames.Cancelled) { throw e } catch (e: Exception) { CrashLog.log("memories", "the decoder gave up (${e.message}), reading it the slow way") }
@@ -334,7 +334,7 @@ object MemoriesStore {
      * [VideoFrames] turns every video into RGB the old way (BT.601), good enough for finding things. Pictures people look at need
      * the video's real colours: HD is BT.709, HDR is BT.2020 with its own brightness curve.
      */
-    private class Colour(private val m: Mat?, private val curve: Mat?, private val back: Mat?, private val toSdr: Mat?) {
+    internal class Colour(private val m: Mat?, private val curve: Mat?, private val back: Mat?, private val toSdr: Mat?) {
         fun fix(b: Mat): Mat {
             if (m == null) return b
             val o = Mat(); Core.transform(b, o, m); b.release()
@@ -353,7 +353,8 @@ object MemoriesStore {
             /** As an OpenCV matrix for B, G, R. */
             private fun bgr(k: DoubleArray) = Mat(3, 3, CvType.CV_32FC1).apply { put(0, 0, FloatArray(9) { i -> k[(2 - i / 3) * 3 + (2 - i % 3)].toFloat() }) }
 
-            fun of(ctx: Context, uri: Uri): Colour {
+            /** [code] = an HDR clip keeps its own code values (the film makes light of them), only the colour mix is put right. */
+            fun of(ctx: Context, uri: Uri, code: Boolean = false): Colour {
                 val ex = android.media.MediaExtractor()
                 val f = try { ex.setDataSource(ctx, uri, null); (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } } catch (e: Exception) { null } finally { ex.release() } ?: return Colour(null, null, null, null)
                 fun key(n: String) = if (f.containsKey(n)) runCatching { f.getInteger(n) }.getOrDefault(0) else 0
@@ -363,7 +364,7 @@ object MemoriesStore {
                 val old = st == android.media.MediaFormat.COLOR_STANDARD_BT601_PAL || st == android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC || (st == 0 && tall in 1..576)
                 if (old && !wide) return Colour(null, null, null, null)
                 val m = bgr(mul(if (wide) yuv(0.2627, 0.0593) else yuv(0.2126, 0.0722), inv(yuv(0.299, 0.114))))
-                if (!hdr) return Colour(m, null, null, null)
+                if (!hdr || code) return Colour(m, null, null, null)
                 val curve = Mat(1, 256, CvType.CV_32FC1); curve.put(0, 0, FloatArray(256) { i -> val v = i / 255.0; (if (tr == android.media.MediaFormat.COLOR_TRANSFER_HLG) { val e = if (v <= 0.5) v * v / 3 else (Math.exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12; (e.pow(1.2) * 1000 / 203) } else { val p = v.pow(1 / 78.84375); (max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p)).pow(1 / 0.1593017578125) * 10000 / 203 }).toFloat() })
                 val back = Mat(1, 256, CvType.CV_8UC1); back.put(0, 0, ByteArray(256) { i -> val l = (i / 255.0 * 2.0).pow(2); val s = if (l <= 0.7) l else 0.7 + 0.3 * (1 - Math.exp(-(l - 0.7) / 0.55)); (s.coerceIn(0.0, 1.0).pow(1 / 2.2) * 255 + 0.5).toInt().toByte() })
                 val to = bgr(doubleArrayOf(1.6605, -0.5876, -0.0728, -0.1246, 1.1329, -0.0083, -0.0182, -0.1006, 1.1187))
@@ -384,6 +385,8 @@ class MemoriesRuntime(
     val uri: String = "", val fps: Float = 30f,
     /** When the clip was split and the freeze falls into another piece: that moment of the file, and that piece's cut-outs. */
     val stillUs: Long = -1L, val stillMatte: File? = null,
+    /** "Into the eye": what was found, or null while it's being looked for (or when there is no eye). */
+    val eye: EyeRun? = null,
 )
 
 /** Textures for the pictures. */
@@ -472,6 +475,29 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
         return last[b.number]?.let { tex[it]?.also { t -> t.used = frame }?.id } ?: 0
     }
 
+    // The eye's pictures: read on another thread, then one after the other to the graphics chip.
+    private class EyeSet(val file: File, val job: FutureTask<EyeStore.Loaded?>) { var data: EyeStore.Loaded? = null; val id = IntArray(4); var step = 0; var tex: EyeTex? = null; var used = 0 }
+    private val eyes = LinkedHashMap<String, EyeSet>()
+    /** This eye comes soon. */
+    fun eyeSoon(f: File) {
+        val e = eyes.getOrPut(f.path) { EyeSet(f, FutureTask { runCatching { EyeStore.load(f, live) }.onFailure { CrashLog.error("memories-eye", it) }.getOrNull() }.also { POOL.execute(it) }) }; e.used = frame
+        if (e.step < 4 && e.job.isDone) up(e)
+        while (eyes.size > 2) { val k = eyes.entries.minByOrNull { it.value.used }!!; if (k.value.used >= frame) break; drop(k.value); eyes.remove(k.key) }
+    }
+    private fun up(e: EyeSet) {
+        val d = e.data ?: e.job.get()?.also { e.data = it } ?: run { e.step = 9; return }
+        when (e.step) { 0 -> { e.id[0] = MemTex.create(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, d.whole, 0) }; 1 -> { e.id[1] = MemTex.create(); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, d.close, 0) }; 2 -> e.id[2] = EyeGl.upload(d.plate.mask, d.plate.m, d.plate.m); 3 -> { e.id[3] = EyeGl.upload(d.plate.iris, EyePlate.IW, EyePlate.IH, true); e.tex = EyeTex(e.id[0], d.whole.width, d.whole.height, e.id[1], e.id[2], e.id[3]); d.whole.recycle(); d.close.recycle() } }
+        e.step++
+    }
+    private fun drop(e: EyeSet) { e.job.cancel(false); for (t in e.id) if (t != 0) GLES20.glDeleteTextures(1, intArrayOf(t), 0); e.id.fill(0); if (e.step < 4) e.data?.let { runCatching { it.whole.recycle(); it.close.recycle() } } }
+    override fun eye(shot: EyeShot): EyeTex? {
+        if (shot.key.isEmpty()) return null; val f = File(shot.key); eyeSoon(f); val e = eyes[f.path] ?: return null
+        if (e.step < 4) { if (!live) runCatching { e.job.get(60, TimeUnit.SECONDS) } else runCatching { e.job.get(if (hurry) 12L else 900L, TimeUnit.MILLISECONDS) }; if (e.job.isDone) while (e.step < 4) up(e) else hungry = true }
+        if (e.tex == null && !live) error("the close-up of the eye can't be read"); return e.tex
+    }
+    /** The still of this eye, as soon as it has been read (its numbers are needed to aim the camera). */
+    fun plate(f: File): EyePlate? = EyeStore.head(f)
+
     override fun aspect(mem: Int): Float = book(mem)?.let { it.w.toFloat() / it.h } ?: 1.78f
 
     /** The cut-out, when somebody was found in the clip. */
@@ -508,7 +534,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
 
     fun release() {
         closed = true; jobs.values.forEach { it.cancel(false) }; jobs.clear(); tex.values.forEach { GLES20.glDeleteTextures(1, intArrayOf(it.id), 0) }; tex.clear(); bytes = 0; done.clear()
-        dropCuts(); if (flowTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(flowTex), 0); flowTex = 0 }
+        eyes.values.forEach { drop(it) }; eyes.clear(); dropCuts(); if (flowTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(flowTex), 0); flowTex = 0 }
     }
 
     companion object {

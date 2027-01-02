@@ -32,8 +32,8 @@ class EyePlate(
     val iris: ByteArray,
     /** How bright the iris is (0..1), how colourful the picture is, how much noise there was. */
     val light: Float, val colour: Float, val noise: Float,
-    /** How bright the skin around it is (0..1). */
-    val around: Float,
+    /** How bright the skin around it is (0..1); how warm the colour of the iris is (brown above 0.1, blue below 0). */
+    val around: Float, val warm: Float,
 ) {
     companion object {
         const val REACH = 6f; const val IW = 64; const val IH = 16
@@ -50,10 +50,12 @@ class EyePlate(
             var c = sample(p, e, n, REACH); if (noise > 0.012f) c = calm(c, n, n, noise, rOut / e.r)
             if (up != null && e.r < 64f) {
                 // The part around the eye is worked out finer; further out the picture is out of focus anyway.
-                val side = min(ceil(2f * REACH * e.r).toInt(), 448); val half = side / 2f / e.r; var s = sample(p, e, side, half); if (noise > 0.008f) s = calm(s, side, side, noise, 1f); s = bigger(s, side, up); var k = side * 4
-                if (e.r < 14f && k <= 900) { s = bigger(s, k, up); k *= 4 }
+                val side = min(ceil(2f * REACH * e.r).toInt(), 448); val half = side / 2f / e.r; var s = sample(p, e, side, half); if (noise > 0.008f) s = calm(s, side, side, noise, 1f); s = bigger(s, side, up); val k = side * 4
                 lay(c, n, s, k, half)
             }
+            // In the dark a camera sees coloured blotches that aren't there: the darker, the calmer the colours. What is light and dark stays.
+            var li = 0f; for (i in 0 until n * n) li += c[i * 3] * 0.299f + c[i * 3 + 1] * 0.587f + c[i * 3 + 2] * 0.114f; val gloom = ((0.34f - li / (n * n)) / 0.20f).coerceIn(0f, 1f)
+            if (gloom > 0.02f) { val y0 = FloatArray(n * n) { c[it * 3] * 0.299f + c[it * 3 + 1] * 0.587f + c[it * 3 + 2] * 0.114f }; for (k in intArrayOf(0, 2)) { val d = soften(FloatArray(n * n) { c[it * 3 + k] - y0[it] }, n, n, (0.05f + 0.50f * gloom) * n / (2f * REACH)); for (i in d.indices) c[i * 3 + k] = (y0[i] + d[i] * (1f - 0.25f * gloom)).coerceIn(0f, 1f) }; for (i in y0.indices) c[i * 3 + 1] = ((y0[i] - 0.299f * c[i * 3] - 0.114f * c[i * 3 + 2]) / 0.587f).coerceIn(0f, 1f) }
             // 2. Where the lids are.
             val m = min(n / 2, 640) / 8 * 8; val small = shrink(c, n, m); val lid = lids(e, small, m)
             // 3. Reflections, and the iris as if they weren't there.
@@ -64,15 +66,17 @@ class EyePlate(
             val known = ring.filter { it >= 0f }; if (known.size < 5) return null; val mid = known.sorted()[known.size / 2]; for (k in 0 until IH) if (ring[k] < 0f) ring[k] = mid
             val high = FloatArray(IH) { k -> if (seen[k].size > 12) seen[k][seen[k].size * 68 / 100] else -1f }; val top = high.filter { it >= 0f }.sorted().let { it[it.size / 2] }
             val shine = FloatArray(m * m)
-            for (y in 0 until m) for (x in 0 until m) { val u = ((x + 0.5f) / per - REACH) / e.rx; val v = ((y + 0.5f) / per - REACH) / e.ry; val q = hypot(u, v); if (q > 1.05f) continue; val k = ((q - 0.36f) / 0.60f * IH).toInt().coerceIn(0, IH - 1); val base = max(high[k], top); val over = 0.04f + 0.55f * base; val t = lum[y * m + x] - base; shine[y * m + x] = ((t - over * 0.5f) / (over * 0.9f)).coerceIn(0f, 1f) * lid[y * m + x] * ((1.05f - q) / 0.08f).coerceIn(0f, 1f) }
+            for (y in 0 until m) for (x in 0 until m) { val u = ((x + 0.5f) / per - REACH) / e.rx; val v = ((y + 0.5f) / per - REACH) / e.ry; val q = hypot(u, v); if (q > 1.05f) continue; val k = ((q - 0.36f) / 0.60f * IH).toInt().coerceIn(0, IH - 1); val base = max(high[k], top); val over = 0.04f + 0.55f * base; val t = lum[y * m + x] - base; shine[y * m + x] = ((t - over * 0.5f) / (over * 0.9f)).coerceIn(0f, 1f) * lid[y * m + x] * ((0.90f - q) / 0.16f).coerceIn(0f, 1f) }
+            soften(shine, m, m, 0.045f * per).copyInto(shine)
             // 4. Its colours, ring by ring and round it: the light that falls on it stays, holes are filled from around.
             val col = Array(IH) { FloatArray(IW * 4) }
             for (k in 0 until IH) for (j in 0 until IW) for (s in 0 until 5) { val a = (j + 0.5f + (s - 2) * 0.35f) / IW * EyeFinder.TURN; val (x, y) = at(k, a); val i = y * m + x; var w = ((lid[i] - 0.6f) / 0.35f).coerceIn(0f, 1f); var sh = 0f; for (dy in -2..2) for (dx in -2..2) sh = max(sh, shine[(y + dy).coerceIn(0, m - 1) * m + (x + dx).coerceIn(0, m - 1)]); w *= (1f - sh * 4f).coerceIn(0f, 1f); col[k][j * 4] += small[i * 3] * w; col[k][j * 4 + 1] += small[i * 3 + 1] * w; col[k][j * 4 + 2] += small[i * 3 + 2] * w; col[k][j * 4 + 3] += w }
             val iris = ring(col); val pupil = pupil(ring, lum, lid, shine, m, per, e)
             val sk = ArrayList<Float>(); for (y in 0 until m step 5) for (x in 0 until m step 5) if (lid[y * m + x] < 0.05f) sk += lum[y * m + x]; sk.sort(); val skin = if (sk.isEmpty()) 0.5f else sk[sk.size * 6 / 10]
             var s0 = 0f; var k0 = 0f; for (y in 0 until m step 4) for (x in 0 until m step 4) { val i = (y * m + x) * 3; val a = max(small[i], max(small[i + 1], small[i + 2])); val b = min(small[i], min(small[i + 1], small[i + 2])); s0 += a - b; k0 += a + 0.02f }
+            var wr = 0f; var wb = 0f; var wm = 0f; for (i in 0 until IW * IH) { wr += iris[i * 3]; wb += iris[i * 3 + 2]; wm += max(iris[i * 3], max(iris[i * 3 + 1], iris[i * 3 + 2])) }; val warm = (wr - wb) / max(1e-3f, wm)
             val mk = ByteArray(m * m * 3); for (i in 0 until m * m) { mk[i * 3] = q(lid[i]); mk[i * 3 + 1] = q(shine[i]) }
-            return EyePlate(e.cx / p.w, e.cy / p.h, e.r / p.w, e.angle, e.rx, e.ry, pupil, n, ByteArray(n * n * 3) { q(c[it]) }, m, mk, ByteArray(iris.size) { q(iris[it]) }, mid, s0 / k0, noise, skin)
+            return EyePlate(e.cx / p.w, e.cy / p.h, e.r / p.w, e.angle, e.rx, e.ry, pupil, n, ByteArray(n * n * 3) { q(c[it]) }, m, mk, ByteArray(iris.size) { q(iris[it]) }, mid, s0 / k0, noise, skin, warm)
         }
 
         private fun q(v: Float) = (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte()
@@ -92,12 +96,12 @@ class EyePlate(
                 var t = 0f; var k = 0; var left = 0; var right = 0
                 for (c in cs) { val u = x + c[0] * a; val w = y + c[1] * b; if (!open(u, w)) continue; val d = v(x + c[0] * (a + 0.07f), y + c[1] * (b + 0.07f)) - v(x + c[0] * (a - 0.07f), y + c[1] * (b - 0.07f)); t += (d / range).coerceIn(-0.25f, 0.45f); k++; if (c[0] > 0.3f) right++; if (c[0] < -0.3f) left++ }
                 if (k < 14 || left < 3 || right < 3) return -1f
-                return t / k * (0.7f + 0.3f * min(1f, k / 40f)) - 0.10f * (hypot(x, y) / 0.3f).let { it * it } - 0.25f * abs(a - 1f) - 0.25f * abs(b - 1f) - 0.30f * abs(a - b)
+                return t / k * (0.7f + 0.3f * min(1f, k / 40f)) - 0.10f * (hypot(x, y) / 0.3f).let { it * it } - 0.11f * abs(a - 1f) - 0.11f * abs(b - 1f) - 0.22f * abs(a - b)
             }
             var b = floatArrayOf(0f, 0f, 1f, 1f); var top = score(0f, 0f, 1f, 1f); if (top < -0.9f) top = -0.9f
-            for (r in floatArrayOf(0.84f, 0.88f, 0.92f, 0.96f, 1f, 1.04f, 1.08f, 1.12f, 1.16f)) for (i in -6..6) for (j in -5..5) { val x = i * 0.045f; val y = j * 0.045f; val t = score(x, y, r, r); if (t > top) { top = t; b = floatArrayOf(x, y, r, r) } }
+            for (r in floatArrayOf(0.84f, 0.88f, 0.92f, 0.96f, 1f, 1.04f, 1.08f, 1.12f, 1.16f, 1.2f, 1.24f)) for (i in -6..6) for (j in -5..5) { val x = i * 0.045f; val y = j * 0.045f; val t = score(x, y, r, r); if (t > top) { top = t; b = floatArrayOf(x, y, r, r) } }
             var step = 0.03f
-            repeat(6) { var better = true; while (better) { better = false; for (k in 0 until 4) for (d in floatArrayOf(-step, step)) { val c = b.copyOf(); c[k] += d; if (c[2] !in 0.62f..1.25f || c[3] !in 0.75f..1.25f) continue; val t = score(c[0], c[1], c[2], c[3]); if (t > top + 1e-5f) { top = t; b = c; better = true } } }; step *= 0.6f }
+            repeat(6) { var better = true; while (better) { better = false; for (k in 0 until 4) for (d in floatArrayOf(-step, step)) { val c = b.copyOf(); c[k] += d; if (c[2] !in 0.62f..1.3f || c[3] !in 0.75f..1.3f) continue; val t = score(c[0], c[1], c[2], c[3]); if (t > top + 1e-5f) { top = t; b = c; better = true } } }; step *= 0.6f }
             // Not clear enough (dark, blurred): the model's word counts.
             val sure = ((top - 0.04f) / 0.08f).coerceIn(0f, 1f); for (k in 0 until 4) b[k] = (if (k < 2) 0f else 1f).let { it + (b[k] - it) * sure }
             val ca = cos(an); val sa = sin(an); val big = max(b[2], b[3])
