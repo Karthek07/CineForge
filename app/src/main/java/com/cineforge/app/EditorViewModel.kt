@@ -4467,14 +4467,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // Frozen in another piece of a split clip: every piece shows that one still.
         var stillUs = -1L; var stillCut: java.io.File? = null
         if (m.freeze != 0 && run.size > 1) { var s = 0f; val at = (m.freezeAt * total).coerceAtMost(total - 0.05f); for (k in run) { val l = k.lengthMs / 1000f; if (at < s + l || k.id == run.last().id) { if (k.id != c.id) { stillUs = k.startMs * 1000L + ((at - s).coerceIn(0f, l) * 1e6f * k.speed).toLong(); stillCut = if (wantsCut(k)) store.matteFor(ctx, k) else null }; break }; s += l } }
-        val fly = eyePlan(p, c)?.let { e -> com.cineforge.app.engine.EyeRun(e.times, e.track, e.eye, e.inPlate?.takeIf { com.cineforge.app.engine.EyeStore.hasPlate(it) }, e.outPlate?.takeIf { com.cineforge.app.engine.EyeStore.hasPlate(it) }, e.inUs, e.outUs) }
-        val key = listOf(m, files, cut, from, total, beats.toList(), stillUs, stillCut, fly?.track, fly?.eye, fly?.inPlate, fly?.outPlate, fly?.inUs, fly?.outUs)
+        val fly = eyePlan(p, c)?.let { e -> com.cineforge.app.engine.EyeRun(e.times, e.track, e.eye, e.inPlate?.takeIf { com.cineforge.app.engine.EyeStore.hasPlate(it) }, e.outPlate?.takeIf { com.cineforge.app.engine.EyeStore.hasPlate(it) }, e.inCut, e.outCut, e.inUs, e.outUs) }
+        val key = listOf(m, files, cut, from, total, beats.toList(), stillUs, stillCut, fly?.track, fly?.eye, fly?.inPlate, fly?.outPlate, fly?.inUs, fly?.outUs, fly?.inCut, fly?.outCut)
         memoryCache[c.id]?.let { if (it.first == key) return it.second }
         return com.cineforge.app.engine.MemoriesRuntime(m, files, cut, from, total, beats, if (c.isImage) "" else c.uri, c.fps, stillUs, stillCut, fly).also { memoryCache[c.id] = key to it }
     }
 
     /** "Into the eye" on [c]: when the camera flies, into which eye, and the stills it needs (made or not). */
-    private class EyePlan(val times: com.cineforge.app.engine.EyeTimes, val track: com.cineforge.app.engine.EyeTrack, val eye: Int, val inClip: VideoClip, val inAt: Long, val inPlate: java.io.File?, val inUs: Long, val outClip: VideoClip, val outAt: Long, val outPlate: java.io.File?, val outUs: Long)
+    private class EyePlan(val times: com.cineforge.app.engine.EyeTimes, val track: com.cineforge.app.engine.EyeTrack, val eye: Int, val inClip: VideoClip, val inAt: Long, val inPlate: java.io.File?, val inUs: Long, val outClip: VideoClip, val outAt: Long, val outPlate: java.io.File?, val outUs: Long, val inCut: Float, val outCut: Float)
     private fun wantsEye(c: VideoClip) = c.memories?.look == com.cineforge.app.engine.MemoryStyle.EYE && c.cam3d == null && !c.gap
     private fun eyeKey(c: VideoClip) = "eye|${c.uri}|${c.startMs}|${c.endMs}"
     /** Null while nobody has looked for the eyes yet, or when none can be used. */
@@ -4494,10 +4494,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val stop = (m.freezeAt * total).coerceAtMost(total - 0.05f); fun seen(q: Float) = source(if (m.freeze == 2 || m.freeze == 1 && q >= stop) stop else q)
         val (a, au) = seen(w.in_); val (b, bu) = seen(w.out); val ta = store.trackFor(ctx, a) ?: mine; val tb = store.trackFor(ctx, b) ?: mine
         val eye = when (m.eye) { 1 -> 0; 2 -> 1; else -> if (ta === tb) ta.better(au, bu) else ta.better(au) }
-        fun pick(t: com.cineforge.app.engine.EyeTrack, k: VideoClip, us: Long): Long { val at = t.best(us, eye); if (at < 0L) return at; return store.nearPlate(ctx, k.uri, us, eye)?.takeIf { kotlin.math.abs(at - us) < 430_000L } ?: at }
-        var pa = pick(ta, a, au); var pb = pick(tb, b, bu); if (pa < 0L) pa = pb; if (pb < 0L) pb = pa; if (pa < 0L) return EyePlan(w, mine, eye, a, -1L, null, au, b, -1L, null, bu)
+        /** The moments the film shows between [f] and [t] seconds, as far as they're in the same file. */
+        fun span(k: VideoClip, f: Float, t: Float): LongRange { val x = seen(f); val y = seen(t); val l = (if (x.first.uri == k.uri) x.second else seen((f + t) / 2f).second); val h = (if (y.first.uri == k.uri) y.second else l); return minOf(l, h)..maxOf(l, h) }
+        fun pick(t: com.cineforge.app.engine.EyeTrack, k: VideoClip, us: Long, r: LongRange): Long { val at = t.best(us, eye, r.first, r.last); if (at < 0L) return at; val w0 = if (at in r && r.last > r.first) r else (us - 420_000L)..(us + 420_000L); return if (at in w0) store.nearPlate(ctx, k.uri, at, eye, w0.first, w0.last) ?: at else at }
+        var pa = pick(ta, a, au, span(a, w.inFrom, w.inTo)); var pb = pick(tb, b, bu, span(b, w.outFrom, w.outTo)); if (pa < 0L) pa = pb; if (pb < 0L) pb = pa; if (pa < 0L) return EyePlan(w, mine, eye, a, -1L, null, au, b, -1L, null, bu, w.in_, w.out)
+        /** When the film shows the very moment of the still: there they change over, and nobody sees it. */
+        fun cut(us: Long, f: Float, t: Float, else_: Float): Float { var best = else_; var d = 30_000L; var q = f; while (q <= t) { val e = kotlin.math.abs(seen(q).second - us); if (e < d) { d = e; best = q }; q += 1f / 120f }; return best }
+        val ca = cut(pa, w.inFrom, w.inTo, w.in_); val cb = cut(pb, w.outFrom, w.outTo, w.out)
         fun file(k: VideoClip, us: Long) = store.plateFile(ctx, k.uri, us, eye).takeIf { it.name !in memoryBad }
-        val fa = file(a, pa); val fb = file(b, pb); return EyePlan(w, mine, eye, a, pa, fa ?: fb, au, b, pb, fb ?: fa, bu)
+        val fa = file(a, pa); val fb = file(b, pb); return EyePlan(w, mine, eye, a, pa, fa ?: fb, seen(ca).second, b, pb, fb ?: fa, seen(cb).second, ca, cb)
     }
 
     /** What to know about the eye in the clip, or null when all is well. */

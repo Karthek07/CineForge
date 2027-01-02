@@ -91,10 +91,10 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         if (!(t > w0.t0 && t < w0.t1 || t > w0.t2 && t < w0.t3)) return null
         val plate = EyeStore.head(f) ?: return null; gl.clipFrom = if (EyeStore.isCode(f)) HdrColor.from(holder.clipTransfer[clipId] ?: 3) else 0f
         val asp = w.toFloat() / h; val shape = a.srcW / a.srcH.coerceAtLeast(1f); val src = if (back) r.outUs else r.inUs; val from = a.timing.clipStartUs
-        val film = (from + (((if (back) w0.out else w0.in_) - now.fromS) * 1e6f).toLong()).coerceIn(from, from + a.timing.clipLengthUs - 1_000L)
+        val film = (from + (((if (back) r.outCut else r.inCut) - now.fromS) * 1e6f).toLong()).coerceIn(from, from + a.timing.clipLengthUs - 1_000L)
         // (A still that stands for the running film is framed as it was at its own moment.)
         val frozen = m !== lastMap; val held = r.track.at(src, r.eye)?.let { EyeAt.of(it, shape, if (frozen) m else map(film, a), asp) }; val here = r.track.at(own, r.eye)?.let { EyeAt.of(it, shape, m, asp) }
-        return EyeCamera.shot(w0, t, here, held, plate, f.path, asp, now.m.seed)
+        return EyeCamera.shot(w0, t, here, held, plate, f.path, asp, now.m.seed, if (back) r.outCut else r.inCut)
     }
     private var lastMap: FloatArray? = null
     /** Something of the eye or the memories is in the picture at [us] (or the picture needs the rest: it stands still, or has empty sides). */

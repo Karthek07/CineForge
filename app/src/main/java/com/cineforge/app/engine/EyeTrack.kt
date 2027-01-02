@@ -62,7 +62,13 @@ class EyeTrack(private val at: LongArray, private val v: FloatArray) {
     }
 
     /** The picture to fly into near [us]: eye open, sharp, and not far away in time. -1 when there is none. */
-    fun best(us: Long, eye: Int): Long {
+    fun best(us: Long, eye: Int, from: Long = us, to: Long = us): Long {
+        // Best of all a picture the film shows while the camera sets off ([from]–[to]): there the still takes over without anybody seeing it.
+        if (to > from) {
+            var top = 0.10f; var pick = -1L; var crisp = 1e-4f; for (i in at.indices) if (there(i) && at[i] in from..to) crisp = max(crisp, g(i, eye, CRISP))
+            for (i in at.indices) { if (at[i] !in from..to) continue; val q = g(i, eye, CRISP) / crisp; val s = worth(i, eye) * (0.15f + 0.85f * q * q) * (1f - 0.35f * abs(at[i] - us) / (to - from)); if (s > top) { top = s; pick = at[i] } }
+            if (pick >= 0L) return pick
+        }
         for (reach in longArrayOf(420_000L, 1_200_000L, 3_000_000L)) {
             var top = 0.04f; var pick = -1L; var crisp = 1e-4f; for (i in at.indices) if (there(i) && abs(at[i] - us) <= reach) crisp = max(crisp, g(i, eye, CRISP))
             for (i in at.indices) { val d = abs(at[i] - us); if (d > reach) continue; val q = g(i, eye, CRISP) / crisp; val s = worth(i, eye) * (0.15f + 0.85f * q * q) * (1f - 0.55f * d / reach); if (s > top) { top = s; pick = at[i] } }

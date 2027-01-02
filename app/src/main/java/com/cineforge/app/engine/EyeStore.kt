@@ -30,8 +30,8 @@ class EyeRun(
     val times: EyeTimes, val track: EyeTrack, val eye: Int,
     /** The stills flown into and out of (null = none there: the memories come without the flight). */
     val inPlate: File?, val outPlate: File?,
-    /** The moments of the file the film shows when the still takes over and when it lets go. */
-    val inUs: Long, val outUs: Long,
+    /** When (seconds of the run) the still takes over from the running film and when it lets go, and the moments of the file the film shows then. */
+    val inCut: Float, val outCut: Float, val inUs: Long, val outUs: Long,
 )
 
 /**
@@ -57,8 +57,8 @@ object EyeStore {
 
     private fun plateStart(uri: String, eye: Int) = "p_${MemoriesStore.hash("P$V|$uri")}_${eye}_"
     fun plateFile(ctx: Context, uri: String, us: Long, eye: Int) = File(MemoriesStore.dir(ctx), plateStart(uri, eye) + "$us.eye")
-    /** A still that was made already and is close enough to [us]. */
-    fun nearPlate(ctx: Context, uri: String, us: Long, eye: Int): Long? { val s = plateStart(uri, eye); return MemoriesStore.dir(ctx).list { _, n -> n.startsWith(s) && n.endsWith(".eye") }?.mapNotNull { it.removePrefix(s).removeSuffix(".eye").toLongOrNull() }?.filter { abs(it - us) <= 420_000L }?.minByOrNull { abs(it - us) } }
+    /** A still that was made already between [from] and [to], the one nearest to [us]. */
+    fun nearPlate(ctx: Context, uri: String, us: Long, eye: Int, from: Long, to: Long): Long? { val s = plateStart(uri, eye); return MemoriesStore.dir(ctx).list { _, n -> n.startsWith(s) && n.endsWith(".eye") }?.mapNotNull { it.removePrefix(s).removeSuffix(".eye").toLongOrNull() }?.filter { it in from..to }?.minByOrNull { abs(it - us) } }
     fun hasPlate(f: File) = f.length() > 2000
 
     /** One small model: [name] with [x] in, its outputs. */

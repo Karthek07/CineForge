@@ -46,6 +46,9 @@ class EyeTimes(m: Memories, n: Int, dur: Float) {
     }
     private fun mix(p: Float, q: Float, x: Float) = p + (q - p) * x
 
+    /** While the camera is here the running film is still sharp enough, and it's fast enough to hide a change. */
+    val inFrom get() = t0 + (t1 - t0) * 0.25f; val inTo get() = t0 + (t1 - t0) * 0.43f; val outFrom get() = t2 + (t3 - t2) * 0.60f; val outTo get() = t2 + (t3 - t2) * 0.80f
+
     companion object { const val CROSS_IN = 0.36f; const val CROSS_OUT = 0.70f }
 }
 
@@ -78,14 +81,14 @@ object EyeCamera {
 
     /**
      * The shot at [t], or null when the film (or a whole memory) is simply shown. [now] = the eye in the picture of this moment, [held] = the eye at the
-     * moment the still takes over. [plate] = the still that is flown into.
+     * moment the still takes over. [plate] = the still that is flown into, [cut] = when it takes over (or lets go).
      */
-    fun shot(w: EyeTimes, t: Float, now: EyeAt?, held: EyeAt?, plate: EyePlate?, key: String, asp: Float, seed: Int): EyeShot? {
+    fun shot(w: EyeTimes, t: Float, now: EyeAt?, held: EyeAt?, plate: EyePlate?, key: String, asp: Float, seed: Int, cut: Float): EyeShot? {
         val into = t > w.t0 && t < w.t1; val back = t > w.t2 && t < w.t3; if (!into && !back || plate == null) return null; val e0 = held ?: return null
         val len = if (into) w.t1 - w.t0 else w.t3 - w.t2; val x = if (into) (t - w.t0) / len else (t - w.t2) / len; fun log(q: Float) = if (into) inward(q, e0.r, asp) else outward(q, e0.r, asp)
         val l = log(x); val s = exp(l); val o = EyeShot(); o.plate = plate; o.key = key; o.seed = seed.toFloat()
-        // While the still comes in, the eye is where it is in the film; from then on it holds still.
-        val still = ss(0.18f, 0.66f, l); val keep = ss(0.35f, 1f, still); val e = now ?: e0; fun mix(a: Float, b: Float) = a + (b - a) * keep
+        // While the still comes in (that moment of the film is the same picture), the eye is where it is in the film; from then on it holds still.
+        val still = ss(cut - 0.055f, cut + 0.055f, t).let { if (into) it else 1f - it }; val keep = still; val e = now ?: e0; fun mix(a: Float, b: Float) = a + (b - a) * keep
         o.ex = mix(e.x, e0.x); o.ey = mix(e.y, e0.y); o.ax = mix(e.ax, e0.ax); o.ay = mix(e.ay, e0.ay); o.bx = mix(e.bx, e0.bx); o.by = mix(e.by, e0.by); o.s = s; o.still = still
         // The eye moves to the middle of the frame while it grows, only as far as the picture reaches around it.
         fun place(v: Float, half: Float): Float { val k = (kotlin.math.abs(v) / half).coerceIn(0f, 0.999f); val most = if (k < 1e-4f) 1f else 1f - (1f - s * (1f - k)) / k; return v - v * (1f - min(ss(0.05f, 1.5f, l), most).coerceIn(0f, 1f)) / s }
