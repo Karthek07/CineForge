@@ -190,7 +190,7 @@ void main() {
   vec4 mk = mask(l); float eye = mk.r;
   if (inClose > 0.001) {
     // A lens this close is only sharp where the eye is.
-    float soft = uSoft * 0.36 * smoothstep(1.12, 3.4, far); vec3 k = closeUp(l, soft);
+    float soft = uSoft * 0.34 * smoothstep(0.98, 2.9, far); vec3 k = closeUp(l, soft);
     // What no camera saw any more: the grain of the skin.
     float g = (noise(l * 23.0) - 0.5) * 0.55 + (noise(l * 51.0 + 7.0) - 0.5) * 0.35 + (noise(l * 117.0 + 3.0) - 0.5) * 0.25; k *= 1.0 + g * 0.13 * uOwn * (1.0 - eye) * (1.0 - smoothstep(0.05, 0.22, soft)) * smoothstep(0.05, 0.16, luma(k)); s = mix(s, k, inClose);
   }
