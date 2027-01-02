@@ -291,4 +291,65 @@ class MemoriesTest {
         TestKit.main { vm.updateMemories { it.copy(focus = 3, pull = 1f) } }; ready(); export("freeze4")?.let { f -> strip(f, "freeze4", listOf(100, 400, 700, 1000, 1400)) }
         done()
     }
+
+    private fun run(): com.cineforge.app.engine.EyeRun? { var r: com.cineforge.app.engine.EyeRun? = null; TestKit.main { r = vm.testHolder().anim[vm.project!!.clips[0].id]?.memories?.eye }; return r }
+    private fun frames(f: File, name: String, at: List<Float>, w: Int = 426, h: Int = 240) = strip(f, name, at.map { (it * 1000).toLong() }, w, h)
+    private fun flight(w: com.cineforge.app.engine.EyeTimes) = listOf(w.t0 - 0.1f, w.t0 + (w.t1 - w.t0) * 0.25f, w.t0 + (w.t1 - w.t0) * 0.36f, w.t0 + (w.t1 - w.t0) * 0.5f, w.t0 + (w.t1 - w.t0) * 0.62f, w.t0 + (w.t1 - w.t0) * 0.76f, w.t0 + (w.t1 - w.t0) * 0.9f, w.t1 + 0.1f, (w.t1 + w.t2) / 2f, w.t2 + (w.t3 - w.t2) * 0.15f, w.t2 + (w.t3 - w.t2) * 0.4f, w.t2 + (w.t3 - w.t2) * 0.6f, w.t2 + (w.t3 - w.t2) * 0.75f, w.t3 - 0.1f, w.t3 + 0.15f)
+    private fun lum(c: Int) = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
+    /** The pupil in the middle of the frame is dark, the iris around it has light fibres. */
+    private fun iris(f: File, t: Float, what: String) { val b = TestKit.frame(Uri.fromFile(f), (t * 1e6f).toLong(), 640, 360); val x = b.width / 2; val y = b.height / 2; val hole = lum(b.getPixel(x, y)); var top = 0; for (a in 0 until 72) for (r in 26..42 step 4) { val q = a * 0.0873; top = maxOf(top, lum(b.getPixel(x + (r * Math.cos(q)).toInt(), y + (r * Math.sin(q)).toInt()))) }; check(hole < 40 && top > 70, "$what: pupil $hole, fibres $top") }
+
+    /** v9.19: the flight into the eye. */
+    @Test
+    fun u_eye() {
+        TestKit.log("== Into the eye =="); val ctx = TestKit.ctx; open(TestKit.asset("person.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "tall.mp4", "coffee.jpg"), 15) }
+        check(TestKit.waitFor(60) { vm.project!!.clips[0].memories?.items?.size == 4 }, "memories added"); ready()
+        val r = run(); check(r?.inPlate != null && r.outPlate != null, "the eye was found"); r ?: return done(); val c = vm.project!!.clips[0]; check(c.memories!!.style == 15 && !c.memories!!.needsCut, "no cut-out needed")
+        val t = com.cineforge.app.engine.EyeStore.trackFor(ctx, c)!!; check(t.seen > 0.95f && t.count > 20, "seen in ${t.seen} of ${t.count} pictures"); val p = com.cineforge.app.engine.EyeStore.head(r.inPlate!!)!!; TestKit.log("     iris ${p.r * 640} px at ${p.cx * 640}, ${p.cy * 360}, light ${p.light}, around ${p.around}, pupil ${p.pupil}, flight ${r.times.t0} ${r.times.t1} ${r.times.t2} ${r.times.t3}, note ${vm.eyeNote(c)}")
+        check(p.r * 640 in 5.2f..9f && p.cy * 360 in 150f..176f, "where the eye is"); val w = r.times
+        export("eye", 720)?.let { f ->
+            frames(f, "eye", flight(w)); iris(f, w.t0 + (w.t1 - w.t0) * 0.5f, "flying in")
+            // Before and after, the shot is as it was.
+            val plain = TestKit.asset("person.mp4"); for (q in listOf(0.1f, w.t3 + 0.2f)) { val d = TestKit.diff(TestKit.frame(Uri.fromFile(f), (q * 1e6f).toLong(), 640, 360), TestKit.frame(plain, (q * 0.25f * 1e6f).toLong(), 640, 360)); check(d < 7, "the shot is untouched at $q s ($d)") }
+            // In the middle a whole memory, sharp.
+            val mid = TestKit.frame(Uri.fromFile(f), ((w.t1 + 0.4f) * 1e6f).toLong(), 640, 360); val d = (0..40).minOf { TestKit.diff(mid, TestKit.frame(TestKit.asset("take1.mp4"), it * 100_000L, 640, 360)) }; check(d < 14, "the first memory fills the picture ($d)")
+        }
+        // The other eye, another moment.
+        val x0 = p.cx; val side = if (r.eye == 0) 2 else 1; TestKit.main { vm.updateMemories { it.copy(eye = side, eyeAt = 0.3f) } }; ready(); val r2 = run()!!; val p2 = r2.inPlate?.let { com.cineforge.app.engine.EyeStore.head(it) }; check(p2 != null && kotlin.math.abs(p2.cx - x0) > 0.05f, "the other eye (${p2?.cx} instead of $x0)"); check(r2.times.t0 > w.t0 + 0.3f, "later (${r2.times.t0})")
+        export("eye_other", 360)?.let { f -> frames(f, "eye_other", flight(r2.times)); iris(f, r2.times.t0 + (r2.times.t1 - r2.times.t0) * 0.5f, "the other eye") }
+        // Saved and opened again: nothing is looked for twice.
+        var id = ""; TestKit.main { id = vm.project!!.id; vm.saveBlocking(); vm.openProject(id) }; SystemClock.sleep(1500); ready(5); check(run()?.inPlate != null && vm.project!!.clips[0].memories?.eye == side, "still there after opening again")
+        done()
+    }
+
+    @Test
+    fun v_eyeMore() {
+        TestKit.log("== Into the eye: mirrored, split, frozen, photo, nobody =="); open(TestKit.asset("person.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png"), 15) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); ready()
+        val r = run() ?: return check(false, "no eye").also { done() }; val w = r.times; val q = (w.t0 + (w.t1 - w.t0) * 0.5f); val whole = export("eye_whole")
+        // Split while the camera is on its way: both pieces show one flight.
+        TestKit.main { vm.clearSelection(); vm.seek(((w.t0 + (w.t1 - w.t0) * 0.4f) * 1000).toLong()); vm.splitAtPlayhead() }; check(TestKit.waitFor(20) { vm.project!!.clips.size == 2 }, "split"); ready(); val cut = export("eye_split")
+        if (whole != null && cut != null) for (t in listOf(w.t0 + 0.3f, q, w.t1 - 0.1f, w.t2 + 0.4f, w.t3 - 0.2f)) { val d = TestKit.diff(TestKit.frame(Uri.fromFile(whole), (t * 1e6f).toLong()), TestKit.frame(Uri.fromFile(cut), (t * 1e6f).toLong())); check(d < 7, "the same at $t as before the split ($d)") }
+        TestKit.main { vm.undo() }; check(TestKit.waitFor(10) { vm.project!!.clips.size == 1 }, "split undone")
+        TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.map { it.copy(transform = it.transform.copy(flipH = true, scale = 1.2f, rotation = 8f)) })) }; ready(); export("eye_mirror")?.let { f -> frames(f, "eye_mirror", flight(w)); iris(f, q, "mirrored and turned") }
+        TestKit.main { vm.undo(); vm.updateMemories { it.copy(freeze = 2, freezeAt = 0.8f) } }; ready(); export("eye_still")?.let { f -> frames(f, "eye_still", flight(w)); iris(f, q, "standing still") }
+        // A photo of the person, upright film.
+        val photo = File(TestKit.ctx.cacheDir, "me.png"); TestKit.frame(TestKit.asset("person.mp4"), 300_000L, 640, 360).let { b -> photo.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        open(Uri.fromFile(photo), aspect = Project.ASPECT_9_16); TestKit.main { val p = vm.project!!; vm.applyEdit(p.copy(clips = p.clips.map { it.copy(endMs = it.startMs + 8000) })); vm.addMemories(uris("tall.mp4", "scene.png", "take2.mp4"), 15) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "on a photo"); ready()
+        check(vm.project!!.clips[0].transform.scale > 1.3f, "the photo fills the upright frame (${vm.project!!.clips[0].transform.scale})"); val u = run(); check(u?.inPlate != null, "the eye in the photo"); if (u != null) export("eye_photo")?.let { f -> frames(f, "eye_photo", flight(u.times), 240, 426) }
+        // Nobody there.
+        open(TestKit.asset("take1.mp4")); TestKit.main { vm.addMemories(uris("scene.png", "coffee.jpg"), 15) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "on a clip with nobody in it"); ready(); val n = run(); check(n != null && n.inPlate == null, "no eye"); check(vm.eyeNote(vm.project!!.clips[0])?.startsWith("No open eye") == true, "it says so: ${vm.eyeNote(vm.project!!.clips[0])}")
+        if (n != null) export("eye_nobody")?.let { f -> frames(f, "eye_nobody", flight(n.times)) }
+        done()
+    }
+
+    /** What the preview shows, jumping around and playing. */
+    @Test
+    fun w_eyeLive() {
+        TestKit.log("== Into the eye: preview =="); open(TestKit.asset("person.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "tall.mp4"), 15) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); ready(); val w = run()?.times ?: return check(false, "no eye").also { done() }
+        val b = Bitmap.createBitmap(3 * 360, 3 * 400, Bitmap.Config.ARGB_8888); val cv = android.graphics.Canvas(b)
+        for ((i, t) in listOf(0.2f, w.t0 + (w.t1 - w.t0) * 0.4f, w.t0 + (w.t1 - w.t0) * 0.6f, w.t0 + (w.t1 - w.t0) * 0.85f, (w.t1 + w.t2) / 2f, w.t2 + (w.t3 - w.t2) * 0.2f, w.t2 + (w.t3 - w.t2) * 0.5f, w.t2 + (w.t3 - w.t2) * 0.8f, w.t3 + 0.1f).withIndex()) { settle((t * 1000).toLong()); SystemClock.sleep(900); val s = screen(); cv.drawBitmap(s, android.graphics.Rect(0, 0, s.width, s.width * 400 / 360), android.graphics.Rect(i % 3 * 360, i / 3 * 400, i % 3 * 360 + 360, i / 3 * 400 + 400), null) }
+        TestKit.show(b, "eye_live", 1080); TestKit.main { vm.seek(0); vm.togglePlay() }; SystemClock.sleep(9000); TestKit.main { vm.pause() }
+        // Through every style and back.
+        for (i in listOf(0, 11, 15, 4, 15, 2, 15)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(700) }; ready(); TestKit.main { vm.pause() }; check(run()?.inPlate != null, "back to the eye"); SystemClock.sleep(500); done()
+    }
 }
