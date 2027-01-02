@@ -793,8 +793,8 @@ class MemoryDirector(
     /** When each memory inside the eye begins. The first can already be seen in the pupil, the last one until the eye closes around it. */
     private val inEye: FloatArray by lazy {
         val from = if (flight) times.t1 - min(0.9f, (times.t1 - times.t0) * 0.34f) else times.t1; val to = times.t2; val per = 0.85f + 2.2f * many
-        val want = ((to - times.t1) / per).roundToInt().coerceIn(1, 200); val r = ArrayList<Float>(); r += from
-        if (m.beat && beats.size > 2) { val gap = per * 0.8f; for (b in beats) if (b > times.t1 + gap * 0.5f && b < to - 0.3f && b - (if (r.size == 1) times.t1 else r.last()) >= gap) r += b }
+        val want = ((to - times.t1) / min(per, max(0.6f, (to - times.t1) / n))).roundToInt().coerceIn(1, 200); val r = ArrayList<Float>(); r += from
+        if (m.beat && beats.size > 2) { val gap = (to - times.t1) / want * 0.8f; for (b in beats) if (b > times.t1 + gap * 0.5f && b < to - 0.3f && b - (if (r.size == 1) times.t1 else r.last()) >= gap) r += b }
         if (r.size == 1) for (i in 1 until want) r += times.t1 + (to - times.t1) * i / want
         r.toFloatArray()
     }

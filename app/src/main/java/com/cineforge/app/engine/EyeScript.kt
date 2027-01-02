@@ -37,12 +37,12 @@ class EyeTimes(m: Memories, n: Int, dur: Float) {
     /** The pictures of the clip used for the close-ups: in the middle of the change from the running film to the still, and back. */
     val in_: Float; val out: Float
     init {
-        val v = 0.45f + 1.1f * m.speed.coerceIn(0f, 1f); var a = 2.7f / v.coerceIn(0.55f, 1.7f); var b = 2.2f / v.coerceIn(0.55f, 1.7f); var head = min(0.9f, dur * 0.1f); var tail = min(0.7f, dur * 0.07f)
-        // A short clip gets a quicker flight rather than no memories.
-        val least = min(1.2f, dur * 0.25f); val k = min(1f, (dur - head - tail - least) / (a + b)).coerceAtLeast(0.15f); a *= k; b *= k
-        val want = max(least, n * mix(0.9f, 3.5f, m.many.coerceIn(0f, 1f))); val room = (dur - a - b - tail).coerceAtLeast(0f)
-        if (m.eyeAt >= 0f) head = (m.eyeAt.coerceIn(0f, 1f) * dur).coerceIn(0f, max(0f, room - min(least, room)))
-        t0 = head; t1 = t0 + a; t2 = min(t1 + want, max(t1 + 0.05f, dur - b - tail)); t3 = t2 + b; in_ = t0 + a * CROSS_IN; out = t2 + b * CROSS_OUT
+        val v = (0.45f + 1.1f * m.speed.coerceIn(0f, 1f)).coerceIn(0.55f, 1.7f); var a = 2.7f / v; var b = 2.2f / v; val tail = min(0.7f, dur * 0.07f)
+        val head = if (m.eyeAt >= 0f) min(m.eyeAt.coerceIn(0f, 1f) * dur, dur * 0.72f) else min(0.9f, dur * 0.1f); val left = dur - head - tail
+        // In a short clip the flight gets quicker, so there is time for the memories.
+        val least = min(max(1.2f, n * 0.9f), left * 0.40f); val k = min(1f, (left - least) / (a + b)); a *= k; b *= k
+        val want = max(least, n * mix(0.9f, 3.5f, m.many.coerceIn(0f, 1f)))
+        t0 = head; t1 = t0 + a; t2 = min(t1 + want, t1 + left - a - b); t3 = t2 + b; in_ = t0 + a * CROSS_IN; out = t2 + b * CROSS_OUT
     }
     private fun mix(p: Float, q: Float, x: Float) = p + (q - p) * x
 

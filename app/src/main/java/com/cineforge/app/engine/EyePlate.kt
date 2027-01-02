@@ -71,8 +71,8 @@ class EyePlate(
             // 4. Its colours, ring by ring and round it: the light that falls on it stays, holes are filled from around.
             val col = Array(IH) { FloatArray(IW * 4) }
             for (k in 0 until IH) for (j in 0 until IW) for (s in 0 until 5) { val a = (j + 0.5f + (s - 2) * 0.35f) / IW * EyeFinder.TURN; val (x, y) = at(k, a); val i = y * m + x; var w = ((lid[i] - 0.6f) / 0.35f).coerceIn(0f, 1f); var sh = 0f; for (dy in -2..2) for (dx in -2..2) sh = max(sh, shine[(y + dy).coerceIn(0, m - 1) * m + (x + dx).coerceIn(0, m - 1)]); w *= (1f - sh * 4f).coerceIn(0f, 1f); col[k][j * 4] += small[i * 3] * w; col[k][j * 4 + 1] += small[i * 3 + 1] * w; col[k][j * 4 + 2] += small[i * 3 + 2] * w; col[k][j * 4 + 3] += w }
-            val iris = ring(col); val pupil = pupil(ring, lum, lid, shine, m, per, e)
-            val sk = ArrayList<Float>(); for (y in 0 until m step 5) for (x in 0 until m step 5) if (lid[y * m + x] < 0.05f) sk += lum[y * m + x]; sk.sort(); val skin = if (sk.isEmpty()) 0.5f else sk[sk.size * 6 / 10]
+            val iris = natural(ring(col), mid / skin0(small, lid, lum, m)); val pupil = pupil(ring, lum, lid, shine, m, per, e)
+            val skin = skin0(small, lid, lum, m)
             var s0 = 0f; var k0 = 0f; for (y in 0 until m step 4) for (x in 0 until m step 4) { val i = (y * m + x) * 3; val a = max(small[i], max(small[i + 1], small[i + 2])); val b = min(small[i], min(small[i + 1], small[i + 2])); s0 += a - b; k0 += a + 0.02f }
             var wr = 0f; var wb = 0f; var wm = 0f; for (i in 0 until IW * IH) { wr += iris[i * 3]; wb += iris[i * 3 + 2]; wm += max(iris[i * 3], max(iris[i * 3 + 1], iris[i * 3 + 2])) }; val warm = (wr - wb) / max(1e-3f, wm)
             val mk = ByteArray(m * m * 3); for (i in 0 until m * m) { mk[i * 3] = q(lid[i]); mk[i * 3 + 1] = q(shine[i]) }
@@ -156,6 +156,23 @@ class EyePlate(
                 }
             }
             return out
+        }
+
+        /** How bright the skin around the eye is. */
+        private fun skin0(c: FloatArray, lid: FloatArray, lum: FloatArray, m: Int): Float { val l = ArrayList<Float>(); for (y in 0 until m step 5) for (x in 0 until m step 5) if (lid[y * m + x] < 0.05f) l += lum[y * m + x]; l.sort(); return if (l.isEmpty()) 0.5f else max(0.01f, l[l.size * 6 / 10]) }
+
+        /**
+         * No eye is violet or pink: that is the coating of glasses, a screen or a coloured lamp. Green lies between red and blue in every iris (or above
+         * both), and an eye that is much darker than the skin is brown unless it is clearly blue. Round the iris the colour changes only a little.
+         */
+        private fun natural(c: FloatArray, dark: Float): FloatArray {
+            val n = c.size / 3; val a = FloatArray(3); for (i in 0 until n) for (q in 0..2) a[q] += c[i * 3 + q] / n
+            fun sort(v: FloatArray) { if (v[1] < v[0] && v[1] < v[2]) { if (v[0] >= v[2]) { val t = v[1]; v[1] = v[2]; v[2] = t } else { val t = v[1]; v[1] = v[0]; v[0] = t } } }
+            val was = (a[0] - a[2]) / max(1e-3f, max(a[0], max(a[1], a[2]))); val strange = ((min(a[0], a[2]) - a[1]) / max(1e-3f, max(a[0], a[2])) / 0.06f).coerceIn(0f, 1f); sort(a)
+            val la = max(1e-3f, a[0] * 0.299f + a[1] * 0.587f + a[2] * 0.114f); val k = floatArrayOf(a[0] / la, a[1] / la, a[2] / la); val brown = strange * ((0.52f - dark) / 0.14f).coerceIn(0f, 1f) * ((was + 0.45f) / 0.15f).coerceIn(0f, 1f); val b = floatArrayOf(1.42f, 0.93f, 0.60f); for (q in 0..2) k[q] += (b[q] - k[q]) * brown
+            val v = FloatArray(3); val own = 0.35f * (1f - strange)
+            for (i in 0 until n) { for (q in 0..2) v[q] = c[i * 3 + q]; val l = v[0] * 0.299f + v[1] * 0.587f + v[2] * 0.114f; sort(v); val lv = max(1e-4f, v[0] * 0.299f + v[1] * 0.587f + v[2] * 0.114f); for (q in 0..2) c[i * 3 + q] = l * (k[q] + (v[q] / lv - k[q]) * own) }
+            return c
         }
 
         /** The pupil's radius where it can be seen (light eyes): the step from dark to light nearest to the middle. Dark eyes get an ordinary one. */
