@@ -4511,7 +4511,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             memoryTick++
             project?.let { syncHolder(playable(it)) }; redraw()
         }
-        if (made > 0) CrashLog.log("memories", "$made files made in ${(System.currentTimeMillis() - t0) / 1000} s")
+        // The cut-out needs up to 1 GB; give it back now, the film needs the room.
+        if (made > 0) { withContext(Dispatchers.Default) { com.cineforge.app.engine.Ort.free() }; CrashLog.log("memories", "$made files made in ${(System.currentTimeMillis() - t0) / 1000} s") }
     }
 
     /** The shot's shape isn't the film's: around a cut-out person there would be a straight edge and emptiness. */

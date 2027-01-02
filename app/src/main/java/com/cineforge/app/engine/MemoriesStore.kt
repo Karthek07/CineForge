@@ -196,7 +196,7 @@ object MemoriesStore {
                     val m = Mat(h, w, CvType.CV_8U); m.put(0, 0, raw); val c0 = Mat(); Utils.bitmapToMat(b, c0); val g = Mat(); Imgproc.cvtColor(c0, g, Imgproc.COLOR_RGBA2GRAY); c0.release(); gate.apply(m, g); g.release(); return m
                 }
                 // The model's outline is a soft ramp, eight pixels wide in Full HD; measured against known outlines, half of its mistakes are gone when the ramp is this steep.
-                val steep = Mat(1, 256, CvType.CV_8U).apply { put(0, 0, ByteArray(256) { i -> val x = ((i / 255f - 0.12f) / 0.72f).coerceIn(0f, 1f); (x * x * (3f - 2f * x) * 255f + 0.5f).toInt().toByte() }) }
+                val steep = Mat(1, 256, CvType.CV_8U).apply { put(0, 0, ByteArray(256) { i -> val x = ((i / 255f - 0.16f) / 0.70f).coerceIn(0f, 1f); (x * x * (3f - 2f * x) * 255f + 0.5f).toInt().toByte() }) }
                 fun add(t: Long, m: Mat) { val o = Mat(); Core.LUT(m, steep, o); val raw = ByteArray(w * h); o.get(0, 0, raw); o.release(); keep(t, raw) }
                 if (c.isImage) {
                     val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(c.uri))) { d, i, _ -> val k = min(1f, (if (roomy(ctx)) 2560f else 1920f) / max(i.size.width, i.size.height)); d.setTargetSize((i.size.width * k).roundToInt().coerceAtLeast(16), (i.size.height * k).roundToInt().coerceAtLeast(16)); d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
@@ -406,7 +406,7 @@ class MemoryPlayer(private val live: Boolean, private val onReady: () -> Unit) :
     private val tex = LinkedHashMap<Long, Tex>(128, 0.75f, true); private var bytes = 0L
     private val jobs = ConcurrentHashMap<Long, FutureTask<Unit>>(); private val done = ConcurrentHashMap<Long, Made>()
     private val last = HashMap<Int, Long>(); private val asked = LinkedHashSet<Long>()
-    private val budget = if (live) 180_000_000L else 400_000_000L
+    private val budget = if (live) 180_000_000L else 300_000_000L
     private val waiting = AtomicInteger(); @Volatile private var closed = false
     /** Counts the drawn frames; pictures of the last ones are never thrown away, and old requests aren't worth loading any more. */
     @Volatile private var frame = 0
