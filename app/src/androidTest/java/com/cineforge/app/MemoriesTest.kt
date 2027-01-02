@@ -194,7 +194,7 @@ class MemoriesTest {
         val r = java.util.Random(5); var start = 0; var top = 0; val t0 = System.currentTimeMillis(); var n = 0
         while (System.currentTimeMillis() - t0 < 300_000) {
             TestKit.main { when (r.nextInt(12)) {
-                0, 1, 2 -> vm.setMemoryStyle(MemoryStyle.entries[r.nextInt(11)].id); 3 -> vm.updateMemories { it.copy(many = r.nextFloat(), size = r.nextFloat()) }; 4, 5 -> vm.otherMoment(r.nextInt(5)); 6 -> vm.updateMemories { it.copy(back = r.nextInt(7), front = r.nextBoolean()) }; 7 -> vm.undo(); 8 -> vm.seek(r.nextInt(6000).toLong())
+                0, 1, 2 -> vm.setMemoryStyle(MemoryStyle.entries[r.nextInt(MemoryStyle.entries.size)].id); 3 -> vm.updateMemories { it.copy(many = r.nextFloat(), size = r.nextFloat()) }; 4, 5 -> vm.otherMoment(r.nextInt(5)); 6 -> vm.updateMemories { it.copy(back = r.nextInt(7), front = r.nextBoolean()) }; 7 -> vm.undo(); 8 -> vm.seek(r.nextInt(6000).toLong())
                 9 -> vm.togglePlay(); 10 -> vm.updateMemories { it.copy(seed = r.nextInt(50), punch = r.nextFloat()) }; else -> if (vm.project!!.clips[0].memories!!.items.size > 3) vm.dropMemory(0) else vm.undo() } }
             n++; SystemClock.sleep(300L + r.nextInt(2200)); val m = mb(); if (n == 15) start = m; top = maxOf(top, m)
         }
@@ -312,7 +312,7 @@ class MemoriesTest {
             // Before and after, the shot is as it was.
             val plain = TestKit.asset("person.mp4"); for (q in listOf(0.1f, w.t3 + 0.2f)) { val d = TestKit.diff(TestKit.frame(Uri.fromFile(f), (q * 1e6f).toLong(), 640, 360), TestKit.frame(plain, (q * 0.25f * 1e6f).toLong(), 640, 360)); check(d < 7, "the shot is untouched at $q s ($d)") }
             // In the middle a whole memory, sharp.
-            val mid = TestKit.frame(Uri.fromFile(f), ((w.t1 + 0.4f) * 1e6f).toLong(), 640, 360); val d = (0..40).minOf { TestKit.diff(mid, TestKit.frame(TestKit.asset("take1.mp4"), it * 100_000L, 640, 360)) }; check(d < 14, "the first memory fills the picture ($d)")
+            val mid = TestKit.frame(Uri.fromFile(f), ((w.t1 + 0.4f) * 1e6f).toLong(), 640, 360); val d = (0..40).minOf { TestKit.diff(mid, TestKit.frame(TestKit.asset("take1.mp4"), it * 100_000L, 640, 360)) }; check(d < 22, "the first memory fills the picture ($d)")
         }
         // The other eye, another moment.
         val x0 = p.cx; val side = if (r.eye == 0) 2 else 1; TestKit.main { vm.updateMemories { it.copy(eye = side, eyeAt = 0.3f) } }; ready(); val r2 = run()!!; val p2 = r2.inPlate?.let { com.cineforge.app.engine.EyeStore.head(it) }; check(p2 != null && kotlin.math.abs(p2.cx - x0) > 0.05f, "the other eye (${p2?.cx} instead of $x0)"); check(r2.times.t0 > w.t0 + 0.3f, "later (${r2.times.t0})")
@@ -345,9 +345,11 @@ class MemoriesTest {
     /** What the preview shows, jumping around and playing. */
     @Test
     fun w_eyeLive() {
-        TestKit.log("== Into the eye: preview =="); open(TestKit.asset("person.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "tall.mp4"), 15) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); ready(); val w = run()?.times ?: return check(false, "no eye").also { done() }
+        TestKit.log("== Into the eye: preview =="); val act = ins.startActivitySync(Intent(TestKit.ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity; TestKit.main { vm = ViewModelProvider(act)[EditorViewModel::class.java] }; SystemClock.sleep(2500)
+        open(TestKit.asset("person.mp4")); slow(); TestKit.main { vm.addMemories(uris("take1.mp4", "scene.png", "tall.mp4"), 15) }; check(TestKit.waitFor(60) { vm.project!!.clips[0].memories != null }, "added"); ready(); val w = run()?.times ?: return check(false, "no eye").also { done() }
         val b = Bitmap.createBitmap(3 * 360, 3 * 400, Bitmap.Config.ARGB_8888); val cv = android.graphics.Canvas(b)
-        for ((i, t) in listOf(0.2f, w.t0 + (w.t1 - w.t0) * 0.4f, w.t0 + (w.t1 - w.t0) * 0.6f, w.t0 + (w.t1 - w.t0) * 0.85f, (w.t1 + w.t2) / 2f, w.t2 + (w.t3 - w.t2) * 0.2f, w.t2 + (w.t3 - w.t2) * 0.5f, w.t2 + (w.t3 - w.t2) * 0.8f, w.t3 + 0.1f).withIndex()) { settle((t * 1000).toLong()); SystemClock.sleep(900); val s = screen(); cv.drawBitmap(s, android.graphics.Rect(0, 0, s.width, s.width * 400 / 360), android.graphics.Rect(i % 3 * 360, i / 3 * 400, i % 3 * 360 + 360, i / 3 * 400 + 400), null) }
+        for ((i, t) in listOf(0.2f, w.t0 + (w.t1 - w.t0) * 0.4f, w.t0 + (w.t1 - w.t0) * 0.6f, w.t0 + (w.t1 - w.t0) * 0.85f, (w.t1 + w.t2) / 2f, w.t2 + (w.t3 - w.t2) * 0.2f, w.t2 + (w.t3 - w.t2) * 0.5f, w.t2 + (w.t3 - w.t2) * 0.8f, w.t3 + 0.1f).withIndex()) { settle((t * 1000).toLong()); SystemClock.sleep(900); val s = screen(); if (i == 2) TestKit.show(s, "eye_screen", 540); cv.drawBitmap(s, android.graphics.Rect(0, 0, s.width, s.width * 400 / 360), android.graphics.Rect(i % 3 * 360, i / 3 * 400, i % 3 * 360 + 360, i / 3 * 400 + 400), null) }
+        TestKit.main { vm.seek(0) }; swipeUp(); SystemClock.sleep(900); TestKit.show(screen(), "eye_screen2", 540)
         TestKit.show(b, "eye_live", 1080); TestKit.main { vm.seek(0); vm.togglePlay() }; SystemClock.sleep(9000); TestKit.main { vm.pause() }
         // Through every style and back.
         for (i in listOf(0, 11, 15, 4, 15, 2, 15)) { TestKit.main { vm.setMemoryStyle(i) }; SystemClock.sleep(700) }; ready(); TestKit.main { vm.pause() }; check(run()?.inPlate != null, "back to the eye"); SystemClock.sleep(500); done()

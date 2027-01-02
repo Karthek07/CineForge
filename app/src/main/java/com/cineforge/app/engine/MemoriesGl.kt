@@ -225,7 +225,7 @@ class MemoryGl(private val makeTex: (w: Int, h: Int) -> Int) {
     internal fun mean(n: String, src: Int, low: Float = 0f): Int { val p = prog("mean", MemShaders.MEAN); val o = fbo(n, 1, 1); into(o); p.use(); p.tex("uTex", 0, src); p.f("uLow", low); full(p); return o.tex }
     internal fun head(p: Prog) { p.f("uHdr", if (hdr) 1f else 0f); p.f("uWhite", white) }
     /** The clip's picture doesn't reach all corners of the frame. */
-    private fun offFrame(m: FloatArray): Boolean {
+    fun offFrame(m: FloatArray): Boolean {
         for (i in 0 until 4) { val x = (i % 2).toFloat(); val y = (i / 2).toFloat(); val z = m[6] * x + m[7] * y + m[8]; val u = (m[0] * x + m[1] * y + m[2]) / z; val v = (m[3] * x + m[4] * y + m[5]) / z; if (u < -0.004f || u > 1.004f || v < -0.004f || v > 1.004f) return true }
         return false
     }

@@ -71,6 +71,8 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         val jumped = lastUs == Long.MIN_VALUE || us < lastUs || us - lastUs > 250_000L; val moved = us != lastUs; lastUs = us; p.patience = if (jumped) 260 else 0; p.hurry = !jumped && moved
         val m = map(us, a); val person = p.person; val run = now.eye; val flight = run?.inPlate != null && run.outPlate != null; val key = "$w $h ${person != null} $flight"
         if (director == null || directorFor != key) { directorFor = key; val at = place(person, m); director = MemoryDirector(now.m, now.files.size, w.toFloat() / h, now.totalS, person != null, now.beats, at[0], at[1], at[2], at[3], flight) }
+        // The shot before and after the flight is left exactly as it is.
+        if (now.m.look == MemoryStyle.EYE && !away(now, run, flight, a, p, us)) return false
         lastMap = m; val d = director ?: return false; val t = now.fromS + (us - a.timing.clipStartUs).coerceAtLeast(0L) / 1e6f
         val own = if (srcUs >= 0L) srcUs else a.timing.sourceUs(us); val still = frozen(now, a, p, inputTexId, us, t, own, m, jumped)
         if (person != null) if (still != null) p.matteFor(still.srcUs, now.stillMatte) else p.matteFor(own)
@@ -95,6 +97,11 @@ class MemoriesPainter(private val ctx: Context, private val hdr: Boolean, privat
         return EyeCamera.shot(w0, t, here, held, plate, f.path, asp, now.m.seed)
     }
     private var lastMap: FloatArray? = null
+    /** Something of the eye or the memories is in the picture at [us] (or the picture needs the rest: it stands still, or has empty sides). */
+    private fun away(now: MemoriesRuntime, r: EyeRun?, flight: Boolean, a: ClipAnim, p: MemoryPlayer, us: Long): Boolean {
+        val w0 = r?.times ?: return false; val t = now.fromS + (us - a.timing.clipStartUs).coerceAtLeast(0L) / 1e6f; if (t > w0.t0 && t < w0.t3 + (if (flight) 0f else 0.5f) || now.m.freeze != 0) return true
+        (if (t <= w0.t0 && t > w0.t0 - 1.5f) r.inPlate else null)?.let { p.eyeSoon(it) }; return gl.offFrame(map(us, a))
+    }
 
     private var shot: FreezeShot? = null; private var lastT = -1f
     /** The still to draw instead of the video, or null while the person moves. */

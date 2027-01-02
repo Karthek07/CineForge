@@ -81,7 +81,7 @@ internal class EyeGl(private val gl: MemoryGl) {
             // Dark pictures get more light the closer we come; a dark iris even more, so its fibres can be seen.
             val all = (0.40f / pa.around.coerceIn(0.02f, 1f)).coerceIn(1f, 4f); val lit = 1f + (all - 1f) * near; val dark = ss(0.50f, 0.22f, pa.light / pa.around.coerceAtLeast(0.03f)) * ss(0.10f, 0.30f, pa.warm) * ss(0.03f, 0.09f, pa.colour); val iris = ((0.27f - 0.11f * dark) / (pa.light * all).coerceIn(0.01f, 1f)).coerceIn(0.9f, 3.4f); p.f("uLight", lit, 1f + (iris - 1f) * near)
             p.f("uBrown", dark * near); p.f("uWarm", ss(0.02f, 0.08f, pa.colour))
-            p.f("uPupil", e.pupil); p.f("uSee", e.see); p.f("uSize", size); p.f("uSoft", ss(0.10f, 0.45f, size)); p.f("uGlint", 1f - ss(0.32f, 0.56f, size))
+            p.f("uPupil", e.pupil); p.f("uSee", e.see); p.f("uSize", size); p.f("uSoft", ss(0.10f, 0.45f, size)); p.f("uGlint", (1f - ss(0.32f, 0.56f, size)) * (1f - ss(0.05f, 0.7f, e.see)))
         } else { p.f("uNear", 0f); p.f("uOwn", 0f) }
         p.f("uFrom", from); p.f("uTo", into); p.f("uFilmWhite", white); gl.full(p)
         if (blur) {

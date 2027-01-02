@@ -79,6 +79,9 @@ object EyeStore {
         val m = Mat(); Utils.bitmapToMat(b, m); b.recycle(); val c = Mat(); Imgproc.cvtColor(m, c, Imgproc.COLOR_RGBA2BGR); m.release(); return c
     }
 
+    /** Never larger than it is. */
+    private fun long(c: VideoClip, most: Int) = if (c.width > 0 && c.height > 0) min(most, max(c.width, c.height)) else min(most, 1920)
+
     /** Looks for the eyes in every picture of [c] (30 a second; fewer in long clips, where the path between two is filled in). False when the clip can't be read. */
     fun makeTrack(ctx: Context, c: VideoClip, stop: () -> Boolean, progress: (Float) -> Unit): Boolean {
         if (trackFor(ctx, c) != null) return true
@@ -88,8 +91,8 @@ object EyeStore {
             val maker = EyeTrack.Maker(); val finder = EyeFinder { n, x -> run(ctx, n, x) }
             if (c.isImage) { val m = photo(ctx, c.uri, 2560); val p = pic(m); m.release(); maker.add(0L, p.w, p.h, finder.look(p)); progress(1f) }
             else {
-                val from = c.startMs * 1000L; val to = c.endMs * 1000L; val secs = (to - from) / 1e6f; val step = if (secs <= 40f) 30_000L else if (secs <= 120f) 60_000L else 120_000L; var next = Long.MIN_VALUE; var lost = 0
-                MemoriesStore.frames(ctx, Uri.parse(c.uri), from, to, 66_000L, 1920, stop, { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + step; true } else false }) { t, m, _ ->
+                val from = c.startMs * 1000L; val to = c.endMs * 1000L; val secs = (to - from) / 1e6f; val step = if (secs <= 12f) 30_000L else if (secs <= 40f) 60_000L else if (secs <= 120f) 100_000L else 200_000L; var next = Long.MIN_VALUE; var lost = 0
+                MemoriesStore.frames(ctx, Uri.parse(c.uri), from, to, 66_000L, long(c, 1920), stop, { t -> if (next == Long.MIN_VALUE || t >= next - 4_000) { next = t + step; true } else false }) { t, m, _ ->
                     // (Nobody there: no need to search every single picture.)
                     val p = if (lost > 3 && lost % 5 != 0) null else pic(m); val f = p?.let { finder.look(it) }; if (f == null) lost++ else lost = 0
                     maker.add(t, m.cols(), m.rows(), f); m.release(); progress(((t - from).toFloat() / max(1L, to - from)).coerceIn(0f, 1f))
@@ -107,7 +110,7 @@ object EyeStore {
         if (c.isImage) { whole = photo(ctx, c.uri, 4096); code = false }
         else {
             val uri = Uri.parse(c.uri); val colour = MemoriesStore.Colour.of(ctx, uri, code = true); var at = Long.MIN_VALUE
-            MemoriesStore.frames(ctx, uri, max(0L, us - 20_000L), us + 60_000L, 20_000L, 4096, { stop() }, { t -> whole == null || abs(t - us) < abs(at - us) }) { t, m, raw -> if (whole == null || abs(t - us) < abs(at - us)) { whole?.release(); whole = if (raw) colour.fix(m) else m; code = raw; at = t } else m.release() }
+            MemoriesStore.frames(ctx, uri, max(0L, us - 20_000L), us + 60_000L, 20_000L, long(c, 4096), { stop() }, { t -> whole == null || abs(t - us) < abs(at - us) }) { t, m, raw -> if (whole == null || abs(t - us) < abs(at - us)) { whole?.release(); whole = if (raw) colour.fix(m) else m; code = raw; at = t } else m.release() }
         }
         val w = whole ?: return false
         try { return Ort.busy {

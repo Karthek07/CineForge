@@ -801,8 +801,10 @@ class MemoryDirector(
 
     /** Inside the eye: one memory after another, whole and sharp, each coming out of a soft light. How the camera gets in and out: [EyeCamera]. */
     private fun eye(s: MemScene, t: Float) {
-        val w = times; s.vignette = 0.16f; s.grain = 0.10f
-        val end = if (flight) w.t3 else w.t2 + 0.45f; if (t <= inEye[0] || t >= end) return
+        val w = times; s.vignette = 0f; s.grain = 0f
+        val from = if (flight) w.t0 else w.t1; val end = if (flight) w.t3 else w.t2 + 0.45f; if (t <= from || t >= end) return
+        // The darker corners, the grain and the soft light come and go with the flight.
+        val on = smooth((t - from) / 0.5f) * smooth((end - t) / 0.5f); s.vignette = 0.24f * on; s.grain = 0.10f * on; s.glow = 0.14f * on; if (t <= inEye[0]) return
         val j = max(0, lastAt(inEye, t)); val d = t - inEye[j]; val len = (if (j + 1 < inEye.size) inEye[j + 1] else w.t3) - inEye[j]
         fun shot(i: Int, al: Float) {
             val q = t - inEye[i]; val l = max(0.6f, (if (i + 1 < inEye.size) inEye[i + 1] else w.t3) - inEye[i]); val p = q / l; val dir = if (i % 2 == 0) 1f else -1f
@@ -811,8 +813,7 @@ class MemoryDirector(
         val fade = 0.22f; if (j > 0 && d < fade) shot(j - 1, 1f); shot(j, if (j > 0) smooth(d / fade) else if (flight) 1f else smooth(d / 0.35f) )
         if (!flight && t > w.t2) s.back.last().alpha = 1f - smooth((t - w.t2) / 0.45f)
         val inside = t in w.t1..w.t2; val hit = if (j > 0) exp(-d * 9f) else 0f; val pass = if (t >= w.t1) exp(-(t - w.t1) * 5f) else exp(-(w.t1 - t) * 11f); val leave = if (t <= w.t2) exp(-(w.t2 - t) * 9f) else exp(-(t - w.t2) * 9f)
-        s.flash = (0.34f * hit + 0.30f * pass + 0.16f * leave) * punch; s.chroma = (0.30f * hit + 0.5f * pass) * punch; s.radial = 0.16f * hit * punch; s.glow = if (inside) 0.10f + 0.22f * max(hit, pass) * punch else 0.14f
-        s.vignette = 0.24f; s.zoom = 1f + 0.012f * hit * punch + (if (len > 0f && inside) 0.0f else 0f)
+        s.flash = (0.34f * hit + 0.30f * pass + 0.16f * leave) * punch; s.chroma = (0.30f * hit + 0.5f * pass) * punch; s.radial = 0.16f * hit * punch; s.zoom = 1f + 0.012f * hit * punch; if (inside) s.glow = 0.14f + 0.20f * max(hit, pass) * punch
     }
 
     /** A splinter: three corners, mostly long and thin. */
