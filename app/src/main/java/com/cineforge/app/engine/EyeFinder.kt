@@ -125,13 +125,39 @@ class EyeFinder(private val run: (String, FloatArray) -> Array<FloatArray>) {
             val pic = crop(p, cx, cy, size, an, 64, flip, 1f, 0f); val o = run("eye_iris.onnx", pic); val e = o[0]; val i = o[1]; val ca = cos(an); val sa = sin(an)
             fun at(a: FloatArray, k: Int): FloatArray { var u = a[k * 3] / 64f - 0.5f; if (flip) u = -u; val v = a[k * 3 + 1] / 64f - 0.5f; return floatArrayOf(cx + (u * ca - v * sa) * size, cy + (u * sa + v * ca) * size) }
             val lid = FloatArray(32); for (k in 0 until 16) { val q = at(e, k); lid[k * 2] = q[0]; lid[k * 2 + 1] = q[1] }
-            val c = at(i, 0); var r = 0f; for (k in 1..4) { val q = at(i, k); r += hypot(q[0] - c[0], q[1] - c[1]) / 4f }
+            seek(pic, e, i); val c = at(i, 0); var r = 0f; for (k in 1..4) { val q = at(i, k); r += hypot(q[0] - c[0], q[1] - c[1]) / 4f }
             var gap = 0f; for (k in 3..5) { val lo = k; val up = k + 8; gap += hypot(lid[lo * 2] - lid[up * 2], lid[lo * 2 + 1] - lid[up * 2 + 1]) / 3f }
             val p0 = if (flip) 8 else 0; val p1 = if (flip) 0 else 8; val w = hypot(lid[16] - lid[0], lid[17] - lid[1])
             out = EyeSpot(lid[p0 * 2], lid[p0 * 2 + 1], lid[p1 * 2], lid[p1 * 2 + 1], c[0], c[1], r, if (w > 1e-3f) gap / w else 0f, lid, crisp(pic))
             val s = out!!; if (s.wide > 0.5f * hypot(bx - ax, by - ay) && s.wide < 1.6f * hypot(bx - ax, by - ay)) { x0 = s.ax; y0 = s.ay; x1 = s.bx; y1 = s.by }
         }
         return out!!
+    }
+
+    /**
+     * Whoever looks far to the side hides half of the iris in the corner, and the model then puts it on the white. But the iris is the darkest round
+     * thing between the lids: if there is a much darker place along the line of the eye, [iris] is moved there (all in the 64 points of [c]).
+     */
+    private fun seek(c: FloatArray, lid: FloatArray, iris: FloatArray) {
+        var r = 0f; for (k in 1..4) r += hypot(iris[k * 3] - iris[0], iris[k * 3 + 1] - iris[1]) / 4f; if (r < 2f) return
+        /** How light the disc at [x] is, as far as it lies between the lids. */
+        fun lit(x: Float, y: Float): Float {
+            var s = 0f; var n = 0; val q = r * 0.75f
+            for (j in floor(y - q).toInt()..ceil(y + q).toInt()) for (i in floor(x - q).toInt()..ceil(x + q).toInt()) {
+                if (i !in 0..63 || j !in 0..63 || hypot(i + 0.5f - x, j + 0.5f - y) > q) continue
+                // Between the lids at this place: the lower one runs through 0–8, the upper one through 0, 9–15, 8.
+                fun edge(up: Boolean): Float? { for (k in 0 until 8) { val a = if (!up) k else if (k == 0) 0 else k + 8; val b = if (!up) k + 1 else if (k == 7) 8 else k + 9; val x0 = lid[a * 3]; val x1 = lid[b * 3]; if (i + 0.5f in min(x0, x1)..max(x0, x1)) return lid[a * 3 + 1] + (lid[b * 3 + 1] - lid[a * 3 + 1]) * (if (abs(x1 - x0) < 1e-3f) 0f else (i + 0.5f - x0) / (x1 - x0)) }; return null }
+                val lo = edge(false) ?: continue; val hi = edge(true) ?: continue; if (j + 0.5f < hi + 0.8f || j + 0.5f > lo - 0.6f) continue
+                val o = (j * 64 + i) * 3; s += c[o] * 0.3f + c[o + 1] * 0.59f + c[o + 2] * 0.11f; n++
+            }
+            return if (n >= 9) s / n else 9f
+        }
+        val x0 = lid[0]; val y0 = lid[1]; val x1 = lid[24]; val y1 = lid[25]; val w = hypot(x1 - x0, y1 - y0); if (w < 8f) return; val here = lit(iris[0], iris[1]); if (here > 8f) return
+        // (The middle between the lids, all along the eye.)
+        val mid = lid[4 * 3 + 1] * 0.5f + lid[12 * 3 + 1] * 0.5f - (y0 + y1) / 2f; var best = here; var top = 0f; var bx = 0f; var by = 0f
+        for (k in 0..16) { val f = 0.14f + 0.72f * k / 16f; val x = x0 + (x1 - x0) * f; val y = y0 + (y1 - y0) * f + mid * 0.7f; val v = lit(x, y); if (v > 8f) continue; top = max(top, v); if (v < best) { best = v; bx = x; by = y } }
+        if (here - best < 0.38f * (max(top, here) - best) || here - best < 0.06f || here < best * 1.45f || hypot(bx - iris[0], by - iris[1]) < 0.8f * r) return
+        val dx = bx - iris[0]; val dy = by - iris[1]; for (k in 0 until 5) { iris[k * 3] += dx; iris[k * 3 + 1] += dy }
     }
 
     /** Fine steps against coarse ones, in the middle of an eye picture. */

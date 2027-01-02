@@ -54,25 +54,27 @@ class EyeTrack(private val at: LongArray, private val v: FloatArray) {
         val r = a[2] / s0; if (r <= 0f) return null; return Spot(f(0), f(1), r, a[3] / s0)
     }
 
+    /** How far this person's eyes are usually open (narrow eyes are open too). */
+    private val usual: FloatArray by lazy { FloatArray(2) { e -> val l = at.indices.filter { there(it) }.map { g(it, e, OPEN) }.sorted(); if (l.isEmpty()) 0.3f else l[l.size * 8 / 10].coerceIn(0.20f, 0.42f) } }
     private fun worth(i: Int, e: Int): Float {
-        if (!there(i)) return 0f; val open = ((g(i, e, OPEN) - 0.15f) / 0.15f).coerceIn(0f, 1f); val a = g(i, e, WIDE); val b = g(i, 1 - e, WIDE); val round = ((a / max(1e-6f, max(a, b)) - 0.35f) / 0.5f).coerceIn(0f, 1f); val h = v[i * N + 3]
-        val x = g(i, e, X); val y = g(i, e, Y); val l = a * 0.6f; val side = abs((x - g(i, e, MX)) * cos(g(i, e, TURN)) + (y - g(i, e, MY)) * sin(g(i, e, TURN))) / max(1e-6f, a); val front = 1f - 0.7f * ((side - 0.10f) / 0.18f).coerceIn(0f, 1f)   // (looking at us, not to the side)
+        if (!there(i)) return 0f; val open = ((g(i, e, OPEN) / usual[e] - 0.52f) / 0.33f).coerceIn(0f, 1f); val a = g(i, e, WIDE); val b = g(i, 1 - e, WIDE); val round = ((a / max(1e-6f, max(a, b)) - 0.35f) / 0.5f).coerceIn(0f, 1f); val h = v[i * N + 3]
+        val x = g(i, e, X); val y = g(i, e, Y); val l = a * 0.6f; val side = abs((x - g(i, e, MX)) * cos(g(i, e, TURN)) + (y - g(i, e, MY)) * sin(g(i, e, TURN))) / max(1e-6f, a); val front = 1f - 0.9f * ((side - 0.11f) / 0.15f).coerceIn(0f, 1f)   // (looking at us, not to the side)
         val inside = if (x > l && x < 1f - l && y > l && y < h - l) 1f else 0.1f
         return open * open * front * (0.25f + 0.75f * round) * inside * v[i * N + 2]
     }
 
     /** The picture to fly into near [us]: eye open, sharp, and not far away in time. -1 when there is none. */
     fun best(us: Long, eye: Int, from: Long = us, to: Long = us): Long {
-        // Best of all a picture the film shows while the camera sets off ([from]–[to]): there the still takes over without anybody seeing it.
-        if (to > from) {
-            var top = 0.10f; var pick = -1L; var crisp = 1e-4f; for (i in at.indices) if (there(i) && at[i] in from..to) crisp = max(crisp, g(i, eye, CRISP))
-            for (i in at.indices) { if (at[i] !in from..to) continue; val q = g(i, eye, CRISP) / crisp; val s = worth(i, eye) * (0.15f + 0.85f * q * q) * (1f - 0.35f * abs(at[i] - us) / (to - from)); if (s > top) { top = s; pick = at[i] } }
-            if (pick >= 0L) return pick
+        fun look(lo: Long, hi: Long, reach: Long, least: Float, far: Float): Long {
+            var top = least; var pick = -1L; var crisp = 1e-4f; for (i in at.indices) if (there(i) && at[i] in lo..hi) crisp = max(crisp, g(i, eye, CRISP))
+            for (i in at.indices) { if (at[i] !in lo..hi) continue; val q = g(i, eye, CRISP) / crisp; val s = worth(i, eye) * (0.15f + 0.85f * q * q); if (s <= least) continue; val t = s * (1f - far * (abs(at[i] - us).toFloat() / reach).coerceAtMost(1f)); if (t > top * (if (pick < 0L) 0f else 1f)) { top = t; pick = at[i] } }
+            return pick
         }
-        for (reach in longArrayOf(420_000L, 1_200_000L, 3_000_000L)) {
-            var top = 0.04f; var pick = -1L; var crisp = 1e-4f; for (i in at.indices) if (there(i) && abs(at[i] - us) <= reach) crisp = max(crisp, g(i, eye, CRISP))
-            for (i in at.indices) { val d = abs(at[i] - us); if (d > reach) continue; val q = g(i, eye, CRISP) / crisp; val s = worth(i, eye) * (0.15f + 0.85f * q * q) * (1f - 0.55f * d / reach); if (s > top) { top = s; pick = at[i] } }
-            if (pick >= 0L) return pick
+        // Best of all a picture the film shows while the camera sets off ([from]–[to]): there the still takes over without anybody seeing it. Else a good
+        // one from around, and only if there's none anywhere, one with half-closed eyes.
+        for (least in floatArrayOf(0.34f, 0.07f)) {
+            if (to > from) look(from, to, to - from, least, 0.35f).let { if (it >= 0L) return it }
+            for (reach in longArrayOf(420_000L, 1_200_000L, 3_000_000L, Long.MAX_VALUE / 4)) look(us - reach, us + reach, min(reach, 20_000_000L), least, 0.55f).let { if (it >= 0L) return it }
         }
         return -1L
     }
